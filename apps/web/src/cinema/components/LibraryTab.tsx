@@ -94,6 +94,7 @@ import { tspdtEdition, tspdtSourceUrl, tspdtTop1000, type TspdtEntry } from "../
 import { type BadgeVariant, type BrowseChannel, type BrowseViewId, type CollectionMark, type FavoriteEntry, type LibraryViewMode, type PlaybackHistoryEntry, type ResultWithCache, type TrackedCacheItem } from "../types";
 import { EmptyState } from "./EmptyState";
 import { PosterImage } from "./PosterImage";
+import { MovieContextMenu } from "./MovieContextMenu";
 import { VariantSpecTags } from "./VariantSpecTags";
 
 interface LibraryTabProps {
@@ -332,6 +333,8 @@ export function LibraryTab({
               historyItems={historyItems}
               pendingAssetKeys={pendingAssetKeys}
               pendingDownloadAssetKeys={pendingDownloadAssetKeys}
+              collectionMarksByAssetKey={collectionMarksByAssetKey}
+              onUpdateCollectionMark={onUpdateCollectionMark}
               favoriteAssetKeys={favoriteAssetKeys}
               trackedByAssetKey={trackedByAssetKey}
               getDetailHref={getDetailHref}
@@ -400,6 +403,8 @@ export function LibraryTab({
                           result={result}
                           pendingAssetKeys={pendingAssetKeys}
                           pendingDownloadAssetKeys={pendingDownloadAssetKeys}
+                          collectionMarksByAssetKey={collectionMarksByAssetKey}
+                          onUpdateCollectionMark={onUpdateCollectionMark}
                           favoriteAssetKeys={favoriteAssetKeys}
                           trackedByAssetKey={trackedByAssetKey}
                           getDetailHref={getDetailHref}
@@ -917,6 +922,8 @@ function LibraryHome({
   pendingAssetKeys,
   pendingDownloadAssetKeys,
   favoriteAssetKeys,
+  collectionMarksByAssetKey,
+  onUpdateCollectionMark,
   trackedByAssetKey,
   getDetailHref,
   browseView,
@@ -940,6 +947,8 @@ function LibraryHome({
   pendingAssetKeys: string[];
   pendingDownloadAssetKeys: string[];
   favoriteAssetKeys: Set<string>;
+  collectionMarksByAssetKey: Map<string, FavoriteEntry>;
+  onUpdateCollectionMark: (result: ResultWithCache, mark: CollectionMark) => void;
   trackedByAssetKey: Map<string, TrackedCacheItem>;
   getDetailHref: (result: ResultWithCache) => string;
   browseView: BrowseViewId;
@@ -1197,6 +1206,8 @@ function LibraryHome({
                     result={result}
                     pendingAssetKeys={pendingAssetKeys}
                     pendingDownloadAssetKeys={pendingDownloadAssetKeys}
+                    collectionMarksByAssetKey={collectionMarksByAssetKey}
+                    onUpdateCollectionMark={onUpdateCollectionMark}
                     favoriteAssetKeys={favoriteAssetKeys}
                     trackedByAssetKey={trackedByAssetKey}
                     getDetailHref={getDetailHref}
@@ -2580,61 +2591,76 @@ function DesktopMovieCard({
   getDetailHref,
   onOpenDetail,
   priority,
-  showUpdatedAt
+  showUpdatedAt,
+  collectionEntry,
+  onUpdateCollectionMark,
+  onSummarize
 }: {
   result: ResultWithCache;
   getDetailHref: (result: ResultWithCache) => string;
   onOpenDetail: (result: ResultWithCache) => void;
   priority: boolean;
   showUpdatedAt: boolean;
+  collectionEntry?: FavoriteEntry;
+  onUpdateCollectionMark: (result: ResultWithCache, mark: CollectionMark) => void;
+  onSummarize: (result: ResultWithCache) => void;
 }) {
   const tags = genreTags(result);
   const posterTags = tags.slice(0, 2);
   const compositeRating = compositeRatingForResult(result);
   return (
-    <a
-      className="group hidden min-w-0 content-start gap-3 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 md:grid"
-      data-gallery-card
+    <MovieContextMenu
+      result={result}
       href={getDetailHref(result)}
-      onClick={(event) => openDetailFromLink(event, result, onOpenDetail)}
-      aria-label={`${result.title}，${compositeRating ? `评分 ${compositeRating.score}` : "暂无评分"}`}
+      collectionEntry={collectionEntry}
+      onOpenDetail={onOpenDetail}
+      onUpdateCollectionMark={onUpdateCollectionMark}
+      onSummarize={onSummarize}
     >
-      <div className="relative overflow-hidden rounded-lg border border-slate-800 bg-slate-950 shadow-xl shadow-black/20 group-focus-visible:border-emerald-400">
-        <MoviePoster priority={priority} result={result} />
-        <span className="absolute right-2 top-2 z-20 inline-flex items-baseline gap-1 rounded-md border border-white/10 bg-slate-950/82 px-2 py-1 text-[10px] font-bold tracking-wide text-slate-300 shadow-lg shadow-black/30 backdrop-blur">
-          {compositeRating ? (
-            <span className="text-sm leading-none text-amber-200">{compositeRating.score}</span>
-          ) : (
-            <span>暂无评分</span>
-          )}
-        </span>
-      </div>
-
-      <div className="grid min-w-0 gap-2 px-0.5">
-        <h2 className="line-clamp-2 min-h-[2.5rem] text-sm font-semibold leading-5 text-slate-100">
-          {result.title}
-        </h2>
-        {showUpdatedAt ? (
-          <span className="text-[11px] font-medium text-slate-400" title={formatDateTime(result.updatedAt)}>
-            片库更新 {formatLongDate(result.updatedAt)}
+      <a
+        className="group hidden min-w-0 content-start gap-3 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 md:grid"
+        data-gallery-card
+        href={getDetailHref(result)}
+        onClick={(event) => openDetailFromLink(event, result, onOpenDetail)}
+        aria-label={`${result.title}，${compositeRating ? `评分 ${compositeRating.score}` : "暂无评分"}`}
+      >
+        <div className="relative overflow-hidden rounded-lg border border-slate-800 bg-slate-950 shadow-xl shadow-black/20 group-focus-visible:border-emerald-400">
+          <MoviePoster priority={priority} result={result} />
+          <span className="absolute right-2 top-2 z-20 inline-flex items-baseline gap-1 rounded-md border border-white/10 bg-slate-950/82 px-2 py-1 text-[10px] font-bold tracking-wide text-slate-300 shadow-lg shadow-black/30 backdrop-blur">
+            {compositeRating ? (
+              <span className="text-sm leading-none text-amber-200">{compositeRating.score}</span>
+            ) : (
+              <span>暂无评分</span>
+            )}
           </span>
-        ) : null}
-        {posterTags.length ? (
-          <div className="flex min-w-0 flex-wrap gap-1.5">
-            {posterTags.map((tag) => (
-              <span
-                className={`inline-flex max-w-full truncate rounded-full border px-2 py-0.5 text-[10px] font-semibold leading-4 ${tag.className}`}
-                key={tag.key}
-              >
-                {tag.tag}
-              </span>
-            ))}
-          </div>
-        ) : (
-          <span className="text-[11px] text-slate-600">未分类</span>
-        )}
-      </div>
-    </a>
+        </div>
+
+        <div className="grid min-w-0 gap-2 px-0.5">
+          <h2 className="line-clamp-2 min-h-[2.5rem] text-sm font-semibold leading-5 text-slate-100">
+            {result.title}
+          </h2>
+          {showUpdatedAt ? (
+            <span className="text-[11px] font-medium text-slate-400" title={formatDateTime(result.updatedAt)}>
+              片库更新 {formatLongDate(result.updatedAt)}
+            </span>
+          ) : null}
+          {posterTags.length ? (
+            <div className="flex min-w-0 flex-wrap gap-1.5">
+              {posterTags.map((tag) => (
+                <span
+                  className={`inline-flex max-w-full truncate rounded-full border px-2 py-0.5 text-[10px] font-semibold leading-4 ${tag.className}`}
+                  key={tag.key}
+                >
+                  {tag.tag}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <span className="text-[11px] text-slate-600">未分类</span>
+          )}
+        </div>
+      </a>
+    </MovieContextMenu>
   );
 }
 
@@ -2644,6 +2670,8 @@ function MovieCard({
   pendingAssetKeys,
   pendingDownloadAssetKeys,
   favoriteAssetKeys,
+  collectionMarksByAssetKey,
+  onUpdateCollectionMark,
   trackedByAssetKey,
   getDetailHref,
   onOpenDetail,
@@ -2660,6 +2688,8 @@ function MovieCard({
   pendingAssetKeys: string[];
   pendingDownloadAssetKeys: string[];
   favoriteAssetKeys: Set<string>;
+  collectionMarksByAssetKey: Map<string, FavoriteEntry>;
+  onUpdateCollectionMark: (result: ResultWithCache, mark: CollectionMark) => void;
   trackedByAssetKey: Map<string, TrackedCacheItem>;
   getDetailHref: (result: ResultWithCache) => string;
   onOpenDetail: (result: ResultWithCache) => void;
@@ -2677,7 +2707,16 @@ function MovieCard({
 
   return (
     <>
-      <DesktopMovieCard getDetailHref={getDetailHref} priority={priority} result={result} showUpdatedAt={showUpdatedAt} onOpenDetail={onOpenDetail} />
+      <DesktopMovieCard
+        collectionEntry={collectionMarksByAssetKey.get(result.assetKey)}
+        onUpdateCollectionMark={onUpdateCollectionMark}
+        onSummarize={onSummarize}
+        getDetailHref={getDetailHref}
+        priority={priority}
+        result={result}
+        showUpdatedAt={showUpdatedAt}
+        onOpenDetail={onOpenDetail}
+      />
       <article className="movie-card group relative grid h-full grid-cols-[112px_minmax(0,1fr)] content-start gap-3 rounded-xl bg-slate-950/40 p-2.5 transition-colors active:bg-slate-900/70 sm:grid-cols-[132px_minmax(0,1fr)] sm:gap-4 sm:p-4 md:hidden">
         <a
           className="absolute inset-0 z-10 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-400"

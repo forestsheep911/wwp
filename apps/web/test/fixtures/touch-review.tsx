@@ -6,7 +6,7 @@ import { LibraryTab } from "../../src/cinema/components/LibraryTab";
 import { FavoritesPanel } from "../../src/cinema/components/FavoritesPanel";
 import { DoubanImportPanel } from "../../src/cinema/components/DoubanImportPanel";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "../../src/components/ui/dialog";
-import type { AppTab, BrowseChannel, BrowseViewId, ResultWithCache } from "../../src/cinema/types";
+import type { AppTab, BrowseChannel, BrowseViewId, FavoriteEntry, ResultWithCache } from "../../src/cinema/types";
 import "../../src/styles.css";
 
 // Isolated responsive fixture: no account, API, or production data required.
@@ -25,6 +25,7 @@ function Review() {
   const [view, setView] = useState<BrowseViewId>("recent");
   const [detail, setDetail] = useState<ResultWithCache>();
   const [favorites, setFavorites] = useState(new Set<string>());
+  const [marks, setMarks] = useState(new Map<string, FavoriteEntry>());
   const [action, setAction] = useState("");
   const [noticeOpen, setNoticeOpen] = useState(false);
   const noop = () => {};
@@ -44,9 +45,15 @@ function Review() {
     results={[]} browseChannel={channel} browseResults={loading ? [] : partial ? partialFilms : films} browseView={view} browseLoading={loading}
     browseLoadingMore={partial && partialState === "loading"} browseHasMore={partial && partialState !== "done"} browseLoadMode="paged" historyItems={[]} trackedItems={[]}
     pendingAssetKeys={[]} pendingDownloadAssetKeys={[]} favoriteAssetKeys={favorites}
-    collectionMarksByAssetKey={new Map()} trackedByAssetKey={new Map()}
+    collectionMarksByAssetKey={marks} trackedByAssetKey={new Map()}
     onToggleFavorite={film => setFavorites(old => { const next = new Set(old); next.has(film.assetKey) ? next.delete(film.assetKey) : next.add(film.assetKey); return next; })}
-    onUpdateCollectionMark={noop} onBrowsePresetChange={(c, v) => { setChannel(c); setView(v); }} onBrowseViewChange={setView}
+    onUpdateCollectionMark={(film, mark) => setMarks(old => {
+      const next = new Map(old);
+      const entry = next.get(film.assetKey) ?? { assetKey: film.assetKey, title: film.title, result: film, addedAt: new Date().toISOString() };
+      const field = mark === "watched" ? "watchedAt" : mark === "watching" ? "watchingAt" : "wantToWatchAt";
+      next.set(film.assetKey, { ...entry, [field]: entry[field] ? undefined : new Date().toISOString() });
+      return next;
+    })} onBrowsePresetChange={(c, v) => { setChannel(c); setView(v); }} onBrowseViewChange={setView}
     detailAssetKey={detail?.assetKey} detailResult={detail} getDetailHref={film => `?detail=${film.assetKey}`}
     onOpenDetail={setDetail} onOpenPerson={noop} onCloseDetail={() => setDetail(undefined)} onClearSearch={noop}
     onRefreshBrowse={noop} onViewModeChange={noop} onSelect={noop} onDownload={noop} />;
