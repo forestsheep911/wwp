@@ -601,6 +601,7 @@ function CinemaApp() {
       personId,
       detailAssetKey,
       playerAssetKey: playback?.assetKey,
+      playerLine: playback?.line,
       ...overrides
     };
   }
@@ -1436,7 +1437,8 @@ function CinemaApp() {
     if (options.target !== "currentTab") {
       const playerUrl = routeUrl(routeForCurrentView({
         detailAssetKey: undefined,
-        playerAssetKey: assetKey
+        playerAssetKey: assetKey,
+        playerLine: options.line ?? preferredPlaybackLine
       }));
       const playerWindow = window.open(playerUrl, "_blank");
       if (playerWindow) {
@@ -1472,7 +1474,7 @@ function CinemaApp() {
         setPlaybackOpening(false);
         setPlaybackQueue({ admission, line, result, options });
         if (options.syncHistory !== false) {
-          writeRoute(routeForCurrentView({ playerAssetKey: assetKey }), "push");
+          writeRoute(routeForCurrentView({ playerAssetKey: assetKey, playerLine: line }), "push");
         }
         return;
       }
@@ -1502,7 +1504,8 @@ function CinemaApp() {
       rememberPlayback(nextPlayback, result);
       if (options.syncHistory !== false) {
         writeRoute(routeForCurrentView({
-          playerAssetKey: nextPlayback.assetKey
+          playerAssetKey: nextPlayback.assetKey,
+          playerLine: line
         }), "push");
       }
     } catch (playbackError) {
@@ -2882,8 +2885,18 @@ function CinemaApp() {
     }
 
     if (initialPermittedRoute.playerAssetKey) {
-      setPlaybackOpening(false);
-      void openPlaybackLineDialog(initialPermittedRoute.playerAssetKey);
+      // A new player tab must resume the explicit selection from its URL.
+      // A bare watch link still asks for a line in this tab.
+      if (initialPermittedRoute.playerLine) {
+        void openPlayer(initialPermittedRoute.playerAssetKey, undefined, {
+          target: "currentTab",
+          syncHistory: false,
+          line: initialPermittedRoute.playerLine
+        });
+      } else {
+        setPlaybackOpening(false);
+        void openPlaybackLineDialog(initialPermittedRoute.playerAssetKey, undefined, { target: "currentTab" });
+      }
     }
   }, [activeTab, initialRoute.playerAssetKey, query, role, unlocked]);
 
@@ -2948,15 +2961,23 @@ function CinemaApp() {
         void refreshHistoryAssetStatus();
       }
 
-      if (nextRoute.playerAssetKey && nextRoute.playerAssetKey !== playback?.assetKey) {
-        setPlaybackOpening(false);
-        void openPlaybackLineDialog(nextRoute.playerAssetKey);
+      if (nextRoute.playerAssetKey && (nextRoute.playerAssetKey !== playback?.assetKey || nextRoute.playerLine !== playback?.line)) {
+        if (nextRoute.playerLine) {
+          void openPlayer(nextRoute.playerAssetKey, undefined, {
+            target: "currentTab",
+            syncHistory: false,
+            line: nextRoute.playerLine
+          });
+        } else {
+          setPlaybackOpening(false);
+          void openPlaybackLineDialog(nextRoute.playerAssetKey, undefined, { target: "currentTab" });
+        }
       }
     }
 
     window.addEventListener("popstate", applyRouteFromHistory);
     return () => window.removeEventListener("popstate", applyRouteFromHistory);
-  }, [role, adminUnlocked, history.length]);
+  }, [role, adminUnlocked, history.length, playback?.assetKey, playback?.line]);
 
   useEffect(() => {
     if (activeTab === "admin" && adminUnlocked) {

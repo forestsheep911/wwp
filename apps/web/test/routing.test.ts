@@ -25,6 +25,22 @@ test("names are decorative and graph centers resolve independently of their titl
 test("all list/detail destinations round trip", () => {
  for (const path of ["/", "/people?q=Tony", "/search?q=Tony&scope=movie", "/forum/thread-1", "/admin/jobs", "/profile/notices", "/tasks", "/favorites", "/?channel=tv&view=topRated&decade=1990s&seed=42"]) assert.equal(serialize(path), path);
 });
+test("watch links preserve an explicitly selected line across authentication and canonicalization", () => {
+ for (const line of ["domestic", "international"] as const) {
+  const route = parse(`/?play=notion-video-1&line=${line}`);
+  assert.equal(route.playerAssetKey, "notion-video-1");
+  assert.equal(route.playerLine, line);
+  assert.equal(routeUrl(route, root), `/watch/v_abc?line=${line}`);
+  assert.equal(parse(routeUrl(route, root)).playerLine, line);
+ }
+});
+test("watch links without a valid explicit line still require a line selection", () => {
+ assert.equal(parse("/watch/v_abc").playerLine, undefined);
+ assert.equal(parse("/watch/v_abc?line=invalid").playerLine, undefined);
+ assert.equal(serialize("/watch/v_abc?line=invalid"), "/watch/v_abc");
+ assert.equal(parse("/?line=domestic").playerLine, undefined);
+ assert.equal(serialize("/?line=domestic"), "/");
+});
 test("unknown and malformed addresses do not silently become the library", () => {
  assert.equal(parse("/nonsense").page, "notFound"); assert.equal(parse("/%ZZ").page, "notFound");
 });

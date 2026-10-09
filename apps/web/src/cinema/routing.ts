@@ -1,4 +1,5 @@
 import { entityPath, resolveIdentity } from "./public-identities";
+import type { PlaybackLine } from "@wwpdw/shared";
 import type { AppTab, BrowseChannel, BrowseViewId } from "./types";
 
 export interface CinemaRoute {
@@ -15,6 +16,7 @@ export interface CinemaRoute {
   personId?: string;
   detailAssetKey?: string;
   playerAssetKey?: string;
+  playerLine?: PlaybackLine;
 }
 
 interface CinemaHistoryState {
@@ -108,6 +110,7 @@ export function routeFromUrl(url: URL): CinemaRoute {
     personId: personKey ? resolveIdentity("person", personKey)?.key ?? personKey : undefined,
     detailAssetKey: workKey ? resolveIdentity("work", workKey)?.key ?? workKey : undefined,
     playerAssetKey: videoKey ? resolveIdentity("video", videoKey)?.key ?? videoKey : undefined,
+    playerLine: videoKey && ["domestic", "international"].includes(params.get("line") ?? "") ? params.get("line") as PlaybackLine : undefined,
     params: Object.fromEntries([...params.entries()].filter(([key]) => ["kind", "decade", "rating", "genres", "availability", "seed", "depth", "limit", "branches"].includes(key))) };
 }
 export function historyStateRoute(state: unknown): CinemaRoute | undefined {
@@ -123,6 +126,7 @@ export function routeUrl(route: CinemaRoute, currentHref = window.location.href)
     : route.page === "search" ? "/search" : route.tab === "library" ? "/" : route.tab === "nowPlaying" ? "/now-playing" : `/${route.tab}`;
   if (route.graph && (route.personId || route.detailAssetKey)) url.pathname += "/graph";
   if (route.tab === "forum" && route.threadId) url.pathname += `/${encodeURIComponent(route.threadId)}`;
+  if (route.playerAssetKey && route.playerLine) url.searchParams.set("line", route.playerLine);
   if (["admin", "profile"].includes(route.tab) && route.section) url.pathname += `/${encodeURIComponent(route.section)}`;
   if (!route.personId && !route.detailAssetKey && !route.playerAssetKey) {
     if (route.tab === "library" && route.page !== "search") {
