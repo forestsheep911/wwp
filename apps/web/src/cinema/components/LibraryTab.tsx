@@ -1,5 +1,5 @@
 import { routeFromLocation } from "../routing";
-import { entityPath } from "../public-identities";
+import { entityPath, websitePeopleAvailable } from "../public-identities";
 import { followInternalLink } from "../internal-link";
 import { navigatePage, commitNavigation, useLocationRoute, historyEntryKey } from "../navigation";
 import { readSession, writeSession } from "../session-state";
@@ -3174,7 +3174,7 @@ function MovieDetailView({
           />
         </div>
 
-          <RelationshipExplorer key={result.assetKey} seed={{ work: result }} />
+          {websitePeopleAvailable() ? <RelationshipExplorer key={result.assetKey} seed={{ work: result }} /> : null}
           <LinkedCredits result={result} onOpenPerson={onOpenPerson} />
 
           {ratings.length ? (
@@ -3249,6 +3249,7 @@ function MovieDetailView({
 }
 
 function LinkedCredits({ result, onOpenPerson }: { result: SearchResult; onOpenPerson: (personId: string) => void }) {
+  const peopleEnabled = websitePeopleAvailable();
   const credits = (result.metadata?.work?.credits ?? [])
     .filter((credit) => credit.name.trim())
     .sort((left, right) => (left.order ?? Number.MAX_SAFE_INTEGER) - (right.order ?? Number.MAX_SAFE_INTEGER));
@@ -3259,16 +3260,16 @@ function LinkedCredits({ result, onOpenPerson }: { result: SearchResult; onOpenP
     <section className="grid min-w-0 gap-3" aria-label="主创与卡司">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="text-xs font-semibold tracking-wide text-slate-400">主创与卡司 · {credits.length} 人</h3>
-        {pendingCount ? <p className="text-[11px] text-slate-500">{pendingCount} 人关系已收录，人物资料待补</p> : null}
+        {peopleEnabled && pendingCount ? <p className="text-[11px] text-slate-500">{pendingCount} 人关系已收录，人物资料待补</p> : null}
       </div>
       <div className="flex flex-wrap gap-2">
-        {credits.map((credit, index) => credit.personId ? (
+        {credits.map((credit, index) => peopleEnabled && credit.personId ? (
           <a href={entityPath("person", credit.personId!)} className="min-h-11 max-w-full rounded-md py-2 pr-3 text-left text-sm font-semibold text-emerald-100 transition hover:text-emerald-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300" key={`${credit.personId}-${credit.department}-${credit.job ?? ""}-${index}`} onClick={event => followInternalLink(event, () => onOpenPerson(credit.personId!))}>
             <span className="text-emerald-300/70">{labels[credit.department] ?? credit.job ?? "主创"}</span> {credit.name}
           </a>
         ) : (
-          <span className="max-w-full py-2 pr-3 text-sm text-slate-400" key={`${credit.name}-${credit.department}-${index}`} title="关系已收录，人物资料待补">
-            {labels[credit.department] ?? credit.job ?? "主创"} {credit.name} <span className="text-slate-600">· 待建档</span>
+          <span className="max-w-full py-2 pr-3 text-sm text-slate-400" key={`${credit.name}-${credit.department}-${index}`}>
+            {labels[credit.department] ?? credit.job ?? "主创"} {credit.name} {peopleEnabled ? <span className="text-slate-600">· 待建档</span> : null}
           </span>
         ))}
       </div>

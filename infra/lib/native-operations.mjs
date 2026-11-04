@@ -145,6 +145,7 @@ export async function deployApi(p,contract,io,cloud={},env={}) {
  const target=['containerapp'];
  const existing=(await io.az([...target,'list','--resource-group',p.ResourceGroup])).find(a=>a.name===p.ApiAppName);
  const app=existing?await io.az([...target,'show',...common(p)]):undefined;
+ p.WebsitePeopleEnabled ||= app?.properties?.template?.containers?.[0]?.env?.find(entry=>entry.name==='WWPDW_WEBSITE_PEOPLE_ENABLED')?.value??'';
  const references=bindings.filter(b=>b[0]!=='OpenAi').map(b=>[p[`${b[0]}ContainerSecretName`],b[1]]);
  const environment=preserveSecretEnvironment(environmentFor(contract,p),app,references);
  const omdbBinding=`omdb-api-key=keyvaultref:${omdb},identityref:${identity.id}`;

@@ -9,6 +9,25 @@ The People module uses stable internal `personId` values. Names are evidence att
 - Only credits with a stable `personId` become website links. Legacy names remain visible text.
 - Real People rows remain gated until a diverse pilot has been reviewed.
 
+## Pausing website People
+
+Set `WWPDW_WEBSITE_PEOPLE_ENABLED=false` on the API to suspend the public
+directory, profiles and relationship explorer. Keep the shared public identity
+registry in Blob Storage so work and video URLs continue to resolve and person
+IDs can be reused on reactivation. The website switch does not stop the Azure
+People job, the local sync lane, or the film enrichment campaign.
+
+Store People retirement exports under `wwp-working/people-archive/` on
+Scorpius NFS volume 2. Resolve the current mount from the export
+`192.168.1.16:/volume2/2` on macOS. On Windows, use the configured NAS share
+path to the same project directory. Keep the catalog manifest and checkpoint,
+the linked movie-index credits, Notion page IDs and data-source schema, and a
+read-only copy of the public identity registry. Verify each archive against
+its checksum file and rehearse a restore before scheduling Azure cleanup.
+After stopping People writers, capture the final archive in a new directory.
+Restore individual person mappings if required and preserve any newer work
+and video mappings.
+
 ## Configuration
 
 Set these non-secret IDs after creating or locating the database:

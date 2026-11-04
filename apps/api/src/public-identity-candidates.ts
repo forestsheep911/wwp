@@ -2,6 +2,7 @@ import { buildMovieCatalogFromResults } from "@wwpdw/cache-store";
 import { selectPersonDisplayNames, type PersonCatalogState, type SearchResult } from "@wwpdw/shared";
 import type { IdentityCandidate } from "./public-identities.js";
 export function publicIdentityCandidates(results: SearchResult[], people: PersonCatalogState): IdentityCandidate[] {
+  results = results.filter(result => result.metadata?.hideFromWebsite !== true);
   const catalog = buildMovieCatalogFromResults(results).state;
   const byAsset = new Map(results.map(result => [result.assetKey, result]));
   const redirects = new Map<string, string[]>();
@@ -15,6 +16,8 @@ export function publicIdentityCandidates(results: SearchResult[], people: Person
     const title = selectPersonDisplayNames(entry.profile.names).primary;
     if (title) candidates.push({ kind: "person", key: entry.profile.personId, title, aliases: redirects.get(entry.profile.personId) ?? [] });
   }
-  for (const result of results) for (const item of [result, ...(result.variants ?? [])]) candidates.push({ kind: "video", key: item.assetKey, title: result.title });
+  for (const result of results) for (const item of [result, ...(result.variants ?? [])]) {
+    if (item.metadata?.hideFromWebsite !== true) candidates.push({ kind: "video", key: item.assetKey, title: result.title });
+  }
   return [...new Map(candidates.map(candidate => [`${candidate.kind}:${candidate.key}`, candidate])).values()];
 }

@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { websitePeopleAvailable } from "../public-identities";
 import {
   Building2,
   CalendarRange,
@@ -92,7 +93,7 @@ export function StatisticsDashboard() {
         <MetricCard icon={<Layers3 />} label="总收录" value={totals.titles} accent="text-emerald-200" />
         <MetricCard icon={<Clapperboard />} label="媒体规格" value={totals.variants} />
         <MetricCard icon={<Play />} label="即刻播放" value={totals.instantPlay} accent="text-amber-200" />
-        <MetricCard icon={<UsersRound />} label="人物" value={totals.people} />
+        {websitePeopleAvailable() ? <MetricCard icon={<UsersRound />} label="人物" value={totals.people} /> : null}
         <MetricCard icon={<Tags />} label="题材种类" value={totals.genreCount} />
         <MetricCard icon={<Globe2 />} label="国家/地区" value={totals.countryCount} />
         <MetricCard icon={<Building2 />} label="制作公司" value={totals.companyCount} />

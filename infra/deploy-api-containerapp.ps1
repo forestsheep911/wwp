@@ -50,6 +50,7 @@ param(
     [string]$MemberTable = "membercodes",
     [string]$SearchIndexTable = "movieindex",
     [string]$PersonCatalogTable = "peoplecatalog",
+    [string]$WebsitePeopleEnabled = $env:WWPDW_WEBSITE_PEOPLE_ENABLED,
     [string]$TspdtBrowseTable = "tspdtbrowse",
     [string]$AzCli = $(if ($env:WWPDW_AZ_CLI) { $env:WWPDW_AZ_CLI } else { "az" })
 )
@@ -58,6 +59,9 @@ $ErrorActionPreference = "Stop"
 
 . (Join-Path $PSScriptRoot "cloud-config.ps1")
 Initialize-CloudParameters -ScriptName $PSCommandPath -BoundParameters $PSBoundParameters
+if (-not $WebsitePeopleEnabled) {
+    $WebsitePeopleEnabled = Get-CloudConfigValue -Names @("WWPDW_WEBSITE_PEOPLE_ENABLED")
+}
 
 $DefaultNotionLibraryDatabaseId = "f47ef878-8acb-4e12-b604-011e95fb1738"
 $DefaultNotionMediaAssetsDatabaseId = "9bacb469-eff7-4c92-80bd-8db16838f2e2"
@@ -349,6 +353,9 @@ if ($exists) {
 
     $existingApp = $existingAppJson | ConvertFrom-Json
     $existingEnvironment = @($existingApp.properties.template.containers[0].env)
+    if (-not $WebsitePeopleEnabled) {
+        $WebsitePeopleEnabled = ($existingEnvironment | Where-Object { $_.name -eq "WWPDW_WEBSITE_PEOPLE_ENABLED" } | Select-Object -First 1).value
+    }
     $existingContainerSecretNames = @($existingApp.properties.configuration.secrets | ForEach-Object { $_.name })
 
     # --replace-env-vars removes every omitted variable. Carry all existing secret
@@ -383,6 +390,10 @@ if ($exists) {
             $envVars += "$environmentName=secretref:$containerSecretName"
         }
     }
+}
+
+if ($WebsitePeopleEnabled) {
+    $envVars += "WWPDW_WEBSITE_PEOPLE_ENABLED=$WebsitePeopleEnabled"
 }
 
 if (-not $exists) {

@@ -67,6 +67,23 @@ test('full metadata jobs remain manual, while image-only never touches schedule 
   else {assert.ok(change.includes('Manual'));assert.ok(!change.includes('--cron-expression'));}
  }
 });
+test('API redeploy retains People-off unless explicitly changed', async () => {
+ for (const [argv, expected] of [[[], 'false'], [['--website-people-enabled', 'true'], 'true']]) {
+  const {values, contract} = parseParameters('deploy-api-containerapp', argv, {}, {});
+  const {calls, io} = fake();
+  const az = io.az;
+  io.az = async args => {
+   const result = await az(args);
+   if (args[0] === 'containerapp' && args[1] === 'show') {
+    result.properties.template.containers[0].env.push({name: 'WWPDW_WEBSITE_PEOPLE_ENABLED', value: 'false'});
+   }
+   return result;
+  };
+  await execute('deploy-api-containerapp', values, contract, io);
+  const update = calls.find(args => args.includes('--replace-env-vars'));
+  assert.ok(update?.includes(`WWPDW_WEBSITE_PEOPLE_ENABLED=${expected}`));
+ }
+});
 test('failed worker executions return failure instead of a successful shell exit',async()=>{
  const {values,contract}=parseParameters('start-worker-job',[],{},{});const {io}=fake({workerState:'Failed'});
  await assert.rejects(execute('start-worker-job',values,contract,io),/Failed/);

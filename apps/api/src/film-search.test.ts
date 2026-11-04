@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFileSync } from "node:fs";
 import type { SearchResult } from "@wwpdw/shared";
 import { searchFilms } from "./film-search.js";
 
@@ -34,12 +33,4 @@ test("title matches lead cast matches; hidden works and leaf specs are excluded"
   const result = searchFilms([cast, leaf, title, duplicate, hidden], "国宝");
   assert.deepEqual(result.map(r => r.title), ["国宝", "另一部影片"]);
   assert.equal(result[0].variants?.length, 2);
-});
-
-test("film dialog does not request the independent People catalog", () => {
-  const app = readFileSync(new URL("../../web/src/App.tsx", import.meta.url), "utf8");
-  const effect = app.slice(app.indexOf("if (!searchOpen || !submittedSearch)"), app.indexOf("}, [submittedSearch, searchOpen])"));
-  assert.ok(effect.length > 0);
-  assert.doesNotMatch(effect, /searchPeople\(/);
-  assert.match(effect, /searchAssets\(normalizedQuery\)/);
 });

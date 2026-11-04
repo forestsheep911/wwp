@@ -195,6 +195,9 @@ AZURE_STORAGE_OSS_PREPARATION_TABLE=osspreparejobs
 AZURE_STORAGE_MEMBER_TABLE=membercodes
 AZURE_STORAGE_SEARCH_INDEX_TABLE=movieindex
 AZURE_STORAGE_PERSON_CATALOG_TABLE=peoplecatalog
+# Set false on the API to hide website People features and skip catalog reads.
+# This switch does not control scheduled People sync or enrichment.
+WWPDW_WEBSITE_PEOPLE_ENABLED=true
 # Optional separate table; blank means the People sync checkpoint/report uses
 # a separate partition inside AZURE_STORAGE_PERSON_CATALOG_TABLE.
 AZURE_STORAGE_PERSON_SYNC_TABLE=

@@ -1,4 +1,5 @@
 import { useSessionDraft } from "./cinema/use-session-draft";
+import { websitePeopleAvailable } from "./cinema/public-identities";
 import { commitNavigation, navigatePage, backTo, useLocationRoute, historyEntryKey, restoreScroll, saveScroll } from "./cinema/navigation";
 import { readSession, writeSession, setSessionScope, clearSessionState } from "./cinema/session-state";
 import { getMemberCollection, markMemberCollection } from "./api";
@@ -259,6 +260,7 @@ function normalizeFavorites(entries: FavoriteEntry[]) {
 
 function CinemaApp() {
   const { showToast } = useToast();
+  const peopleEnabled = websitePeopleAvailable();
   const locationRoute = useLocationRoute();
   const [initialRoute] = useState<CinemaRoute>(() => routeFromLocation());
   const [hasStoredAccessKey] = useState(false);
@@ -2719,12 +2721,15 @@ function CinemaApp() {
     setSearchPreviewLoading(true);
     const timer = window.setTimeout(async () => {
       try {
-        const [response, peopleResponse] = await Promise.all([searchAssets(normalizedQuery), searchPeople(normalizedQuery, 20)]);
+        const [response, peopleResponse] = await Promise.all([
+          searchAssets(normalizedQuery),
+          peopleEnabled ? searchPeople(normalizedQuery, 20) : undefined
+        ]);
         if (searchPreviewRequestRef.current !== requestId) {
           return;
         }
         setSearchPreviewResults(response.results);
-        setSearchPreviewPeople(peopleResponse.people);
+        setSearchPreviewPeople(peopleResponse?.people ?? []);
         setSearchSavedAt(Date.now());
       } catch (previewError) {
         if (searchPreviewRequestRef.current !== requestId) {
@@ -2746,7 +2751,7 @@ function CinemaApp() {
       window.clearTimeout(timer);
       searchPreviewRequestRef.current += 1;
     };
-  }, [submittedSearch, searchOpen, locationRoute.page]);
+  }, [submittedSearch, searchOpen, locationRoute.page, peopleEnabled]);
 
   useEffect(() => {
     if (!unlocked) {
@@ -3051,18 +3056,18 @@ function CinemaApp() {
       return;
     }
 
-    if (activeTab === "people" && !directoryLoaded && !directoryLoading) {
+    if (peopleEnabled && activeTab === "people" && !directoryLoaded && !directoryLoading) {
       void refreshPeopleDirectory();
     }
-  }, [activeTab, directoryLoaded, directoryLoading, role, unlocked]);
+  }, [activeTab, directoryLoaded, directoryLoading, peopleEnabled, role, unlocked]);
 
   useEffect(() => {
-    if (!unlocked || !role || activeTab !== "people" || personId || !directoryLoaded || directoryQuery === directoryAppliedQuery) {
+    if (!peopleEnabled || !unlocked || !role || activeTab !== "people" || personId || !directoryLoaded || directoryQuery === directoryAppliedQuery) {
       return;
     }
     const timer = window.setTimeout(() => void refreshPeopleDirectory(directoryQuery), 300);
     return () => window.clearTimeout(timer);
-  }, [activeTab, directoryAppliedQuery, directoryLoaded, directoryQuery, personId, role, unlocked]);
+  }, [activeTab, directoryAppliedQuery, directoryLoaded, directoryQuery, peopleEnabled, personId, role, unlocked]);
 
   useEffect(() => {
     if (!unlocked || !role) {
@@ -3205,7 +3210,7 @@ function CinemaApp() {
         query={searchDraft}
         submittedQuery={submittedSearch?.query}
         results={searchPreviewResults}
-        people={searchPreviewPeople}
+        people={peopleEnabled ? searchPreviewPeople : []}
         onOpenChange={handleSearchDialogOpenChange}
         onQueryChange={setSearchDraft}
         onSearch={(event) => void runDialogSearch(event)}
@@ -3370,7 +3375,7 @@ function CinemaApp() {
         onActiveTabChange={navigateToTab}
         onLock={lockCinema}
         onOpenHome={() => openBrowseChannel("recommended")}
-        onOpenPeople={() => navigateToTab("people")}
+        onOpenPeople={peopleEnabled ? () => navigateToTab("people") : undefined}
         onOpenStatistics={() => navigateToTab("statistics")}
         onOpenForum={() => navigateToTab("forum")}
         onOpenFavorites={() => navigateToTab("favorites")}

@@ -67,7 +67,7 @@ interface CinemaLayoutProps {
   onActiveTabChange: (value: AppTab) => void;
   onLock: () => void;
   onOpenHome: () => void;
-  onOpenPeople: () => void;
+  onOpenPeople?: () => void;
   onOpenStatistics: () => void;
   onOpenHelp: () => void;
   onOpenForum: () => void;
@@ -131,7 +131,7 @@ export function CinemaLayout({
   const touchMenuAction = useRef(false);
   const touchMenuGroups = [
     { title: "浏览与发现", items: [
-      { label: "人物索引", icon: UsersRound, action: onOpenPeople },
+      ...(onOpenPeople ? [{ label: "人物索引", icon: UsersRound, action: onOpenPeople }] : []),
       { label: "片库统计", icon: ChartNoAxesCombined, action: onOpenStatistics },
       { label: copy.layout.watchlist, icon: Compass, action: onOpenWatchlist },
       { label: copy.layout.forum, icon: MessageCircle, action: onOpenForum }
@@ -218,10 +218,10 @@ export function CinemaLayout({
                 </Dialog>
               </div>
               <div className="hidden items-center gap-2 xl:flex" data-desktop-header>
-              <Button variant="outline" size="icon" asChild title="人物索引"><a href="/people" onClick={event => followInternalLink(event, onOpenPeople)}>
+              {onOpenPeople ? <Button variant="outline" size="icon" asChild title="人物索引"><a href="/people" onClick={event => followInternalLink(event, onOpenPeople)}>
                 <UsersRound className="h-4 w-4" />
                 <span className="sr-only">人物索引</span>
-              </a></Button>
+              </a></Button> : null}
               <Button variant="outline" size="icon" asChild title="片库统计"><a href="/statistics" onClick={event => followInternalLink(event, onOpenStatistics)}>
                 <ChartNoAxesCombined className="h-4 w-4" />
                 <span className="sr-only">片库统计</span>

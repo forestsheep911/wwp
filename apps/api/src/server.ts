@@ -1,6 +1,6 @@
 import { gzipSync } from "node:zlib";
 import { publicIdentityCandidates } from "./public-identity-candidates.js";
-import { PublicIdentityStore } from "./public-identities.js";
+import { createPublicIdentityStore } from "./public-identities.js";
 import type { PublicIdentity } from "@wwpdw/shared";
 import { createCollectionDocumentStore } from "@wwpdw/cache-store";
 import { MemberCollectionService } from "./member-collection.js";
@@ -70,7 +70,7 @@ import {
   playbackCreditCost,
   validateMemberPasscode
 } from "@wwpdw/shared";
-import { createCacheStore, createPersonCatalogStore, createSearchIndexStore, createTspdtBrowseStore, isFreshReady } from "@wwpdw/cache-store";
+import { createCacheStore, createPersonCatalogStore, createSearchIndexStore, createTspdtBrowseStore, emptyPersonCatalogState, isFreshReady } from "@wwpdw/cache-store";
 import { createAccessStore, type AccessIdentity, type MemberCreditUsageList } from "./access-store.js";
 import { AiSummaryConfigError, AiSummaryTimeoutError, summarizeMovie } from "./ai-summary.js";
 import { isDirectMediaDownloadUrl } from "./direct-download.js";
@@ -107,7 +107,15 @@ const port = Number(process.env.API_PORT ?? 8787);
 const store = createCacheStore();
 const searchIndex = createSearchIndexStore();
 const memberCollections = new MemberCollectionService(createCollectionDocumentStore(), () => searchIndex.listAllResults(), result => store.hydrateMoviePosterUrls(result));
-const personCatalog = createPersonCatalogStore();
+const websitePeopleEnabled = !["0", "false", "no", "off"].includes(
+  (process.env.WWPDW_WEBSITE_PEOPLE_ENABLED ?? "true").toLowerCase()
+);
+const personCatalog = websitePeopleEnabled ? createPersonCatalogStore() : undefined;
+const disabledPersonCatalog = emptyPersonCatalogState(new Date(0).toISOString());
+
+async function readWebsitePersonCatalog() {
+  return personCatalog ? personCatalog.getState() : disabledPersonCatalog;
+}
 const tspdtBrowseStore = createTspdtBrowseStore();
 const accessStore = createAccessStore();
 const sessionStore = createSessionStore();
@@ -256,7 +264,7 @@ interface RequestContext {
   session?: AuthenticatedSession;
 }
 
-const publicIdentityStore = new PublicIdentityStore(path.resolve(process.env.WWPDW_LOCAL_DATA_DIR ?? ".local-data", "public-identities.json"));
+const publicIdentityStore = createPublicIdentityStore(path.resolve(process.env.WWPDW_LOCAL_DATA_DIR ?? ".local-data", "public-identities.json"));
 let publicIdentities: PublicIdentity[] = [];
 let publicIdentityJson = "";
 let publicIdentityGzip: Buffer | undefined;
@@ -267,11 +275,11 @@ async function refreshPublicIdentities() {
   if (Date.now() - publicIdentityUpdatedAt < 60_000) return publicIdentities;
   if (publicIdentityRefresh) return publicIdentityRefresh;
   publicIdentityRefresh = (async () => {
-    const [results, people] = await Promise.all([searchIndex.listAllResults(), personCatalog.getState()]);
+    const [results, people] = await Promise.all([searchIndex.listAllResults(), readWebsitePersonCatalog()]);
     const entries = await publicIdentityStore.sync(publicIdentityCandidates(results, people));
     publicIdentities = entries; publicIdentityLookup.clear();
     for (const entry of entries) for (const key of [entry.key, entry.id, ...entry.aliases]) publicIdentityLookup.set(`${entry.kind}:${key}`, entry);
-    publicIdentityJson = JSON.stringify({ entries }); publicIdentityGzip = gzipSync(publicIdentityJson);
+    publicIdentityJson = JSON.stringify({ entries, peopleEnabled: websitePeopleEnabled }); publicIdentityGzip = gzipSync(publicIdentityJson);
     publicIdentityUpdatedAt = Date.now(); return entries;
   })().finally(() => { publicIdentityRefresh = undefined; });
   return publicIdentityRefresh;
@@ -284,6 +292,7 @@ function publicPayload(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(publicPayload);
   const object = value as Record<string, unknown>;
   const output = Object.fromEntries(Object.entries(object).map(([key, item]) => [key, publicPayload(item)]));
+  if (!websitePeopleEnabled) delete output.personId;
   const identity = typeof object.personId === "string" ? publicIdentity("person", object.personId)
     : typeof object.assetKey === "string" ? publicIdentity("work", object.assetKey)
     : typeof object.workId === "string" ? publicIdentity("work", object.workId) : undefined;
@@ -1869,7 +1878,7 @@ async function handleBrowseAssets(url: URL, response: http.ServerResponse, conte
   const requestedPersonId = url.searchParams.get("person")?.trim();
   let personWorkIds: Set<string> | undefined;
   if (requestedPersonId) {
-    const person = getPublicPerson(await personCatalog.getState(), requestedPersonId);
+    const person = getPublicPerson(await readWebsitePersonCatalog(), requestedPersonId);
     personWorkIds = new Set(person?.works.map((work) => work.workId) ?? []);
   }
   const pagedLimitMaximum = channel === "movie" && view === "tspdtRank"
@@ -2018,7 +2027,7 @@ async function loadSiteStatistics(forceRefresh = false) {
       searchIndexEnabled ? searchIndex.getStats() : Promise.resolve(undefined),
       store.listCachedAssets(100_000),
       ossPreparationStore.list(1_000),
-      personCatalog.getState()
+      readWebsitePersonCatalog()
     ]);
     const readyAssetKeys = new Set([
       ...cachedAssets.map((asset) => asset.assetKey),
@@ -2028,7 +2037,7 @@ async function loadSiteStatistics(forceRefresh = false) {
       readyAssetKeys,
       people: listPublicPeople(peopleState, { limit: 1 }).total,
       latestIndexedAt: indexStats?.latestIndexedAt,
-      peopleProgress: buildPeopleProgress(results, peopleState)
+      peopleProgress: websitePeopleEnabled ? buildPeopleProgress(results, peopleState) : undefined
     });
     siteStatisticsCache = { expiresAt: Date.now() + siteStatisticsCacheTtlMs, value: statistics };
     return statistics;
@@ -5438,13 +5447,13 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
     }
 
     if (request.method === "GET" && pathname === "/api/admin/people/issues") {
-      sendJson(response, 200, listPublicPersonIssues(await personCatalog.getState()));
+      sendJson(response, 200, listPublicPersonIssues(await readWebsitePersonCatalog()));
       return;
     }
 
     if (request.method === "GET" && pathname === "/api/people") {
-      const state = await personCatalog.getState();
-      const visibleWorkIds = await visiblePersonWorkIds();
+      const state = await readWebsitePersonCatalog();
+      const visibleWorkIds = websitePeopleEnabled ? await visiblePersonWorkIds() : undefined;
       const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") ?? 20)));
       const offset = Math.max(0, Number(url.searchParams.get("offset") ?? 0));
       sendJson(response, 200, listPublicPeople(state, {
@@ -5459,8 +5468,9 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
 
     const personMatch = pathname.match(/^\/api\/people\/([^/]+)$/);
     if (request.method === "GET" && personMatch) {
-      const state = await personCatalog.getState();
-      const person = getPublicPerson(state, publicIdentity("person", decodeURIComponent(personMatch[1]))?.key ?? decodeURIComponent(personMatch[1]), { visibleWorkIds: await visiblePersonWorkIds() });
+      const state = await readWebsitePersonCatalog();
+      const visibleWorkIds = websitePeopleEnabled ? await visiblePersonWorkIds() : undefined;
+      const person = getPublicPerson(state, publicIdentity("person", decodeURIComponent(personMatch[1]))?.key ?? decodeURIComponent(personMatch[1]), { visibleWorkIds });
       if (!person) {
         sendJson(response, 404, { error: "Person was not found." });
         return;

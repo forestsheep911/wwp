@@ -1,4 +1,4 @@
-import { entityPath, resolveIdentity } from "./public-identities";
+import { entityPath, resolveIdentity, websitePeopleAvailable } from "./public-identities";
 import type { PlaybackLine } from "@wwpdw/shared";
 import type { AppTab, BrowseChannel, BrowseViewId } from "./types";
 
@@ -87,8 +87,10 @@ export function routeFromUrl(url: URL): CinemaRoute {
   const params = url.searchParams;
   let pathname: string;
   try { pathname = decodeURIComponent(url.pathname).replace(/\/$/, "") || "/"; } catch { pathname = "/invalid"; }
-  const graph = pathname.endsWith("/graph");
-  const basePath = graph ? pathname.slice(0, -6) : pathname;
+  const graphPath = pathname.endsWith("/graph");
+  const basePath = graphPath ? pathname.slice(0, -6) : pathname;
+  const peopleEnabled = websitePeopleAvailable();
+  const graph = graphPath && peopleEnabled;
   const work = basePath.match(/^\/works\/(?:.*-)?(w_[a-zA-Z0-9]+)$/);
   const person = basePath.match(/^\/people\/(?:.*-)?(p_[a-zA-Z0-9]+)$/);
   const legacyPerson = !person && basePath.match(/^\/people\/([^/]+)$/);
@@ -105,9 +107,12 @@ export function routeFromUrl(url: URL): CinemaRoute {
   const invalidSection = section && !(section[1] === "profile" ? ["notices", "requests", "usage"] : ["cached", "jobs", "passes", "invites", "requests", "notices", "security", "oss-poc"]).includes(section[2]);
   const page = !known || invalidSection ? "notFound" : videoKey ? "watch" : graph ? "graph" : personKey ? "person" : workKey ? "work" : basePath === "/search" || (basePath === "/" && params.has("q")) ? "search" : thread ? "thread" : "list";
   const browseChannel = isBrowseChannel(params.get("channel")) ? params.get("channel") as BrowseChannel : "recommended";
+  if (!peopleEnabled && !videoKey && (tab === "people" || personKey)) {
+    return { tab: "library", page: "notFound", browseChannel, browseView: defaultBrowseView(browseChannel), query: "" };
+  }
   return { tab, page, graph, browseChannel, browseView: isBrowseView(params.get("view")) ? params.get("view") as BrowseViewId : defaultBrowseView(browseChannel),
     query: params.get("q") ?? "", scope: params.get("scope") ?? "all", threadId: thread?.[1], section: section?.[2],
-    personId: personKey ? resolveIdentity("person", personKey)?.key ?? personKey : undefined,
+    personId: peopleEnabled && personKey ? resolveIdentity("person", personKey)?.key ?? personKey : undefined,
     detailAssetKey: workKey ? resolveIdentity("work", workKey)?.key ?? workKey : undefined,
     playerAssetKey: videoKey ? resolveIdentity("video", videoKey)?.key ?? videoKey : undefined,
     playerLine: videoKey && ["domestic", "international"].includes(params.get("line") ?? "") ? params.get("line") as PlaybackLine : undefined,

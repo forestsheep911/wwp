@@ -1,5 +1,7 @@
 export { createCollectionDocumentStore, LocalCollectionDocumentStore, CollectionConflict } from "./member-collection-store.js";
 export type { CollectionDocumentStore } from "./member-collection-store.js";
+export { AzurePublicIdentityStorage, PublicIdentityConflict } from "./public-identity-storage.js";
+export type { PublicIdentityRegistry, PublicIdentityStorage } from "./public-identity-storage.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { AzureCacheStore } from "./azure.js";
