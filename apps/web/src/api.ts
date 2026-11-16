@@ -65,7 +65,10 @@ import { unwrapAuthenticatedSession, type AuthenticatedSessionEnvelope } from ".
 import { retryAfterCsrfRecovery } from "./csrf-recovery";
 
 const apiBaseUrl = normalizeApiBaseUrl(import.meta.env.VITE_API_BASE_URL);
-const backendWakeTimeoutMs = 90_000;
+const backendWakeTimeoutMs = 20_000;
+const backendWakeMaxAttempts = 4;
+const backendWakeRetryDelayMs = 1_000;
+let backendWakePromise: Promise<boolean> | undefined;
 
 export class ApiError extends Error {
   constructor(
@@ -80,9 +83,68 @@ export class ApiError extends Error {
 }
 
 let csrfToken = "";
+let authGeneration = 0;
+let authenticatedSubject: string | undefined;
+let authRequestTail: Promise<void> = Promise.resolve();
+type AuthSnapshot = { generation: number; subject?: string };
+
+function authSnapshot(): AuthSnapshot {
+  return { generation: authGeneration, subject: authenticatedSubject };
+}
+
+function sameAuthentication(snapshot: AuthSnapshot) {
+  return snapshot.generation === authGeneration && snapshot.subject === authenticatedSubject;
+}
+
+function assertAuthentication(snapshot: AuthSnapshot) {
+  if (sameAuthentication(snapshot)) return;
+  throw authenticationChangedError();
+}
+
+function authenticationChangedError() {
+  const error = new Error("登录状态已变化，请重试当前操作。");
+  error.name = "AbortError";
+  return error;
+}
+
+function assertAuthenticationGeneration(generation: number) {
+  if (generation !== authGeneration) throw authenticationChangedError();
+}
+
+function authenticationSubject(auth: AuthCheckResponse) {
+  return auth.role === "admin" ? "admin" : `member:${auth.member?.id ?? ""}`;
+}
+
+function serializeAuthentication<T>(action: () => Promise<T>) {
+  const pending = authRequestTail.then(action);
+  authRequestTail = pending.then(() => undefined, () => undefined);
+  return pending;
+}
+
+function acceptAuthentication(auth: AuthCheckResponse, token: string | undefined, snapshot: AuthSnapshot) {
+  assertAuthentication(snapshot);
+  const subject = authenticationSubject(auth);
+  // A different tab may have changed the shared session cookie.
+  if (authenticatedSubject !== undefined && authenticatedSubject !== subject) {
+    clearAccessKey();
+    throw new ApiError("登录账号已在其他页面变更，请重新登录。", 401, "client-auth-context");
+  }
+  authenticatedSubject = subject;
+  csrfToken = token ?? "";
+}
+
+function beginAuthenticationChange() {
+  clearAccessKey();
+  return authSnapshot();
+}
+
 export function getAccessKey() { return ""; }
 export function setAccessKey(_value: string) { /* authentication is server-cookie-only */ }
-export function clearAccessKey() { csrfToken = ""; }
+export function clearAccessKey() {
+  authGeneration += 1;
+  authenticatedSubject = undefined;
+  csrfToken = "";
+}
 
 export function isUnauthorizedError(error: unknown) {
   return error instanceof ApiError && error.statusCode === 401;
@@ -100,22 +162,49 @@ function apiUrl(path: string) {
   return apiRequestUrl(apiBaseUrl, path);
 }
 
+async function pollBackendReadiness(): Promise<boolean> {
+  for (let attempt = 1; attempt <= backendWakeMaxAttempts; attempt++) {
+    try {
+      const response = await fetch(healthRequestUrl(apiBaseUrl), {
+        cache: "no-store",
+        signal: AbortSignal.timeout(backendWakeTimeoutMs)
+      });
+      if (response.status === 200) return true;
+      if (response.status !== 408 && response.status < 500) return false;
+    } catch {
+      // Cold instances may outlast a single proxy request. Only this GET is retried.
+    }
+    if (attempt < backendWakeMaxAttempts) {
+      await new Promise<void>(resolve => setTimeout(resolve, backendWakeRetryDelayMs));
+    }
+  }
+  return false;
+}
+
 export async function wakeBackend() {
-  const response = await fetch(healthRequestUrl(apiBaseUrl), {
-    cache: "no-store",
-    signal: AbortSignal.timeout(backendWakeTimeoutMs)
-  });
-  return response.ok;
+  backendWakePromise ??= pollBackendReadiness().finally(() => { backendWakePromise = undefined; });
+  return backendWakePromise;
+}
+
+async function waitForAuthenticationBackend(authentication: AuthSnapshot) {
+  const ready = await wakeBackend();
+  assertAuthentication(authentication);
+  if (!ready) throw new ApiError("服务暂时不可用，请稍后重试。", 503, "cold-start-readiness");
 }
 
 function createRequestId() {
   return globalThis.crypto?.randomUUID?.() ?? `req_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
+async function request<T>(url: string, init?: RequestInit, options: { inAuthQueue?: boolean; recoverCsrf?: boolean; publicAuth?: boolean } = {}): Promise<T> {
+  const authentication = authSnapshot();
   const method = init?.method ?? "GET";
   const unsafeRequest = !["GET", "HEAD"].includes(method);
   const performRequest = async (): Promise<T> => {
+    assertAuthentication(authentication);
+    if (unsafeRequest && authentication.subject === undefined && !options.publicAuth) {
+      throw new ApiError("请重新登录后再操作。", 401, "client-auth-context");
+    }
     const requestId = createRequestId();
     const response = await fetch(url, {
       ...init,
@@ -148,31 +237,85 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 
   return retryAfterCsrfRecovery(
     performRequest,
-    () => checkAccess(),
+    async () => {
+      assertAuthentication(authentication);
+      const auth = await (options.inAuthQueue ? readAccess(authentication, { syncIdentities: false }) : checkAccess());
+      assertAuthentication(authentication);
+      if (authenticationSubject(auth) !== authentication.subject) {
+        // Never replay a previous account's body under the newly observed cookie.
+        throw new Error("登录账号已变化，请重新执行当前操作。");
+      }
+    },
     (error) => unsafeRequest
+      && options.recoverCsrf !== false
+      && authentication.subject !== undefined
+      && sameAuthentication(authentication)
       && error instanceof ApiError
       && error.statusCode === 403
       && error.message === "Cross-site request verification failed."
   );
 }
 
+async function readAccess(authentication: AuthSnapshot, options: { syncIdentities?: boolean } = {}) {
+  assertAuthentication(authentication);
+  const auth = await request<AuthCheckResponse & { csrfToken?: string }>(apiUrl("/api/auth/check"), undefined, { recoverCsrf: false });
+  assertAuthentication(authentication);
+  if (options.syncIdentities !== false) await loadPublicIdentities();
+  acceptAuthentication(auth, auth.csrfToken, authentication);
+  return auth;
+}
+
 export function checkAccess() {
-  return request<AuthCheckResponse & { csrfToken?: string }>(apiUrl("/api/auth/check")).then(async (auth) => {
-    await loadPublicIdentities();
-    csrfToken = auth.csrfToken ?? "";
-    return auth;
+  const generation = authGeneration;
+  return serializeAuthentication(() => {
+    assertAuthenticationGeneration(generation);
+    // An earlier queued restoration may discover the subject in this same
+    // generation. Bind to it only after rejecting superseded auth intentions.
+    return readAccess(authSnapshot());
   });
 }
 
 export function login(passcode: string) {
-  return request<AuthenticatedSessionEnvelope>(apiUrl("/api/auth/login"), { method: "POST", body: JSON.stringify({ passcode }) }).then(async (response) => {
+  const authentication = beginAuthenticationChange();
+  return serializeAuthentication(async () => {
+    assertAuthentication(authentication);
+    await waitForAuthenticationBackend(authentication);
+    const response = await request<AuthenticatedSessionEnvelope>(apiUrl("/api/auth/login"), { method: "POST", body: JSON.stringify({ passcode }) }, { recoverCsrf: false, publicAuth: true });
+    assertAuthentication(authentication);
     await loadPublicIdentities();
-    csrfToken = response.csrfToken ?? "";
+    acceptAuthentication(response.auth, response.csrfToken, authentication);
     return unwrapAuthenticatedSession(response);
   });
 }
 
-export function logout() { return request<{ ok: true }>(apiUrl("/api/auth/logout"), { method: "POST" }).finally(() => { csrfToken = ""; }); }
+export function logout() {
+  // Invalidate pending business actions immediately, while retaining the CSRF
+  // token needed to revoke this browser's current session.
+  authGeneration += 1;
+  const generation = authGeneration;
+  return serializeAuthentication(async () => {
+    assertAuthenticationGeneration(generation);
+    try {
+      // An invalidated login response can still have installed its Cookie.
+      // Resolve that session inside the queue before trying to revoke it.
+      if (authenticatedSubject === undefined) {
+        try {
+          await readAccess(authSnapshot(), { syncIdentities: false });
+        } catch (error) {
+          if (!isUnauthorizedError(error)) throw error;
+          assertAuthenticationGeneration(generation);
+          return { ok: true };
+        }
+      }
+      assertAuthenticationGeneration(generation);
+      const response = await request<{ ok: true }>(apiUrl("/api/auth/logout"), { method: "POST" }, { inAuthQueue: true });
+      assertAuthenticationGeneration(generation);
+      return response;
+    } finally {
+      if (generation === authGeneration) clearAccessKey();
+    }
+  });
+}
 
 export interface BrowserSession {
   id: string;
@@ -184,40 +327,77 @@ export interface BrowserSession {
   current: boolean;
 }
 
-export function listSessions() { return request<{ sessions: BrowserSession[] }>(apiUrl("/api/auth/sessions")); }
-export function revokeSession(id: string) { return request<{ ok: true }>(apiUrl(`/api/auth/sessions/${encodeURIComponent(id)}`), { method: "DELETE" }); }
+export function listSessions(signal?: AbortSignal) { return request<{ sessions: BrowserSession[] }>(apiUrl("/api/auth/sessions"), { signal }); }
+export function revokeSession(id: string) {
+  const authentication = authSnapshot();
+  return serializeAuthentication(async () => {
+    assertAuthentication(authentication);
+    const response = await request<{ ok: true }>(apiUrl(`/api/auth/sessions/${encodeURIComponent(id)}`), { method: "DELETE" }, { inAuthQueue: true });
+    assertAuthentication(authentication);
+    return response;
+  });
+}
 
 export function registerMember(input: RegisterMemberRequest) {
-  return request<RegisterMemberResponse>(apiUrl("/api/auth/register"), {
-    method: "POST",
-    body: JSON.stringify(input)
-  }).then(async (response) => { csrfToken = (response as RegisterMemberResponse & { csrfToken?: string }).csrfToken ?? ""; await loadPublicIdentities(); return response; });
+  const authentication = beginAuthenticationChange();
+  return serializeAuthentication(async () => {
+    assertAuthentication(authentication);
+    await waitForAuthenticationBackend(authentication);
+    const response = await request<RegisterMemberResponse & { csrfToken?: string }>(apiUrl("/api/auth/register"), {
+      method: "POST",
+      body: JSON.stringify(input)
+    }, { recoverCsrf: false, publicAuth: true });
+    assertAuthentication(authentication);
+    await loadPublicIdentities();
+    acceptAuthentication(response.auth, response.csrfToken, authentication);
+    return response;
+  });
 }
 
 export function changeMemberPasscode(input: ChangeMemberPasscodeRequest) {
+  const authentication = authSnapshot();
   return request<ChangeMemberPasscodeResponse>(apiUrl("/api/auth/passcode"), {
     method: "POST",
     body: JSON.stringify(input)
-  }).then((response) => { csrfToken = (response as ChangeMemberPasscodeResponse & { csrfToken?: string }).csrfToken ?? csrfToken; return response; });
+  }).then((response) => {
+    assertAuthentication(authentication);
+    csrfToken = (response as ChangeMemberPasscodeResponse & { csrfToken?: string }).csrfToken ?? csrfToken;
+    return response;
+  });
 }
 
-export function updateMemberProfile(input: UpdateMemberProfileRequest) {
+export function updateMemberProfile(input: UpdateMemberProfileRequest, signal?: AbortSignal) {
+  const authentication = authSnapshot();
   return request<UpdateMemberProfileResponse>(apiUrl("/api/member/profile"), {
     method: "POST",
+    signal,
     body: JSON.stringify(input)
-  }).then((response) => { csrfToken = (response as UpdateMemberProfileResponse & { csrfToken?: string }).csrfToken ?? csrfToken; return response; });
+  }).then((response) => {
+    assertAuthentication(authentication);
+    csrfToken = (response as UpdateMemberProfileResponse & { csrfToken?: string }).csrfToken ?? csrfToken;
+    return response;
+  });
 }
 
 export function resetMemberPasscode(input: ResetMemberPasscodeRequest) {
-  return request<ResetMemberPasscodeResponse>(apiUrl("/api/auth/reset-passcode"), {
-    method: "POST",
-    body: JSON.stringify(input)
-  }).then(async (response) => { csrfToken = (response as ResetMemberPasscodeResponse & { csrfToken?: string }).csrfToken ?? ""; await loadPublicIdentities(); return response; });
+  const authentication = beginAuthenticationChange();
+  return serializeAuthentication(async () => {
+    assertAuthentication(authentication);
+    await waitForAuthenticationBackend(authentication);
+    const response = await request<ResetMemberPasscodeResponse & AuthenticatedSessionEnvelope>(apiUrl("/api/auth/reset-passcode"), {
+      method: "POST",
+      body: JSON.stringify(input)
+    }, { recoverCsrf: false, publicAuth: true });
+    assertAuthentication(authentication);
+    await loadPublicIdentities();
+    acceptAuthentication(response.auth, response.csrfToken, authentication);
+    return response;
+  });
 }
 
-export function listOwnCreditUsage(limit = 50) {
+export function listOwnCreditUsage(limit = 50, signal?: AbortSignal) {
   const params = new URLSearchParams({ limit: String(limit) });
-  return request<MemberCreditUsageResponse>(apiUrl(`/api/member/credit-usage?${params.toString()}`));
+  return request<MemberCreditUsageResponse>(apiUrl(`/api/member/credit-usage?${params.toString()}`), { signal });
 }
 
 export function createMovieRequest(input: CreateMovieRequestRequest) {
@@ -227,14 +407,14 @@ export function createMovieRequest(input: CreateMovieRequestRequest) {
   });
 }
 
-export function listOwnMovieRequests(limit = 50) {
+export function listOwnMovieRequests(limit = 50, signal?: AbortSignal) {
   const params = new URLSearchParams({ limit: String(limit) });
-  return request<MovieRequestsResponse>(apiUrl(`/api/member/movie-requests?${params.toString()}`));
+  return request<MovieRequestsResponse>(apiUrl(`/api/member/movie-requests?${params.toString()}`), { signal });
 }
 
-export function listOwnNotices(limit = 50) {
+export function listOwnNotices(limit = 50, signal?: AbortSignal) {
   const params = new URLSearchParams({ limit: String(limit) });
-  return request<MemberNoticeListResponse>(apiUrl(`/api/member/notices?${params.toString()}`));
+  return request<MemberNoticeListResponse>(apiUrl(`/api/member/notices?${params.toString()}`), { signal });
 }
 
 export function markOwnNoticeRead(id: string) {
@@ -272,10 +452,10 @@ export function createForumReply(id: string, input: CreateForumReplyRequest) {
   );
 }
 
-export function searchAssets(query: string, line?: PlaybackLine) {
+export function searchAssets(query: string, line?: PlaybackLine, signal?: AbortSignal) {
   const params = new URLSearchParams({ q: query });
   if (line) params.set("line", line);
-  return request<SearchResponse>(apiUrl(`/api/search?${params.toString()}`));
+  return request<SearchResponse>(apiUrl(`/api/search?${params.toString()}`), { signal });
 }
 
 export function browseAssets(
@@ -310,9 +490,9 @@ export function getSiteStatistics(refresh = false) {
   return request<SiteStatistics>(apiUrl(refresh ? "/api/site-statistics?refresh=true" : "/api/site-statistics"));
 }
 
-export function searchPeople(query: string, limit = 20, offset = 0) {
+export function searchPeople(query: string, limit = 20, offset = 0, signal?: AbortSignal) {
   const params = new URLSearchParams({ q: query, limit: String(limit), offset: String(offset) });
-  return request<PublicPersonListResponse>(apiUrl(`/api/people?${params.toString()}`));
+  return request<PublicPersonListResponse>(apiUrl(`/api/people?${params.toString()}`), { signal });
 }
 
 export function getPerson(personId: string, signal?: AbortSignal) {
@@ -393,7 +573,7 @@ export function getPlayback(assetKey: string, admissionTicketId?: string, line?:
   if (admissionTicketId) params.set("admission", admissionTicketId);
   if (line) params.set("line", line);
   const suffix = params.size > 0 ? `?${params.toString()}` : "";
-  return request<PlaybackResponse>(apiUrl(`/api/playback/${encodeURIComponent(assetKey)}${suffix}`));
+  return request<PlaybackResponse>(apiUrl(`/api/playback/${encodeURIComponent(assetKey)}${suffix}`), { method: "POST" });
 }
 
 export interface PlaybackClientDiagnostic {
@@ -425,23 +605,23 @@ export function getLibraryAsset(assetKey: string) {
   return request<LibraryAssetResponse>(apiUrl(`/api/library-assets/${encodeURIComponent(assetKey)}`));
 }
 
-export function listCachedAssets(limit = 100, line?: PlaybackLine) {
+export function listCachedAssets(limit = 100, line?: PlaybackLine, signal?: AbortSignal) {
   const params = new URLSearchParams({ limit: String(limit) });
   if (line) params.set("line", line);
-  return request<CachedAssetsResponse>(apiUrl(`/api/cached-assets?${params.toString()}`));
+  return request<CachedAssetsResponse>(apiUrl(`/api/cached-assets?${params.toString()}`), { signal });
 }
 
-export function listMemberCodes() {
-  return request<MemberCodeListResponse>(apiUrl("/api/admin/member-codes"));
+export function listMemberCodes(signal?: AbortSignal) {
+  return request<MemberCodeListResponse>(apiUrl("/api/admin/member-codes"), { signal });
 }
 
-export function listMemberInvitations() {
-  return request<MemberInvitationListResponse>(apiUrl("/api/admin/member-invitations"));
+export function listMemberInvitations(signal?: AbortSignal) {
+  return request<MemberInvitationListResponse>(apiUrl("/api/admin/member-invitations"), { signal });
 }
 
-export function listAdminNotices(limit = 100) {
+export function listAdminNotices(limit = 100, signal?: AbortSignal) {
   const params = new URLSearchParams({ limit: String(limit) });
-  return request<MemberNoticeListResponse>(apiUrl(`/api/admin/notices?${params.toString()}`));
+  return request<MemberNoticeListResponse>(apiUrl(`/api/admin/notices?${params.toString()}`), { signal });
 }
 
 export function createAdminNotice(input: CreateMemberNoticeRequest) {
@@ -505,21 +685,21 @@ export function adjustMemberCredits(input: AdjustMemberCreditsRequest) {
   );
 }
 
-export function listMemberCreditUsage(id: string, limit = 50) {
+export function listMemberCreditUsage(id: string, limit = 50, signal?: AbortSignal) {
   const params = new URLSearchParams({ limit: String(limit) });
   return request<MemberCreditUsageResponse>(
-    apiUrl(`/api/admin/member-codes/${encodeURIComponent(id)}/credit-usage?${params.toString()}`)
+    apiUrl(`/api/admin/member-codes/${encodeURIComponent(id)}/credit-usage?${params.toString()}`), { signal }
   );
 }
 
-export function listCacheJobs(limit = 20) {
+export function listCacheJobs(limit = 20, signal?: AbortSignal) {
   const params = new URLSearchParams({ limit: String(limit) });
-  return request<AdminCacheJobsResponse>(apiUrl(`/api/admin/cache-jobs?${params.toString()}`));
+  return request<AdminCacheJobsResponse>(apiUrl(`/api/admin/cache-jobs?${params.toString()}`), { signal });
 }
 
-export function listLoginAudit(limit = 50) {
+export function listLoginAudit(limit = 50, signal?: AbortSignal) {
   const params = new URLSearchParams({ limit: String(limit) });
-  return request<AdminLoginAuditResponse>(apiUrl(`/api/admin/login-audit?${params.toString()}`));
+  return request<AdminLoginAuditResponse>(apiUrl(`/api/admin/login-audit?${params.toString()}`), { signal });
 }
 
 export interface AdminOssPlaybackPocStatus {
@@ -594,9 +774,9 @@ export function deleteAdminOssPreparation(id: string) {
   );
 }
 
-export function listMovieRequests(limit = 100) {
+export function listMovieRequests(limit = 100, signal?: AbortSignal) {
   const params = new URLSearchParams({ limit: String(limit) });
-  return request<MovieRequestsResponse>(apiUrl(`/api/admin/movie-requests?${params.toString()}`));
+  return request<MovieRequestsResponse>(apiUrl(`/api/admin/movie-requests?${params.toString()}`), { signal });
 }
 
 export function updateMovieRequestStatus(id: string, input: UpdateMovieRequestStatusRequest) {

@@ -6,6 +6,7 @@ const browseCacheDatabaseVersion = 1;
 
 export const browseCacheTtlMs = 10 * 60 * 1000;
 export const browseCacheReadDeadlineMs = 250;
+export const browseCacheWriteDeadlineMs = 1000;
 
 export type BrowseCacheEntry<T> = {
   savedAt: number;
@@ -121,22 +122,43 @@ export async function readBrowseCache<T>(
   });
 }
 
-export async function writeBrowseCache<T>(key: string, value: T) {
-  const database = await openBrowseCacheDatabase();
+export async function writeBrowseCache<T>(key: string, value: T, deadlineMs = browseCacheWriteDeadlineMs) {
+  const startedAt = Date.now();
+  const database = await openBrowseCacheDatabase(deadlineMs);
   if (!database) {
+    return;
+  }
+  const remainingMs = deadlineMs - (Date.now() - startedAt);
+  if (remainingMs <= 0) {
+    database.close();
     return;
   }
 
   await new Promise<void>((resolve) => {
-    const transaction = database.transaction(browseCacheStoreName, "readwrite");
-    transaction.objectStore(browseCacheStoreName).put({ savedAt: Date.now(), value } satisfies BrowseCacheEntry<T>, key);
-    transaction.oncomplete = () => {
+    let settled = false;
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    let transaction: IDBTransaction | undefined;
+    const finish = (abort = false) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      if (abort) {
+        try { transaction?.abort(); } catch { /* already completed */ }
+      }
       database.close();
       resolve();
     };
-    transaction.onerror = () => {
-      database.close();
-      resolve();
-    };
+    // Browser cache writes are best effort. Quota, clone, and database errors
+    // must neither reject an unobserved promise nor retain an open connection.
+    try {
+      transaction = database.transaction(browseCacheStoreName, "readwrite");
+      transaction.objectStore(browseCacheStoreName).put({ savedAt: Date.now(), value } satisfies BrowseCacheEntry<T>, key);
+      transaction.oncomplete = () => finish();
+      transaction.onerror = () => finish();
+      transaction.onabort = () => finish();
+      deadline = setTimeout(() => finish(true), remainingMs);
+    } catch {
+      finish(true);
+    }
   });
 }

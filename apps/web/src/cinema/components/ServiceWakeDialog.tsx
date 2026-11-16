@@ -1,13 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowRight, CheckCircle2, CircleHelp, Loader2, Pause, XCircle } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { ArrowRight, CheckCircle2, CircleHelp, Loader2, XCircle } from "lucide-react";
 import { Button } from "../../components/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../../components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../../components/ui/dialog";
 import { cn } from "../../lib/utils";
 import { copy } from "../i18n";
 import { createWakeQuizOrder, wakeQuizQuestions } from "../wake-quiz";
 
 export const serviceWakeDelayMs = 1600;
-export const serviceWakeAutoNextDelayMs = 2000;
 
 const optionLetters = ["A", "B", "C", "D"] as const;
 
@@ -22,21 +21,18 @@ export function ServiceWakeDialog({
   dismissible?: boolean;
   title?: string;
 }) {
+  const [quizExpanded, setQuizExpanded] = useState(false);
   const [quizOrder, setQuizOrder] = useState(() => createWakeQuizOrder());
   const [questionCursor, setQuestionCursor] = useState(0);
   const [selectedIndex, setSelectedIndex] = useState<number | undefined>();
-  const [autoAdvancePaused, setAutoAdvancePaused] = useState(false);
-  const advanceButtonRef = useRef<HTMLButtonElement>(null);
   const currentQuestion = wakeQuizQuestions[quizOrder[questionCursor] ?? 0];
   const answered = selectedIndex !== undefined;
-  const autoAdvanceActive = answered && !autoAdvancePaused;
   const correctOption = currentQuestion.options[currentQuestion.answerIndex];
   const selectedOption = selectedIndex !== undefined ? currentQuestion.options[selectedIndex] : undefined;
   const isCorrect = selectedIndex === currentQuestion.answerIndex;
 
   const goToNextQuestion = useCallback(() => {
     setSelectedIndex(undefined);
-    setAutoAdvancePaused(false);
     setQuestionCursor((currentCursor) => {
       const nextCursor = currentCursor + 1;
 
@@ -54,26 +50,12 @@ export function ServiceWakeDialog({
       return;
     }
 
+    setQuizExpanded(false);
     setQuizOrder(createWakeQuizOrder(Date.now()));
     setQuestionCursor(0);
     setSelectedIndex(undefined);
-    setAutoAdvancePaused(false);
   }, [open]);
 
-  useEffect(() => {
-    if (answered) {
-      advanceButtonRef.current?.focus();
-    }
-  }, [answered, questionCursor]);
-
-  useEffect(() => {
-    if (!autoAdvanceActive) {
-      return;
-    }
-
-    const timer = window.setTimeout(goToNextQuestion, serviceWakeAutoNextDelayMs);
-    return () => window.clearTimeout(timer);
-  }, [autoAdvanceActive, goToNextQuestion, questionCursor]);
 
   function answerQuestion(optionIndex: number) {
     if (selectedIndex !== undefined) {
@@ -81,14 +63,8 @@ export function ServiceWakeDialog({
     }
 
     setSelectedIndex(optionIndex);
-    setAutoAdvancePaused(false);
   }
 
-  function pauseAutoAdvance() {
-    if (answered) {
-      setAutoAdvancePaused(true);
-    }
-  }
 
   return (
     <Dialog
@@ -100,7 +76,7 @@ export function ServiceWakeDialog({
       }}
     >
       <DialogContent
-        className="max-h-[calc(100dvh-0.75rem)] overflow-hidden p-0 sm:w-[min(94vw,520px)]"
+        className="max-h-[calc(100dvh-0.75rem)] overflow-y-auto p-0 sm:w-[min(94vw,520px)]"
         hideCloseButton={!dismissible}
         onEscapeKeyDown={(event) => {
           if (!dismissible) {
@@ -130,7 +106,10 @@ export function ServiceWakeDialog({
             </DialogTitle>
           </DialogHeader>
 
-          <div className="grid gap-4 px-5 pb-5 pt-2">
+          <DialogDescription className="px-5 pb-2 pt-2">正在连接影院服务，完成后会自动继续。首次连接可能需要一些时间。</DialogDescription>
+          <details className="px-5 pb-5" open={quizExpanded} onToggle={event => setQuizExpanded(event.currentTarget.open)}>
+            <summary className="min-h-11 cursor-pointer py-3 text-sm text-slate-400">等待时玩一道电影知识题（可选）</summary>
+          <div className="grid gap-4 pt-2">
             <section className="grid gap-4 rounded-xl border border-slate-800 bg-slate-950 p-4 shadow-2xl shadow-black/20 sm:rounded-md">
               <div className="flex items-center">
                 <span className="rounded-md border border-cyan-300/25 bg-cyan-300/10 px-2 py-1 text-xs font-semibold text-cyan-100">
@@ -225,13 +204,12 @@ export function ServiceWakeDialog({
                   <div className="grid gap-2 sm:flex sm:justify-end">
                     <Button
                       className="w-full sm:w-auto"
-                      ref={advanceButtonRef}
                       size="sm"
                       type="button"
-                      onClick={autoAdvancePaused ? goToNextQuestion : pauseAutoAdvance}
+                      onClick={goToNextQuestion}
                     >
-                      {autoAdvancePaused ? copy.access.wake.next : copy.access.wake.pause}
-                      {autoAdvancePaused ? <ArrowRight className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
+                      {copy.access.wake.next}
+                      <ArrowRight className="h-4 w-4" />
                     </Button>
                   </div>
                 </div>
@@ -243,6 +221,7 @@ export function ServiceWakeDialog({
               )}
             </div>
           </div>
+          </details>
         </div>
       </DialogContent>
     </Dialog>

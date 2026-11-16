@@ -403,12 +403,12 @@ export const zhCN = {
         body: "🍀 代币不是为了卡住大家，而是让每个人对用量有直观感觉。代币不够可以找管理员索取，但请尽量避免误点、重复准备和随手试大文件。"
       },
       {
-        title: "准备为什么要花钱",
-        body: "准备就是把片子提前放到可以播放的位置。它会占空间，也会产生上传、下载和保存成本；片子越大、规格越高，准备一次消耗越明显。"
+        title: "准备文件免费",
+        body: "准备会把所选版本放到付费线路的播放位置。准备期间不扣代币。"
       },
       {
-        title: "播放也会另花钱",
-        body: "准备好了不代表后续播放完全免费。在线播放会持续走网络流量，尤其是长片和高清规格；所以真正开始看时，还会按播放规则确认观看代币。"
+        title: "在线播放怎么计费",
+        body: "免费在线播放会在新标签页打开 Notion。收费国内线路和收费国际线路均按 1 G 收 1 代币，保留两位小数，选线路时就能看到价格。"
       },
       {
         title: "已经准备就少等待",
@@ -428,7 +428,7 @@ export const zhCN = {
       }
     ],
     flowTitle: "简单流程",
-    flowBody: "先在推荐、电影、电视、动画里挑片；确定真的要看，再选择合适规格。如果还没准备好，就等待准备完成；准备完成后再确认播放。看过的片子会进播放历史，已准备的片子可以从账号菜单里的准备任务找到。",
+    flowBody: "从首页选片，或去分类找电影、剧集和儿童作品。打开详情后点选版本，即可选择免费在线播放、收费线路或下载。收费线路需要准备时，可以在 WWP 菜单的「准备」里看进度。",
     sourcesTitle: "资料来源",
     sourcesBody: "人物与影视基础资料会参考 TMDB，并结合 Wikidata、IMDb 及其他公开资料进行人工核对；网站只展示经过整理的字段和 WWP 实际收录作品。",
     tmdbNotice: "This product uses the TMDB API but is not endorsed or certified by TMDB.",
@@ -449,7 +449,7 @@ export const zhCN = {
       {
         category: "start",
         question: "第一次进来应该怎么用？",
-        answer: "先从推荐、电影、电视、动画里挑片，点进去看简介和规格。确定真的要看，再选一个合适规格；如果还没有准备好，就等待系统完成准备，最后再确认播放。"
+        answer: "先从首页主推或分类里挑片，打开详情后点选规格。可以通过 Notion 免费在线看，也可以选择付费线路或下载文件。"
       },
       {
         category: "cache",
@@ -459,12 +459,12 @@ export const zhCN = {
       {
         category: "credit",
         question: "代币是充值货币吗？",
-        answer: "不是。这里不会开放充值入口。代币更像用量提醒，让大家知道准备和在线播放都不是零成本；不够用可以找管理员补。"
+        answer: "不是。这里不会开放充值入口。代币更像用量提醒，让大家知道付费线路用了多少；不够用可以找管理员补。"
       },
       {
         category: "credit",
-        question: "为什么准备和播放可能分开扣？",
-        answer: "准备是在服务器侧搬运、保存和检查文件；播放是你真正在线观看时产生的网络流量。国内线路约每 200MB 计 1🍀，国际线路约每 100MB 计 1🍀，两件事会分开确认。"
+        question: "哪些操作会扣代币？",
+        answer: "只在收费线路播放时扣代币。国内和国际线路均按 1 G 收 1 代币，例如 4.13 G 收 4.13 代币。准备文件、通过 Notion 播放和下载原始文件均免费。"
       },
       {
         category: "cache",
@@ -678,8 +678,8 @@ export const zhCN = {
     confirming: "正在确认本次花费",
     cacheAction: "准备视频",
     playbackAction: "播放视频",
-    domesticPlaybackAction: "国内线路播放",
-    internationalPlaybackAction: "国际线路播放",
+    domesticPlaybackAction: "收费国内线路",
+    internationalPlaybackAction: "收费国际线路",
     balance: (amount: string) => `余额 ${amount}`,
     afterCharge: (amount: string) => `扣后 ${amount}`,
     insufficient: (unit: string) => `${unit} 不够了，请先找管理员补充。`,
@@ -709,8 +709,8 @@ export const zhCN = {
       adminPlayback: "管理员账号播放视频不会扣除 🍀。",
       playbackReplay: "这个视频已经在免费重看窗口内，本次播放免费。",
       playbackReplayWithTime: (remaining: string) => `这个视频已经在免费重看窗口内，本次播放免费，还剩 ${remaining}。`,
-      cacheCharge: (credits: string) => `让服务器准备这个视频，需要花费 ${credits}。准备完成后会再确认播放花费。`,
-      playbackCharge: (credits: string, line: "domestic" | "international", replayWindow: string) => `这个视频已经准备好，${line === "domestic" ? "国内线路按约 200MB 计 1🍀" : "国际线路按约 100MB 计 1🍀"}，本次需要花费 ${credits}。首次点击后，${replayWindow}内重看同一线路免费。`
+      cacheFree: "准备这个视频免费，开始付费播放时会再次确认报价。",
+      playbackCharge: (credits: string, replayWindow: string) => `按文件大小每 1 G 收 1 代币，本次播放花费 ${credits}。首次播放后，${replayWindow}内重看同一线路免费。`
     }
   },
   admin: {

@@ -14,44 +14,40 @@ const stylesSource = readFileSync(
   new URL("../src/styles.css", import.meta.url),
   "utf8"
 );
+const redesignStyles = readFileSync(new URL("../src/cinema/redesign.css", import.meta.url), "utf8");
 
-test("phone and portrait tablet navigation presents library and ranking presets as one filter rail", () => {
-  const mobileNavigation = source.slice(
-    source.indexOf("function MobileBrowseNavigation"),
-    source.indexOf("function DesktopBrowseFilter")
+test("library categories and ranking choices share an accessible navigation", () => {
+  const navigation = source.slice(
+    source.indexOf("function BrowseNavigation"),
+    source.indexOf("function filterLabels")
   );
-  assert.match(mobileNavigation, /aria-label="影片快捷筛选"/);
-  assert.match(mobileNavigation, /onBrowsePresetChange\(channel\.id, channelSortView\)/);
-  assert.match(mobileNavigation, /onBrowsePresetChange\("movie", view\.id\)/);
-  assert.match(mobileNavigation, /overflow-x-auto/);
-  assert.match(mobileNavigation, /lg:hidden/);
-  assert.doesNotMatch(mobileNavigation, />片库<\/span>/);
-  assert.doesNotMatch(mobileNavigation, />榜单<\/span>/);
-  assert.doesNotMatch(mobileNavigation, /aria-label="片库分类"/);
-  assert.doesNotMatch(mobileNavigation, /aria-label="电影榜单"/);
-  assert.doesNotMatch(mobileNavigation, /sm:hidden/);
-  assert.doesNotMatch(layoutSource, /aria-label=\{copy\.layout\.browseLabel\}/);
-  assert.doesNotMatch(source, /sm:block lg:hidden/);
+  assert.match(navigation, /<nav[^>]*aria-label="影片快捷筛选"/);
+  assert.match(navigation, /onBrowsePresetChange\(channel\.id, sort\)/);
+  assert.match(navigation, /<select aria-label="选择榜单"/);
+  assert.match(navigation, /onBrowsePresetChange\("movie", event\.target\.value/);
+  assert.doesNotMatch(navigation, /(?:sm|md|lg):hidden/);
+  assert.match(layoutSource, /aria-label="手机快捷导航"/);
 });
 
-test("portrait tablets use the poster gallery instead of detailed mobile cards", () => {
-  assert.match(source, /focus-visible:ring-emerald-400 md:grid/);
-  assert.match(source, /sm:grid-cols-\[132px_minmax\(0,1fr\)\][^\n]*md:hidden/);
+test("portrait tablets retain a responsive poster gallery", () => {
   assert.match(
     stylesSource,
     /@media \(min-width: 768px\) and \(max-width: 1023px\)[\s\S]*?grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/
   );
+  assert.match(redesignStyles, /@media \(max-width: 1023px\)[\s\S]*?\.library-home \.gallery-results-grid\s*\{[^}]*grid-template-columns: repeat\(4,minmax\(0,1fr\)\)/);
 });
 
-test("phone cards lead with the poster and open details from the whole card", () => {
-  const mobileCard = source.slice(source.indexOf("function MovieCard"), source.indexOf("function SummaryText"));
-  assert.match(mobileCard, /grid-cols-\[112px_minmax\(0,1fr\)\]/);
-  assert.match(mobileCard, /className="absolute inset-0 z-10[^\n]*"\s+href=\{getDetailHref\(result\)\}/);
-  assert.match(mobileCard, /data-movie-actions/);
-  assert.doesNotMatch(mobileCard, /^\s*查看详情\s*$/m);
+test("poster cards expose native detail links and separately labelled collection actions", () => {
+  const card = source.slice(source.indexOf("function DesktopMovieCard"), source.indexOf("function MovieCard"));
+  assert.match(card, /<a[\s\S]*?href=\{getDetailHref\(result\)\}[\s\S]*?aria-label=\{`\$\{result\.title\}，查看详情`\}/);
+  assert.match(card, /<MoviePoster/);
+  assert.match(card, /aria-pressed=\{wanted\}/);
+  assert.match(card, /aria-label=\{`\$\{wanted \? "取消想看" : "想看"\}：\$\{result\.title\}`\}/);
 });
 
-test("the shared library filter is available on mobile and starts collapsed", () => {
-  assert.doesNotMatch(source, /className="hidden overflow-hidden rounded-xl border border-slate-800\/90 bg-slate-950\/72 shadow-xl shadow-black\/10 backdrop-blur lg:block"/);
-  assert.match(source, /window\.matchMedia\("\(min-width: 1024px\)"\)\.matches/);
+test("the library filter starts closed and remains available through a labelled trigger", () => {
+  assert.match(source, /\[filterOpen, setFilterOpen\] = useState\(false\)/);
+  assert.match(source, /aria-label="筛选片库" data-library-filter-trigger/);
+  assert.match(source, /<Dialog open=\{open\} onOpenChange=\{onOpenChange\}/);
+  assert.match(source, /aria-label="收起筛选"/);
 });

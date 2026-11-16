@@ -1,32 +1,7 @@
+import { useLocationRoute } from "../navigation";
 import { followInternalLink } from "../internal-link";
 import { useRef, useState, type ReactNode } from "react";
-import {
-  Bell,
-  ChartNoAxesCombined,
-  ChevronDown,
-  CircleUserRound,
-  Clapperboard,
-  Compass,
-  Flame,
-  HelpCircle,
-  History,
-  House,
-  Library,
-  ListChecks,
-  LogOut,
-  MessageCircle,
-  MessageSquarePlus,
-  Moon,
-  MoreHorizontal,
-  ReceiptText,
-  Search,
-  ShieldCheck,
-  SlidersHorizontal,
-  Star,
-  Sun,
-  UserCircle,
-  UsersRound
-} from "lucide-react";
+import { Bell, ChartNoAxesCombined, ChevronDown, Clapperboard, Compass, Flame, HelpCircle, History, House, Library, ListChecks, LogOut, MessageCircle, MessageSquarePlus, Moon, MoreHorizontal, ReceiptText, Search, ShieldCheck, SlidersHorizontal, Star, Sun, UserCircle, UsersRound } from "lucide-react";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "../../components/ui/dialog";
@@ -40,7 +15,9 @@ import {
 } from "../../components/ui/dropdown-menu";
 import { Tabs, TabsContent } from "../../components/ui/tabs";
 import { copy } from "../i18n";
+import type { AppSkin } from "../appearance";
 import type { AppTab, AppTheme } from "../types";
+import { AppearancePicker } from "./AppearancePicker";
 
 interface CinemaLayoutProps {
   activeTab: AppTab;
@@ -50,6 +27,8 @@ interface CinemaLayoutProps {
   canRequestMovie: boolean;
   noticeUnreadCount: number;
   theme: AppTheme;
+  skin: AppSkin;
+  home: ReactNode;
   library: ReactNode;
   people: ReactNode;
   statistics: ReactNode;
@@ -67,6 +46,7 @@ interface CinemaLayoutProps {
   onActiveTabChange: (value: AppTab) => void;
   onLock: () => void;
   onOpenHome: () => void;
+  onOpenCategories: () => void;
   onOpenPeople?: () => void;
   onOpenStatistics: () => void;
   onOpenHelp: () => void;
@@ -82,6 +62,7 @@ interface CinemaLayoutProps {
   onOpenTasks: () => void;
   onOpenSearch: () => void;
   onToggleTheme: () => void;
+  onSkinChange: (skin: AppSkin) => void;
 }
 
 export function CinemaLayout({
@@ -92,6 +73,8 @@ export function CinemaLayout({
   canRequestMovie,
   noticeUnreadCount,
   theme,
+  skin,
+  home,
   library,
   people,
   statistics,
@@ -109,6 +92,7 @@ export function CinemaLayout({
   onActiveTabChange,
   onLock,
   onOpenHome,
+  onOpenCategories,
   onOpenPeople,
   onOpenStatistics,
   onOpenHelp,
@@ -123,12 +107,19 @@ export function CinemaLayout({
   onOpenSpending,
   onOpenTasks,
   onOpenSearch,
-  onToggleTheme
+  onToggleTheme,
+  onSkinChange
 }: CinemaLayoutProps) {
+  const locationRoute = useLocationRoute();
   const themeToggleTitle = theme === "dark" ? copy.layout.themeToLight : copy.layout.themeToDark;
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [touchMenuOpen, setTouchMenuOpen] = useState(false);
   const touchMenuAction = useRef(false);
+  const primaryNavigation = [
+    { label: "首页", tab: "home", href: "/", icon: House, action: onOpenHome },
+    { label: "分类", tab: "library", href: "/library", icon: Library, action: onOpenCategories },
+    { label: "发现", tab: "watchlist", href: "/watchlist", icon: Compass, action: onOpenWatchlist }
+  ];
   const touchMenuGroups = [
     { title: "浏览与发现", items: [
       ...(onOpenPeople ? [{ label: "人物索引", icon: UsersRound, action: onOpenPeople }] : []),
@@ -156,153 +147,52 @@ export function CinemaLayout({
   return (
     <main className="min-h-[100dvh]">
       <Tabs value={activeTab} onValueChange={(value) => onActiveTabChange(value as AppTab)}>
-        <header className="sticky top-0 z-[100] border-b border-slate-800 bg-slate-950/90 backdrop-blur">
-          <div className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-3 pb-2 pt-[calc(0.5rem+env(safe-area-inset-top))] sm:gap-3 sm:px-4 sm:py-3 xl:px-6">
-            <a href="/"
-              className="group flex min-h-11 min-w-0 items-center gap-3 rounded-md text-left transition-colors hover:text-emerald-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
-              onClick={event => followInternalLink(event, onOpenHome)}
-              title={copy.layout.homeTitle}
-              aria-label="返回首页"
-            >
-              <img alt="" className="h-9 w-9 shrink-0 rounded-md sm:h-10 sm:w-10" src="/wwp-icon-64.png" />
-              <span className="hidden min-w-0 sm:block">
-                <h1 className="truncate text-lg font-semibold text-slate-50 sm:text-xl">{copy.app.name}</h1>
-              </span>
-            </a>
-
-            <div className="order-2 flex min-w-0 items-center justify-end gap-2">
-              <div className="flex min-w-0 items-center gap-2 xl:hidden" data-touch-header>
-                <Button className="min-h-11 gap-2 rounded-xl border-emerald-300/25 bg-emerald-300/10 px-4 text-emerald-100 sm:min-w-40 sm:justify-start" variant="outline" onClick={onOpenSearch} aria-label="搜索影片">
-                  <Search className="h-4 w-4" />
-                  <span>搜索影片</span>
-                </Button>
-                <Button className="hidden min-h-11 sm:inline-flex" variant="ghost" asChild><a href="/favorites" onClick={event => followInternalLink(event, onOpenFavorites)}>
-                  <Library className="h-4 w-4" />片单
-                </a></Button>
-                <Button className="hidden min-h-11 sm:inline-flex" variant="ghost" asChild><a href="/tasks" onClick={event => followInternalLink(event, onOpenTasks)}>
-                  <ListChecks className="h-4 w-4" />准备
-                </a></Button>
-                <Dialog open={touchMenuOpen} onOpenChange={setTouchMenuOpen}>
-                  <DialogTrigger asChild>
-                    <Button className="relative min-h-11 rounded-xl px-3" variant="ghost" aria-label="更多功能">
-                      <MoreHorizontal className="h-5 w-5" />更多
-                      {canChangePasscode && noticeUnreadCount > 0 ? <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-amber-300"><span className="sr-only">有未读站内信</span></span> : null}
-                    </Button>
-                  </DialogTrigger>
-                  <DialogContent className="gap-5 sm:max-h-[min(85dvh,760px)]" onCloseAutoFocus={(event) => {
-                    // Do not steal focus from a destination dialog opened by a menu action.
-                    if (touchMenuAction.current && document.activeElement?.closest('[role="dialog"]')) {
-                      event.preventDefault();
-                    }
-                    touchMenuAction.current = false;
-                  }}>
-                    <DialogHeader className="pr-12">
-                      <DialogTitle>更多功能</DialogTitle>
-                      <DialogDescription>{accountLabel} · {accountDetail}</DialogDescription>
-                    </DialogHeader>
-                    {touchMenuGroups.map(group => <section key={group.title} className="grid gap-2" aria-label={group.title}>
-                      <h3 className="text-xs font-semibold text-slate-500">{group.title}</h3>
-                      <div className="grid grid-cols-2 gap-2">
-                        {group.items.map(item => <Button key={item.label} className="min-h-12 justify-start rounded-xl border-slate-800 px-3 text-sm" variant="outline" onClick={() => {
-                          touchMenuAction.current = true;
-                          setTouchMenuOpen(false);
-                          item.action();
-                        }}>
-                          <item.icon className="h-4 w-4 shrink-0 text-slate-400" />
-                          <span>{item.label}</span>
-                          {"badge" in item && Number(item.badge) > 0 ? <Badge className="ml-auto" variant="warning">{Number(item.badge)}</Badge> : null}
-                        </Button>)}
-                      </div>
-                    </section>)}
-                  </DialogContent>
-                </Dialog>
-              </div>
-              <div className="hidden items-center gap-2 xl:flex" data-desktop-header>
-              {onOpenPeople ? <Button variant="outline" size="icon" asChild title="人物索引"><a href="/people" onClick={event => followInternalLink(event, onOpenPeople)}>
-                <UsersRound className="h-4 w-4" />
-                <span className="sr-only">人物索引</span>
-              </a></Button> : null}
-              <Button variant="outline" size="icon" asChild title="片库统计"><a href="/statistics" onClick={event => followInternalLink(event, onOpenStatistics)}>
-                <ChartNoAxesCombined className="h-4 w-4" />
-                <span className="sr-only">片库统计</span>
-              </a></Button>
-              <Button className="hidden sm:inline-flex" variant="outline" size="icon" asChild title={copy.layout.help}><a href="/help" onClick={event => followInternalLink(event, onOpenHelp)}>
-                <HelpCircle className="h-4 w-4" />
-                <span className="sr-only">{copy.layout.help}</span>
-              </a></Button>
-              <Button className="hidden sm:inline-flex" variant="outline" size="icon" asChild title={copy.layout.forum}><a href="/forum" onClick={event => followInternalLink(event, onOpenForum)}>
-                <MessageCircle className="h-4 w-4" />
-                <span className="sr-only">{copy.layout.forum}</span>
-              </a></Button>
-              <Button className="hidden sm:inline-flex" variant="outline" size="icon" asChild title={copy.layout.favorites}><a href="/favorites" onClick={event => followInternalLink(event, onOpenFavorites)}>
-                <Star className="h-4 w-4" />
-                <span className="sr-only">{copy.layout.favorites}</span>
-              </a></Button>
-              <Button className="hidden sm:inline-flex" variant="outline" size="icon" asChild title={copy.layout.watchlist}><a href="/watchlist" onClick={event => followInternalLink(event, onOpenWatchlist)}>
-                <Clapperboard className="h-4 w-4" />
-                <span className="sr-only">{copy.layout.watchlist}</span>
-              </a></Button>
-              <Button className="hidden sm:inline-flex" variant="outline" size="icon" asChild title={copy.layout.nowPlaying}><a href="/now-playing" onClick={event => followInternalLink(event, onOpenNowPlaying)}>
-                <Flame className="h-4 w-4" />
-                <span className="sr-only">{copy.layout.nowPlaying}</span>
-              </a></Button>
-              <Button type="button" variant="outline" size="icon" onClick={onOpenSearch} title={copy.common.search}>
-                <Search className="h-4 w-4" />
-                <span className="sr-only">{copy.common.search}</span>
-              </Button>
-              <Button className="hidden sm:inline-flex" type="button" variant="outline" size="icon" onClick={onToggleTheme} title={themeToggleTitle}>
-                {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-                <span className="sr-only">{themeToggleTitle}</span>
-              </Button>
-              {canChangePasscode ? (
-                <Button className="relative hidden sm:inline-flex" variant="outline" size="icon" asChild title="站内信"><a href="/profile/notices" onClick={event => followInternalLink(event, onOpenNotices)}>
-                  <Bell className="h-4 w-4" />
-                  {noticeUnreadCount > 0 ? (
-                    <span className="absolute -right-1 -top-1 grid min-h-4 min-w-4 place-items-center rounded-full bg-amber-400 px-1 text-[10px] font-bold text-slate-950">
-                      {noticeUnreadCount}
-                    </span>
-                  ) : null}
-                  <span className="sr-only">站内信</span>
-                </a></Button>
-              ) : null}
-              {canChangePasscode ? (
-                <Button className="hidden sm:inline-flex" variant="outline" size="icon" asChild title={copy.layout.spending}><a href="/profile/usage" onClick={event => followInternalLink(event, onOpenSpending)}>
-                  <ReceiptText className="h-4 w-4" />
-                  <span className="sr-only">{copy.layout.spending}</span>
-                </a></Button>
-              ) : null}
-              <div className="hidden sm:block">
-                <AccountMenu
-                  open={accountMenuOpen}
-                  accountDetail={accountDetail}
-                  accountLabel={accountLabel}
-                  canChangePasscode={canChangePasscode}
-                  canRequestMovie={canRequestMovie}
-                  noticeUnreadCount={noticeUnreadCount}
-                  showAdmin={showAdmin}
-                  onOpenAdmin={() => onActiveTabChange("admin")}
-                  onOpenFavorites={onOpenFavorites}
-                  onOpenForum={onOpenForum}
-                  onOpenHelp={onOpenHelp}
-                  onOpenHistory={onOpenHistory}
-                  onOpenWatchlist={onOpenWatchlist}
-                  onOpenNowPlaying={onOpenNowPlaying}
-                  onOpenMovieRequest={onOpenMovieRequest}
-                  onOpenNotices={onOpenNotices}
-                  onOpenProfile={onOpenProfile}
-                  onOpenSpending={onOpenSpending}
-                  onOpenTasks={onOpenTasks}
-                  onLock={onLock}
-                  onOpenChange={setAccountMenuOpen}
-                />
-              </div>
-              </div>
+        <header className="cinema-header sticky top-0 z-[100] border-b border-slate-800 bg-slate-950/95 backdrop-blur">
+          <div className="cinema-header-inner">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button type="button" className="cinema-brand min-h-11 rounded-md" aria-label="WWP 主菜单">
+                  <img alt="" width="32" height="32" src="/wwp-icon-64.png" />
+                  <span>WWP</span><ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                {primaryNavigation.map(({ label, icon: Icon, action }) => <DropdownMenuItem key={label} onSelect={action}><Icon className="h-4 w-4" />{label}</DropdownMenuItem>)}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={onOpenFavorites}><Star className="h-4 w-4" />我的片单</DropdownMenuItem>
+                <DropdownMenuItem onSelect={onOpenTasks}><ListChecks className="h-4 w-4" />准备</DropdownMenuItem>
+                <DropdownMenuItem onSelect={onOpenHistory}><History className="h-4 w-4" />观看历史</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <nav className="cinema-desktop-nav" aria-label="主导航" data-desktop-header>
+              {primaryNavigation.map(item => <a key={item.tab} href={item.href} aria-current={activeTab === item.tab ? "page" : undefined} onClick={event => followInternalLink(event, item.action)}>{item.label}</a>)}
+            </nav>
+            <Button className="cinema-header-search" variant="outline" onClick={onOpenSearch} aria-label="搜索片名、导演或演员">
+              <Search className="h-5 w-5 shrink-0" /><span>搜索片名、导演或演员</span>
+            </Button>
+            <div className="cinema-header-actions" data-touch-header>
+              <Button className="cinema-mobile-search" size="icon" variant="ghost" onClick={onOpenSearch} aria-label="搜索影片"><Search className="h-5 w-5" /></Button>
+              <Button className="cinema-theme-toggle" size="icon" variant="ghost" onClick={onToggleTheme} aria-label={themeToggleTitle}>{theme === "dark" ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}</Button>
+              <Dialog open={touchMenuOpen} onOpenChange={setTouchMenuOpen}>
+                <DialogTrigger asChild><Button size="icon" variant="ghost" aria-label="更多功能"><MoreHorizontal className="h-5 w-5" /></Button></DialogTrigger>
+                <DialogContent className="sm:max-w-lg" onCloseAutoFocus={event => { if (touchMenuAction.current) { event.preventDefault(); touchMenuAction.current = false; } }}>
+                  <DialogHeader><DialogTitle>我的影院</DialogTitle><DialogDescription>浏览、观影和账户设置</DialogDescription></DialogHeader>
+                  <div className="grid gap-5">{touchMenuGroups.map(group => <section key={group.title} className="grid gap-2">
+                    <h3 className="text-xs font-semibold text-slate-400">{group.title}</h3>
+                    <div className="grid grid-cols-2 gap-2">{group.items.map(item => <Button key={item.label} className="min-h-11 justify-start" variant="outline" onClick={() => { touchMenuAction.current = true; setTouchMenuOpen(false); item.action(); }}><item.icon className="h-4 w-4 shrink-0" />{item.label}{"badge" in item && Number(item.badge) > 0 ? <Badge>{item.badge}</Badge> : null}</Button>)}</div>
+                  </section>)}<AppearancePicker skin={skin} onSkinChange={onSkinChange} /></div>
+                </DialogContent>
+              </Dialog>
+              <AccountMenu open={accountMenuOpen} accountLabel={accountLabel} accountDetail={accountDetail} canChangePasscode={canChangePasscode} canRequestMovie={canRequestMovie} noticeUnreadCount={noticeUnreadCount} showAdmin={showAdmin}
+                onOpenAdmin={() => onActiveTabChange("admin")} onOpenFavorites={onOpenFavorites} onOpenForum={onOpenForum} onOpenHelp={onOpenHelp} onOpenHistory={onOpenHistory} onOpenWatchlist={onOpenWatchlist} onOpenNowPlaying={onOpenNowPlaying} onOpenMovieRequest={onOpenMovieRequest} onOpenNotices={onOpenNotices} onOpenProfile={onOpenProfile} onOpenSpending={onOpenSpending} onOpenTasks={onOpenTasks} onLock={onLock} onOpenChange={setAccountMenuOpen} />
             </div>
           </div>
         </header>
 
-        <div data-page-content className="grid w-full gap-6 px-3 pb-[calc(var(--mobile-nav-height)+env(safe-area-inset-bottom)+1rem)] pt-3 sm:px-4 sm:pb-5 sm:pt-4 xl:px-6">
-          <div className="min-w-0 overflow-x-clip">
+        <div data-page-content className="cinema-page grid w-full gap-6">
+          <div className="min-w-0">
+            {activeTab === "library" && locationRoute.page !== "work" && locationRoute.page !== "search" ? <Button className="cinema-library-mobile-search" variant="outline" onClick={onOpenSearch}><Search className="h-5 w-5" />搜索片名、导演或演员</Button> : null}
+            <TabsContent className="mt-0" value="home">{home}</TabsContent>
             <TabsContent className="mt-0" value="library">{library}</TabsContent>
             <TabsContent className="mt-0" value="people">{people}</TabsContent>
             <TabsContent className="mt-0" value="statistics">{statistics}</TabsContent>
@@ -318,19 +208,9 @@ export function CinemaLayout({
             {showAdmin ? <TabsContent className="mt-0" value="admin">{admin}</TabsContent> : null}
           </div>
         </div>
-        <nav className="fixed inset-x-0 bottom-0 z-[90] w-full border-t border-slate-800 bg-slate-950/94 px-2 pb-[calc(0.375rem+env(safe-area-inset-bottom))] pt-1.5 shadow-2xl shadow-black/45 backdrop-blur sm:hidden" aria-label="手机快捷导航">
-          <div className="mx-auto grid max-w-md grid-cols-5 gap-0.5">
-            <MobileNavButton active={activeTab === "library"} icon={<House className="h-5 w-5" />} href="/" label="首页" onClick={onOpenHome} />
-            <MobileNavButton active={activeTab === "watchlist"} icon={<Compass className="h-5 w-5" />} href="/watchlist" label="发现" onClick={onOpenWatchlist} />
-            <MobileNavButton active={activeTab === "favorites"} icon={<Library className="h-5 w-5" />} href="/favorites" label="片单" onClick={onOpenFavorites} />
-            <MobileNavButton active={activeTab === "tasks"} icon={<ListChecks className="h-5 w-5" />} href="/tasks" label="准备" onClick={onOpenTasks} />
-            <MobileNavButton
-              active={activeTab === "profile"}
-              badge={noticeUnreadCount}
-              icon={<CircleUserRound className="h-5 w-5" />}
-              href="/profile" label="我的"
-              onClick={() => onActiveTabChange("profile")}
-            />
+        <nav className="cinema-mobile-nav fixed inset-x-0 bottom-0 z-[90] w-full border-t border-slate-800 bg-slate-950/94 px-2 pb-[calc(0.375rem+env(safe-area-inset-bottom))] pt-1.5 shadow-2xl shadow-black/45 backdrop-blur lg:hidden" aria-label="手机快捷导航">
+          <div className="mx-auto grid max-w-md grid-cols-3 gap-0.5">
+            {primaryNavigation.map(({ tab, href, icon: Icon, label, action }) => <MobileNavButton key={tab} active={activeTab === tab} icon={<Icon className="h-5 w-5" />} href={href} label={label} onClick={action} />)}
           </div>
         </nav>
       </Tabs>
@@ -355,7 +235,7 @@ function MobileNavButton({
 }) {
   return (
     <a href={href}
-      className={`grid min-h-12 place-items-center gap-0.5 rounded-xl px-0 text-[10px] font-bold leading-none transition-colors ${
+      className={`grid min-h-12 place-items-center gap-0.5 rounded-lg px-0 text-xs font-bold leading-none transition-colors ${
         active
           ? "bg-emerald-300/12 text-emerald-100"
           : "text-slate-400 hover:bg-slate-900 hover:text-slate-100"

@@ -1,7 +1,7 @@
 import { readSession, writeSession } from "../session-state";
 import { historyEntryKey } from "../navigation";
 import { useState } from "react";
-import { CalendarDays, CheckCircle2, Eye, Film, Play, Star } from "lucide-react";
+import { CheckCircle2, Eye, Play, Star } from "lucide-react";
 import type { CacheAsset, CreditPolicyResponse, MediaVariant } from "@wwpdw/shared";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
@@ -67,6 +67,11 @@ export function FavoritesPanel({
   }));
   const defaultSection = sections.find((section) => section.candidates.length > 0)?.mark ?? "wantToWatch";
 
+  const [activeSection, setActiveSection] = useState(() => readSession<string>("favorites-section", defaultSection));
+  const [query, setQuery] = useState(() => readSession<string>("favorites-query", ""));
+  const [sort, setSort] = useState(() => readSession<string>("favorites-sort", "newest"));
+  const shownSections = sections.map(section => ({ ...section, candidates: section.candidates.filter(candidate => !query.trim() || [candidate.result.title,  ...(candidate.result.metadata?.genres ?? [])].join(" ").toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())).sort((a, b) => { const delta = (markTimestamp(b.entry, section.mark) ?? b.entry.addedAt).localeCompare(markTimestamp(a.entry, section.mark) ?? a.entry.addedAt); return sort === "oldest" ? -delta : delta; }) }));
+
   if (favorites.length === 0) {
     return (
       <div className="grid gap-3">
@@ -80,14 +85,14 @@ export function FavoritesPanel({
   }
 
   return (
-    <section className="grid min-w-0 gap-4">
+    <section className="cinema-collection min-w-0">
       <div className="grid min-w-0 gap-4 rounded-xl border border-slate-800 bg-slate-950/70 p-3 shadow-2xl shadow-black/20 sm:rounded-lg sm:p-4">
         <div className="min-w-0">
           <h2 className="text-2xl font-semibold leading-tight text-slate-50">{copy.favorites.title}</h2>
-          <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-400">{copy.favorites.description}</p>
+          <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-400">想看、在看和看过的作品，都在这里。</p>
         </div>
 
-        <Tabs className="min-w-0" defaultValue={defaultSection}>
+        <Tabs className="min-w-0" value={activeSection} onValueChange={value => { setActiveSection(value); writeSession("favorites-section", value); }}>
           <TabsList className="grid w-full min-w-0 grid-cols-3 rounded-xl bg-slate-950/72 sm:flex sm:w-fit sm:rounded-md">
             {sections.map((section) => {
               const Icon = section.icon;
@@ -105,7 +110,8 @@ export function FavoritesPanel({
             })}
           </TabsList>
 
-          {sections.map((section) => (
+          <div className="cinema-collection-toolbar"><input aria-label="搜索我的片单" placeholder="搜索我的片单" value={query} onChange={event => { setQuery(event.target.value); writeSession("favorites-query", event.target.value); }} /><select aria-label="片单排序" value={sort} onChange={event => { setSort(event.target.value); writeSession("favorites-sort", event.target.value); }}><option value="newest">最近标记</option><option value="oldest">最早标记</option></select></div>
+          {shownSections.map((section) => (
             <TabsContent className="mt-4 min-w-0" key={section.mark} value={section.mark}>
               <FavoriteSection
                 creditPolicy={creditPolicy}
@@ -238,87 +244,26 @@ function FavoriteCard({
       ? copy.favorites.wantToWatchAt(formatDateTime(timestamp))
       : mark === "watching" ? copy.favorites.watchingAt(formatDateTime(timestamp)) : copy.favorites.watchedAt(formatDateTime(timestamp));
 
-  return (
-    <article className="grid min-w-0 grid-cols-[72px_minmax(0,1fr)] gap-3 rounded-xl border border-slate-800 bg-slate-950/80 p-3 shadow-xl shadow-black/10 sm:grid-cols-[76px_minmax(0,1fr)] sm:rounded-md lg:grid-cols-[84px_minmax(0,1fr)_minmax(280px,0.42fr)]">
-      <a {...detailLink} aria-label={variant ? `查看${result.title}详情` : undefined} className="self-start overflow-hidden rounded-lg border border-slate-800 bg-slate-950 sm:rounded-md">
-        <MoviePoster result={result} />
-      </a>
-
-      <div className="grid min-w-0 content-start gap-2 [overflow-wrap:anywhere]">
-        <div className="min-w-0">
-          <h3 className="break-words text-base font-semibold leading-tight text-slate-50"><a {...detailLink}>{result.title}</a></h3>
-          <p className="mt-1 text-xs text-slate-500">{metadataLine(result)}</p>
-          {directorLine(result) ? (
-            <p className="mt-1 text-xs font-semibold text-slate-500">{copy.library.director(directorLine(result))}</p>
-          ) : null}
-        </div>
-
-        {tags.length ? (
-          <div className="flex flex-wrap gap-1.5">
-            {tags.map((tag) => (
-              <Badge className={genreBadgeClass(tag)} key={`${result.assetKey}-${tag}`} variant="secondary">{tag}</Badge>
-            ))}
-          </div>
-        ) : null}
-
-        <p className="line-clamp-2 text-sm leading-6 text-slate-400">{bestSummary(result)}</p>
-        {entry.doubanImport?.rating != null && <p className="text-sm text-amber-200">我的评分：{entry.doubanImport.rating} / 10</p>}
-        {entry.doubanImport?.comment && <p className="whitespace-pre-wrap break-words text-sm text-slate-300">我的短评：{entry.doubanImport.comment}</p>}
-        {entry.doubanImport?.tags && <p className="text-xs text-slate-400">我的标签：{entry.doubanImport.tags}</p>}
-        <p className="min-w-0 break-words text-xs font-semibold leading-5 text-slate-500">
-          <CalendarDays className="mr-1 inline h-3.5 w-3.5" />
-          {stampedLabel}
-          {variant ? ` / ${variantSpecText(result.title, variant, { compact: true })}` : ` / ${unavailableLabel}`}
-          {ready && variant?.cache?.media?.contentLength && !variantHasSizeMetadata(variant) ? ` / ${formatBytes(variant.cache.media.contentLength)}` : ""}
-        </p>
-      </div>
-
-      <div className="col-span-2 grid min-w-0 content-between gap-3 sm:col-span-1 sm:col-start-2 lg:col-start-auto">
-        <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
-          {variant && (ready ? <Badge variant="default">{copy.cache.status.ready}</Badge> : <Badge variant="muted">{copy.cache.notCached}</Badge>)}
-          <Button
-            type="button"
-            size="icon"
-            variant="outline"
-            onClick={() => onRemove(entry.assetKey, mark)}
-            title={removeLabel}
-            aria-label={removeLabel}
-          >
-            {mark === "favorite" ? (
-              <Star className="h-4 w-4 fill-amber-300 text-amber-300" />
-            ) : mark === "watching" ? (
-              <Play className="h-4 w-4 text-sky-200" />
-            ) : mark === "wantToWatch" ? (
-              <Eye className="h-4 w-4 text-sky-200" />
-            ) : (
-              <CheckCircle2 className="h-4 w-4 fill-emerald-300 text-emerald-300" />
-            )}
-          </Button>
-        </div>
-
-        {variant ? (
-          <div className="flex min-w-0 flex-wrap gap-2 sm:justify-end">
-          <Button asChild variant="outline" size="sm"><a {...detailLink}>查看详情 · {result.variants?.length} 个规格</a></Button>
-          <Button className="justify-center" type="button" size="sm" variant={ready ? "default" : "secondary"} onClick={() => onSelect(result, variant)}>
-            <Play className="h-4 w-4" />
-            {ready ? copy.watchlist.play : copy.watchlist.prepare}
-          </Button>
-          </div>
-        ) : (
-          <Badge className="justify-self-end" variant="danger">
-            <Film className="h-3.5 w-3.5" />
-            {unavailableLabel}
-          </Badge>
-        )}
-      </div>
-    </article>
-  );
+  return <article className="cinema-favorite-row">
+    <a {...detailLink} aria-label={variant ? `查看${result.title}详情` : undefined} className="cinema-favorite-poster"><MoviePoster result={result} /></a>
+    <div className="cinema-favorite-copy">
+      <h3 className="text-base font-semibold leading-6 text-slate-100"><a {...detailLink}>{result.title}</a></h3>
+      <p className="text-xs leading-5 text-slate-400">{metadataLine(result)}{tags.length ? ` · ${tags.slice(0, 2).join(" / ")}` : ""}</p>
+      <p className="text-xs leading-5 text-slate-500">{stampedLabel}</p>
+      {!variant ? <span className="text-xs text-amber-200">{unavailableLabel}</span> : null}
+      {entry.doubanImport?.comment || entry.doubanImport?.rating != null || entry.doubanImport?.tags ? <details className="text-xs leading-5 text-slate-400"><summary className="min-h-11 cursor-pointer py-3">我的评分与短评</summary>{entry.doubanImport?.rating != null ? <p>我的评分：{entry.doubanImport.rating} / 10</p> : null}{entry.doubanImport?.comment ? <p className="whitespace-pre-wrap break-words">{entry.doubanImport.comment}</p> : null}{entry.doubanImport?.tags ? <p>我的标签：{entry.doubanImport.tags}</p> : null}</details> : null}
+    </div>
+    <div className="cinema-favorite-actions">
+      {variant ? <><Button size="sm" variant={ready ? "default" : "secondary"} onClick={() => onSelect(result, variant)}><Play className="h-4 w-4" />{ready ? copy.watchlist.play : copy.watchlist.prepare}</Button><Button asChild size="sm" variant="ghost"><a {...detailLink}>详情</a></Button></> : null}
+      <Button size="sm" variant="ghost" aria-label={removeLabel} onClick={() => onRemove(entry.assetKey, mark)}>移出</Button>
+    </div>
+  </article>;
 }
 
 function MoviePoster({ result }: { result: ResultWithCache }) {
   return (
     <div className="relative aspect-[2/3] overflow-hidden rounded-md bg-slate-900">
-      <div className="absolute inset-0 grid place-items-center bg-gradient-to-br from-slate-900 to-emerald-950 text-3xl font-black text-emerald-100">
+      <div className="poster-placeholder absolute inset-0 grid place-items-center text-3xl font-black">
         {titleInitial(result.title)}
       </div>
       <PosterImage

@@ -22,7 +22,7 @@ import { EmptyState } from "./EmptyState";
 import { MediaDiagnosticsView } from "./MediaDiagnosticsView";
 import { PreparedLineBadges } from "./PreparedLineBadges";
 
-type MainTab = "preparing" | "ready";
+type MainTab = "preparing" | "ready" | "attention";
 type ReadyTab = "mine" | "public";
 
 export function CacheTasksPanel({
@@ -57,10 +57,12 @@ export function CacheTasksPanel({
     () => readyAssets.filter((asset) => !currentMemberId || asset.requestedByMemberId !== currentMemberId),
     [currentMemberId, readyAssets]
   );
+  const failedItems = preparingItems.filter(item => item.job.status === "failed");
+  const activeItems = preparingItems.filter(item => item.job.status !== "failed" && item.job.status !== "ready");
   const shownReadyAssets = readyTab === "mine" ? myAssets : publicAssets;
 
   return (
-    <section className="grid gap-4">
+    <section className="cinema-tasks">
       <div className="grid gap-3 sm:flex sm:flex-wrap sm:items-center sm:justify-between">
         <div className="min-w-0">
           <h2 className="text-xl font-semibold text-slate-50">{copy.tasks.title}</h2>
@@ -74,18 +76,20 @@ export function CacheTasksPanel({
 
       <div className="flex w-full rounded-xl border border-slate-800 bg-slate-950 p-1 sm:w-fit sm:rounded-md">
         <TaskTabButton active={mainTab === "preparing"} onClick={() => setMainTab("preparing")}>
-          {copy.tasks.preparing}
-          <Badge variant={preparingItems.length ? "warning" : "secondary"}>{preparingItems.length}</Badge>
+          进行中
+          <Badge variant={preparingItems.length ? "warning" : "secondary"}>{activeItems.length}</Badge>
         </TaskTabButton>
         <TaskTabButton active={mainTab === "ready"} onClick={() => setMainTab("ready")}>
-          {copy.tasks.cached}
+          已完成
           <Badge variant="secondary">{readyAssets.length}</Badge>
         </TaskTabButton>
+        <TaskTabButton active={mainTab === "attention"} onClick={() => setMainTab("attention")}>需处理<Badge variant={failedItems.length ? "danger" : "secondary"}>{failedItems.length}</Badge></TaskTabButton>
       </div>
 
-      {mainTab === "preparing" ? (
+      {mainTab !== "ready" ? (
         <PreparingList
-          items={preparingItems}
+          items={mainTab === "attention" ? failedItems : activeItems}
+          emptyLabel={mainTab === "attention" ? "没有需要处理的任务" : copy.tasks.noPreparing}
           onOpenPlayer={onOpenPlayer}
         />
       ) : (
@@ -126,6 +130,7 @@ function TaskTabButton({
       type="button"
       size="sm"
       variant={active ? "secondary" : "ghost"}
+      aria-pressed={active}
       onClick={onClick}
     >
       {children}
@@ -135,13 +140,15 @@ function TaskTabButton({
 
 function PreparingList({
   items,
+  emptyLabel,
   onOpenPlayer
 }: {
   items: TrackedCacheItem[];
+  emptyLabel: string;
   onOpenPlayer: (assetKey: string, result?: SearchResult) => void;
 }) {
   if (items.length === 0) {
-    return <EmptyState icon={<Database className="h-5 w-5" />} title={copy.tasks.noPreparing} />;
+    return <EmptyState icon={<Database className="h-5 w-5" />} title={emptyLabel} />;
   }
 
   return (
@@ -161,13 +168,14 @@ function PreparingList({
                 <Badge variant={jobVariant(job.status)}>{jobStatusLabel(job.status)}</Badge>
               </div>
             </div>
-            <Progress value={job.progress} indeterminate={jobProgressIndeterminate(job)} />
+            {job.status !== "failed" ? <Progress value={job.progress} indeterminate={jobProgressIndeterminate(job)} /> : null}
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="font-semibold text-slate-200">{jobProgressLabel(job)}</span>
+              <span className="font-semibold text-slate-200">{job.status !== "failed" ? jobProgressLabel(job) : "需要重新选择线路"}</span>
               <span className="text-slate-500">{formatDateTime(job.lastRequestedAt ?? job.createdAt)}</span>
             </div>
             {job.error ? <p className="text-xs font-semibold text-rose-300">{cacheErrorLabel(job.error)}</p> : null}
-            {asset?.media ? <MediaDiagnosticsView media={asset.media} /> : null}
+            {asset?.media ? <details className="text-sm text-slate-400"><summary className="min-h-11 cursor-pointer py-3">查看媒体诊断</summary><MediaDiagnosticsView media={asset.media} /></details> : null}
+            {job.status === "failed" ? <Button className="justify-self-start" variant="outline" onClick={() => onOpenPlayer(job.assetKey, result)}>重新选择线路</Button> : null}
             {asset?.status === "ready" ? (
               <Button className="w-full sm:w-auto" type="button" size="sm" onClick={() => onOpenPlayer(asset.assetKey, result)}>
                 <Play className="h-4 w-4" />

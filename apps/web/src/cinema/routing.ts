@@ -25,6 +25,7 @@ interface CinemaHistoryState {
 }
 
 export const routeTabs: AppTab[] = [
+  "home",
   "library",
   "people",
   "statistics",
@@ -39,7 +40,7 @@ export const routeTabs: AppTab[] = [
   "tasks",
   "forum"
 ];
-export const browseChannels: BrowseChannel[] = ["recommended", "movie", "tv", "animation"];
+export const browseChannels: BrowseChannel[] = ["recommended", "movie", "tv", "animation", "children"];
 export const browseViews: BrowseViewId[] = [
   "newGood",
   "recent",
@@ -73,7 +74,7 @@ export function routeFromLocation(): CinemaRoute {
   if (typeof window === "undefined") {
     const browseChannel = "recommended";
     return {
-      tab: "library",
+      tab: "home",
       browseChannel,
       browseView: defaultBrowseView(browseChannel),
       query: ""
@@ -98,12 +99,20 @@ export function routeFromUrl(url: URL): CinemaRoute {
   const watch = basePath.match(/^\/watch\/(v_[a-zA-Z0-9]+)$/);
   const thread = basePath.match(/^\/forum\/([^/]+)$/);
   const section = basePath.match(/^\/(admin|profile)\/([^/]+)$/);
-  const pathTab = basePath === "/" ? "library" : basePath.slice(1) === "now-playing" ? "nowPlaying" : basePath.slice(1);
-  const tab: AppTab = person || legacyPerson ? "people" : section ? section[1] as AppTab : thread ? "forum" : basePath !== "/" && isAppTab(pathTab) ? pathTab : isAppTab(params.get("tab")) ? params.get("tab") as AppTab : "library";
+  const pathTab = basePath === "/now-playing" ? "nowPlaying" : basePath.slice(1);
+  const queryTab = params.get("tab");
+  const legacyLibraryParams = ["channel", "view", "q", "detail", "play", "person", "kind", "decade", "rating", "genres", "availability", "seed"];
+  const defaultTab = basePath === "/" && !legacyLibraryParams.some((key) => params.has(key)) ? "home" : "library";
+  const tab: AppTab = person || legacyPerson ? "people"
+    : section ? section[1] as AppTab
+    : thread ? "forum"
+    : isAppTab(pathTab) ? pathTab
+    : isAppTab(queryTab) ? queryTab
+    : defaultTab;
   const personKey = person?.[1] ?? (legacyPerson ? legacyPerson[1] : undefined) ?? params.get("person") ?? undefined;
   const workKey = work?.[1] ?? legacyWork?.[1] ?? params.get("detail") ?? undefined;
   const videoKey = watch?.[1] ?? params.get("play") ?? undefined;
-  const known = isAppTab(pathTab) || basePath === "/now-playing" || basePath === "/search" || work || person || legacyPerson || legacyWork || watch || thread || section;
+  const known = basePath === "/" || isAppTab(pathTab) || basePath === "/search" || work || person || legacyPerson || legacyWork || watch || thread || section;
   const invalidSection = section && !(section[1] === "profile" ? ["notices", "requests", "usage"] : ["cached", "jobs", "passes", "invites", "requests", "notices", "security", "oss-poc"]).includes(section[2]);
   const page = !known || invalidSection ? "notFound" : videoKey ? "watch" : graph ? "graph" : personKey ? "person" : workKey ? "work" : basePath === "/search" || (basePath === "/" && params.has("q")) ? "search" : thread ? "thread" : "list";
   const browseChannel = isBrowseChannel(params.get("channel")) ? params.get("channel") as BrowseChannel : "recommended";
@@ -128,7 +137,7 @@ export function routeUrl(route: CinemaRoute, currentHref = window.location.href)
   url.pathname = route.playerAssetKey ? entityPath("video", route.playerAssetKey) ?? `/watch/${encodeURIComponent(route.playerAssetKey)}`
     : route.personId ? entityPath("person", route.personId) ?? `/people/${encodeURIComponent(route.personId)}`
     : route.detailAssetKey ? entityPath("work", route.detailAssetKey) ?? (/^w_[a-zA-Z0-9]+$/.test(route.detailAssetKey) ? `/works/${route.detailAssetKey}` : `/movie/${encodeURIComponent(route.detailAssetKey)}`)
-    : route.page === "search" ? "/search" : route.tab === "library" ? "/" : route.tab === "nowPlaying" ? "/now-playing" : `/${route.tab}`;
+    : route.page === "search" ? "/search" : route.tab === "home" ? "/" : route.tab === "library" ? "/library" : route.tab === "nowPlaying" ? "/now-playing" : `/${route.tab}`;
   if (route.graph && (route.personId || route.detailAssetKey)) url.pathname += "/graph";
   if (route.tab === "forum" && route.threadId) url.pathname += `/${encodeURIComponent(route.threadId)}`;
   if (route.playerAssetKey && route.playerLine) url.searchParams.set("line", route.playerLine);

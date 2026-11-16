@@ -171,16 +171,11 @@ OPENAI_BASE_URL=https://api.openai.com/v1
 BAILIAN_API_KEY=
 BAILIAN_MODEL=
 BAILIAN_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
-# Member pass defaults. New cache jobs cost at least MEMBER_CACHE_CREDIT_COST 🍀,
-# then scale by each started MEMBER_CACHE_CREDIT_BYTES.
-# Cache hits and already-running cache jobs do not spend credits.
+# Member pass defaults. Preparation is free. Paid lines charge 1 🍀 per decimal GB,
+# rounded to two decimal places.
 # Cloud defaults to enabled. The home launcher forces billing off.
 WWPDW_CREDIT_BILLING_ENABLED=true
 MEMBER_DEFAULT_CREDITS=200
-MEMBER_CACHE_CREDIT_COST=2
-MEMBER_CACHE_CREDIT_BYTES=2000000000
-MEMBER_DOMESTIC_PLAYBACK_CREDIT_BYTES=200000000
-MEMBER_PLAYBACK_CREDIT_BYTES=100000000
 MEMBER_PLAYBACK_REPLAY_FREE_HOURS=168
 # Optional MP4 faststart probe size in bytes. Defaults to 4 MiB and is capped at 16 MiB.
 CACHE_MP4_PROBE_BYTES=4194304

@@ -6,6 +6,7 @@ import type {
   PlaybackResponse,
   SearchResult
 } from "@wwpdw/shared";
+import type { CacheAssetOwner } from "./job-ownership.js";
 
 export type CacheBackend = "local" | "filesystem" | "azure";
 
@@ -69,7 +70,9 @@ export interface CacheStore {
   retryJob(jobId: string, refreshedResult?: SearchResult): Promise<EnsureCacheResponse | undefined>;
   deleteCacheEntry(input: DeleteCacheEntryInput): Promise<DeleteCacheEntryResult>;
   saveJob(job: CacheJob): Promise<void>;
+  saveJobForAttempt(job: CacheJob): Promise<boolean>;
   saveAsset(asset: CacheAsset): Promise<void>;
+  updateAssetForJob(job: CacheAssetOwner, update: (asset: CacheAsset) => CacheAsset | undefined): Promise<CacheAsset | undefined>;
   finalizeReadyAsset(job: CacheJob): Promise<CacheAsset>;
   cacheMoviePosters(result: SearchResult, options?: CacheMoviePostersOptions): Promise<SearchResult>;
   hydrateMoviePosterUrls(result: SearchResult): Promise<SearchResult>;

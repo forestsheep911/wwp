@@ -8,27 +8,7 @@ import { Play } from "lucide-react";
 import { explicitBrowseKind } from "../browse-channel";
 import { useEffect, useLayoutEffect, useId, useMemo, useRef, useState, type ReactNode, type MouseEvent as ReactMouseEvent } from "react";
 import { loadingGridCount, remainingLoadingCount } from "../loading-grid";
-import {
-  CalendarDays,
-  CheckCircle2,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  Database,
-  Eye,
-  Film,
-  Filter,
-  Flame,
-  LayoutGrid,
-  List,
-  Loader2,
-  ShieldCheck,
-  Sparkles,
-  Star,
-  Shuffle,
-  Trophy,
-  X
-} from "lucide-react";
+import { CalendarDays, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Database, Eye, Film, Filter, Flame, LayoutGrid, List, Loader2, ShieldCheck, Sparkles, Star, Shuffle, Trophy, X } from "lucide-react";
 import type { CreditPolicyResponse, MediaVariant, MovieSummaryMode, MovieSummaryResponse, SearchResult } from "@wwpdw/shared";
 import { errorMessage, summarizeMovie as requestMovieSummary } from "../../api";
 import {
@@ -40,12 +20,15 @@ import { calculateCompositeRatingForResult } from "../composite-rating";
 import { RatingRadar } from "./RatingRadar";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../components/ui/tabs";
 import { Card, CardContent } from "../../components/ui/card";
 import {
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogHeader,
+  DialogTrigger,
   DialogTitle
 } from "../../components/ui/dialog";
 import { Progress } from "../../components/ui/progress";
@@ -507,7 +490,7 @@ const browseChannels: Array<{
   { id: "recommended", label: "全部", icon: LayoutGrid },
   { id: "movie", label: copy.layout.browseChannels.movie, icon: Film },
   { id: "tv", label: copy.layout.browseChannels.tv, icon: List },
-  { id: "animation", label: copy.layout.browseChannels.animation, icon: Sparkles }
+  { id: "children", label: "儿童", icon: ShieldCheck }
 ];
 
 const rankingViews = movieBrowseViews.filter((view) => (
@@ -521,291 +504,84 @@ function viewsForBrowseChannel(channel: BrowseChannel) {
   return channel === "movie" ? movieBrowseViews : browseViews;
 }
 
-function DesktopBrowseSidebar({
-  activeChannel,
-  activeView,
-  onBrowsePresetChange
-}: {
+function BrowseNavigation({ activeChannel, activeView, onBrowsePresetChange }: {
   activeChannel: BrowseChannel;
   activeView: BrowseViewId;
   onBrowsePresetChange: (channel: BrowseChannel, view: BrowseViewId, options?: { refresh?: boolean }) => void;
 }) {
-  const hasActiveRanking = rankingViews.some((view) => view.id === activeView);
-  const channelSortView = activeView === "recent" || activeView === "topRated" ? activeView : "newGood";
-  const scrollRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    const element = scrollRef.current;
-    if (!element) return;
-
-    let previousTouchX = 0;
-    let previousTouchY = 0;
-
-    const handleTouchStart = (event: TouchEvent) => {
-      if (event.touches.length !== 1) return;
-      previousTouchX = event.touches[0].clientX;
-      previousTouchY = event.touches[0].clientY;
-    };
-
-    const handleTouchMove = (event: TouchEvent) => {
-      if (event.touches.length !== 1) return;
-
-      const touch = event.touches[0];
-      const deltaX = previousTouchX - touch.clientX;
-      const deltaY = previousTouchY - touch.clientY;
-      previousTouchX = touch.clientX;
-      previousTouchY = touch.clientY;
-
-      if (Math.abs(deltaY) <= Math.abs(deltaX)) return;
-
-      const maxScrollTop = Math.max(0, element.scrollHeight - element.clientHeight);
-      event.preventDefault();
-      element.scrollTop = Math.max(0, Math.min(maxScrollTop, element.scrollTop + deltaY));
-    };
-
-    element.addEventListener("touchstart", handleTouchStart, { passive: true });
-    element.addEventListener("touchmove", handleTouchMove, { passive: false });
-    return () => {
-      element.removeEventListener("touchstart", handleTouchStart);
-      element.removeEventListener("touchmove", handleTouchMove);
-    };
-  }, []);
-
-  function renderPresetButton(
-    channel: BrowseChannel,
-    view: BrowseViewId,
-    label: string,
-    detail: string,
-    Icon: typeof CalendarDays,
-    active: boolean
-  ) {
-    return (
-      <button
-        className={`group flex min-h-10 w-full items-center gap-3 rounded-lg px-3 text-left text-sm font-semibold transition-colors ${
-          active
-            ? "bg-emerald-300 text-slate-950 shadow-sm shadow-emerald-950/20"
-            : "text-slate-400 hover:bg-slate-900 hover:text-slate-100"
-        }`}
-        key={`${channel}-${view}-${label}`}
-        type="button"
-        aria-current={active ? "page" : undefined}
-        title={detail}
-        onClick={() => onBrowsePresetChange(channel, view)}
-      >
-        <Icon className={`h-4 w-4 shrink-0 ${active ? "text-slate-950" : "text-slate-500 group-hover:text-slate-300"}`} />
-        <span className="truncate">{label}</span>
-      </button>
-    );
-  }
-
-  return (
-    <div className="hidden min-w-0 lg:block">
-      <div
-        className="fixed bottom-4 left-8 top-[4.75rem] z-20 w-[220px] touch-none overflow-y-auto overscroll-contain xl:left-10"
-        data-desktop-library-sidebar
-        ref={scrollRef}
-      >
-        <aside className="min-h-full min-w-0 rounded-xl border border-slate-800/90 bg-slate-950/72 p-3 shadow-2xl shadow-black/10 backdrop-blur">
-          <nav aria-label="影片快速筛选" className="grid gap-5">
-            <section className="grid gap-1">
-              <h2 className="px-3 pb-1 text-[11px] font-bold uppercase tracking-[0.16em] text-slate-600">片库</h2>
-              {browseChannels.map((channel) => (
-                renderPresetButton(
-                  channel.id,
-                  channelSortView,
-                  channel.label,
-                  channel.label,
-                  channel.icon,
-                  activeChannel === channel.id && !hasActiveRanking
-                )
-              ))}
-            </section>
-
-            <section className="grid gap-1 border-t border-slate-800/80 pt-4">
-              <h2 className="px-3 pb-1 text-[11px] font-bold uppercase tracking-[0.16em] text-slate-600">榜单</h2>
-              {rankingViews.map((view) => (
-                renderPresetButton(
-                  "movie",
-                  view.id,
-                  view.label,
-                  view.detail,
-                  view.icon,
-                  activeChannel === "movie" && activeView === view.id
-                )
-              ))}
-            </section>
-          </nav>
-        </aside>
-      </div>
-    </div>
-  );
+  const ranked = rankingViews.some(view => view.id === activeView);
+  const sort = activeView === "recent" || activeView === "topRated" ? activeView : "newGood";
+  return <nav className="library-categories" aria-label="影片快捷筛选">
+    {browseChannels.map(channel => <Button key={channel.id} variant="ghost" aria-current={!ranked && activeChannel === channel.id ? "page" : undefined} onClick={() => onBrowsePresetChange(channel.id, sort)}>{channel.id === "recommended" ? "全部" : channel.id === "tv" ? "剧集" : channel.label}</Button>)}
+    <label className={`library-ranking ${ranked ? "is-active" : ""}`}>
+      <span className="sr-only">选择榜单</span>
+      <select aria-label="选择榜单" value={ranked ? activeView : ""} onChange={event => onBrowsePresetChange("movie", event.target.value as BrowseViewId)}>
+        <option value="" disabled>榜单</option>{rankingViews.map(view => <option key={view.id} value={view.id}>{view.label}</option>)}
+      </select><ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+    </label>
+  </nav>;
 }
 
-function MobileBrowseNavigation({
-  activeChannel,
-  activeView,
-  onBrowsePresetChange
-}: {
-  activeChannel: BrowseChannel;
-  activeView: BrowseViewId;
-  onBrowsePresetChange: (channel: BrowseChannel, view: BrowseViewId, options?: { refresh?: boolean }) => void;
-}) {
-  const hasActiveRanking = rankingViews.some((view) => view.id === activeView);
-  const channelSortView = activeView === "recent" || activeView === "topRated" ? activeView : "newGood";
-
-  return (
-    <nav
-      className="scrollbar-none flex max-w-full snap-x snap-mandatory items-center gap-2 overflow-x-auto pb-1 pr-3 lg:hidden"
-      aria-label="影片快捷筛选"
-    >
-      {browseChannels.map((channel) => {
-        const Icon = channel.icon;
-        const active = activeChannel === channel.id && !hasActiveRanking;
-        return (
-          <button
-            aria-current={active ? "page" : undefined}
-            className={`flex min-h-11 flex-none snap-start items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
-              active
-                ? "border-emerald-300/35 bg-emerald-300 text-slate-950 shadow-sm shadow-emerald-950/25"
-                : "border-slate-800 bg-slate-950/75 text-slate-400 active:border-slate-700 active:bg-slate-900 active:text-slate-100"
-            }`}
-            key={channel.id}
-            type="button"
-            onClick={() => onBrowsePresetChange(channel.id, channelSortView)}
-          >
-            <Icon className="h-3.5 w-3.5" />
-            {channel.label}
-          </button>
-        );
-      })}
-
-      <span className="h-6 w-px flex-none bg-slate-800" aria-hidden="true" />
-
-      {rankingViews.map((view) => {
-        const Icon = view.icon;
-        const active = activeChannel === "movie" && activeView === view.id;
-        return (
-          <button
-            aria-current={active ? "page" : undefined}
-            className={`flex min-h-11 flex-none snap-start items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
-              active
-                ? "border-emerald-300/35 bg-emerald-300 text-slate-950 shadow-sm shadow-emerald-950/25"
-                : "border-slate-800 bg-slate-950/75 text-slate-400 active:border-slate-700 active:bg-slate-900 active:text-slate-100"
-            }`}
-            key={view.id}
-            title={view.detail}
-            type="button"
-            onClick={() => onBrowsePresetChange("movie", view.id)}
-          >
-            <Icon className="h-3.5 w-3.5" />
-            {view.label}
-          </button>
-        );
-      })}
-    </nav>
-  );
+function filterLabels(filter: BrowseFilterState) {
+  return [filter.kind !== "all" ? ({ movie: "电影", tv: "剧集", animation: "动画" })[filter.kind] : "",
+    filter.decade !== "all" ? filter.decade === "pre1950" ? "1949 年以前" : filter.decade.replace("s", " 年代") : "",
+    filter.rating !== "all" ? `综合 ${filter.rating}+ / 100` : "", ...filter.genres,
+    filter.availability === "publicPrepared" ? "即刻播放" : ""].filter(Boolean);
 }
 
-function DesktopBrowseFilter({
-  filter,
-  open,
-  genres,
-  browseChannel,
-  onOpenChange,
-  onChange
-}: {
+function clearFilterLabel(filter: BrowseFilterState, label: string): BrowseFilterState {
+  if (filter.genres.includes(label)) return { ...filter, genres: filter.genres.filter(genre => genre !== label) };
+  if (label.startsWith("综合 ")) return { ...filter, rating: "all" };
+  if (label === "即刻播放") return { ...filter, availability: "all" };
+  if (/年代|以前/.test(label)) return { ...filter, decade: "all" };
+  return { ...filter, kind: "all" };
+}
+
+function LibraryFilter({ filter, open, genres, onOpenChange, onChange }: {
   filter: BrowseFilterState;
   open: boolean;
   genres: string[];
-  browseChannel: BrowseChannel;
   onOpenChange: (open: boolean) => void;
   onChange: (filter: BrowseFilterState) => void;
 }) {
+  const [draft, setDraft] = useState(filter);
+  useEffect(() => { if (open) setDraft(filter); }, [open]);
+  const update = <K extends keyof BrowseFilterState>(key: K, value: BrowseFilterState[K]) => setDraft(current => ({ ...current, [key]: value }));
   const active = browseFilterActive(filter);
-  const filterPanelId = useId();
-  const update = <K extends keyof BrowseFilterState>(key: K, value: BrowseFilterState[K]) => {
-    onChange({ ...filter, [key]: value });
-  };
-
-  return (
-    <section data-library-filter className="overflow-hidden rounded-xl border border-slate-800/90 bg-slate-950/72 shadow-xl shadow-black/10 backdrop-blur" aria-label="片库筛选条件">
-      <header className="group relative flex min-h-14 items-center justify-between gap-4 px-5">
-        <button
-          className="absolute inset-0 z-0 cursor-pointer rounded-t-xl text-left transition-colors hover:bg-slate-900/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-400"
-          type="button"
-          aria-controls={filterPanelId}
-          aria-expanded={open}
-          aria-label={open ? "收起片库筛选条件" : "展开片库筛选条件"}
-          onClick={() => onOpenChange(!open)}
-        />
-        <div className="pointer-events-none relative z-10 flex min-w-0 items-center gap-3">
-          <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg ${active ? "bg-emerald-300 text-slate-950" : "bg-slate-900 text-slate-400"}`}>
-            <Filter className="h-4 w-4" />
-          </span>
-          <h2 className="min-w-0 text-sm font-bold text-slate-100">筛选片库</h2>
+  return <Dialog open={open} onOpenChange={onOpenChange}>
+    <DialogTrigger asChild>
+      <Button className="library-filter-trigger" variant="outline" aria-label="筛选片库" data-library-filter-trigger>
+        <span className="library-filter-trigger-label">
+          <Filter className="h-4 w-4" />
+          <span>筛选</span>
+          {active ? <span className="library-filter-count">{filterLabels(filter).length}</span> : null}
+        </span>
+        <ChevronDown className="h-4 w-4" data-filter-chevron aria-hidden="true" />
+      </Button>
+    </DialogTrigger>
+    <DialogContent className="library-filter-dialog sm:translate-x-0 sm:translate-y-0" overlayClassName="library-filter-overlay" hideCloseButton data-library-filter>
+      <DialogHeader className="library-filter-heading">
+        <div className="library-filter-heading-row">
+          <DialogTitle>筛选片库</DialogTitle>
+          <DialogClose asChild><Button variant="ghost" aria-label="收起筛选">收起<X className="h-4 w-4" /></Button></DialogClose>
         </div>
-        <div className="relative z-10 flex items-center gap-1">
-          {active ? (
-            <button className="min-h-9 rounded-lg px-3 text-xs font-semibold text-slate-400 hover:bg-slate-900 hover:text-slate-100" type="button" onClick={() => onChange(emptyBrowseFilter)}>
-              清除
-            </button>
-          ) : null}
-          <span className="pointer-events-none flex min-h-9 items-center gap-1 rounded-lg px-3 text-xs font-semibold text-slate-400 transition-colors group-hover:text-slate-200">
-            {open ? "收起" : "展开"}
-            <ChevronDown className={`h-4 w-4 transition-transform ${open ? "rotate-180" : ""}`} />
-          </span>
+        <DialogDescription>选择条件后应用，可随时重置。</DialogDescription>
+      </DialogHeader>
+      <div className="library-filter-scroll" role="region" aria-label="筛选条件" tabIndex={0}>
+        <div className="library-filter-fields">
+        <FilterChoiceRow label="年代" value={draft.decade} options={[["all", "不限"], ["2020s", "2020 年代"], ["2010s", "2010 年代"], ["2000s", "2000 年代"], ["1990s", "1990 年代"], ["1980s", "1980 年代"], ["1970s", "1970 年代"], ["1960s", "1960 年代"], ["1950s", "1950 年代"], ["pre1950", "1949 年以前"]]} onChange={value => update("decade", value as BrowseFilterDecade)} />
+        <FilterChoiceRow label="综合评分 / 100" value={draft.rating} options={[["all", "不限"], ["70", "70+"], ["80", "80+"], ["90", "90+"]]} onChange={value => update("rating", value as BrowseFilterRating)} />
+        <FilterMultiChoiceRow label="题材（可多选）" values={draft.genres} options={genres} onChange={value => update("genres", value)} />
+        <FilterChoiceRow label="准备状态" value={draft.availability} options={[["all", "不限"], ["publicPrepared", "即刻播放"]]} onChange={value => update("availability", value as BrowseFilterAvailability)} />
         </div>
-      </header>
-
-      {open ? (
-        <div id={filterPanelId} className="grid gap-3 border-t border-slate-800/80 px-5 py-4">
-          {browseChannel === "recommended" ? (
-            <FilterChoiceRow
-              label="影别"
-              value={filter.kind}
-              options={[["all", "不限"], ["movie", "电影"], ["tv", "电视"], ["animation", "动画"]]}
-              onChange={(value) => update("kind", value as BrowseFilterKind)}
-            />
-          ) : null}
-          <FilterChoiceRow
-            label="年代"
-            value={filter.decade}
-            options={[
-              ["all", "不限"],
-              ["2020s", "2020 年代"],
-              ["2010s", "2010 年代"],
-              ["2000s", "2000 年代"],
-              ["1990s", "1990 年代"],
-              ["1980s", "1980 年代"],
-              ["1970s", "1970 年代"],
-              ["1960s", "1960 年代"],
-              ["1950s", "1950 年代"],
-              ["pre1950", "1949 年以前"]
-            ]}
-            onChange={(value) => update("decade", value as BrowseFilterDecade)}
-          />
-          <FilterChoiceRow
-            label="综合评分"
-            value={filter.rating}
-            options={[["all", "不限"], ["70", "70+"], ["80", "80+"], ["90", "90+"]]}
-            onChange={(value) => update("rating", value as BrowseFilterRating)}
-          />
-          <FilterMultiChoiceRow
-            label="题材"
-            values={filter.genres}
-            options={genres}
-            onChange={(values) => update("genres", values)}
-          />
-          <FilterChoiceRow
-            label="状态"
-            value={filter.availability}
-            options={[["all", "不限"], ["publicPrepared", "即刻播放"]]}
-            onChange={(value) => update("availability", value as BrowseFilterAvailability)}
-          />
-        </div>
-      ) : null}
-    </section>
-  );
+      </div>
+      <div className="library-filter-footer">
+        <Button variant="ghost" onClick={() => setDraft(emptyBrowseFilter)}>重置</Button>
+        <DialogClose asChild><Button variant="outline">取消</Button></DialogClose>
+        <Button className="library-filter-apply" onClick={() => { onChange(draft); onOpenChange(false); }}>应用筛选</Button>
+      </div>
+    </DialogContent>
+  </Dialog>;
 }
 
 function FilterChoiceRow({
@@ -871,7 +647,7 @@ function FilterMultiChoiceRow({
         <span className="text-xs font-bold text-slate-500">{label}</span>
         {values.length > 0 ? (
           <button
-            className="grid h-5 w-5 place-items-center rounded-full text-slate-500 transition-colors hover:bg-slate-800 hover:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+            className="grid min-h-11 min-w-11 place-items-center rounded-full text-slate-500 transition-colors hover:bg-slate-800 hover:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
             type="button"
             aria-label={`清除全部已选题材，当前 ${values.length} 项`}
             title="清除全部已选题材"
@@ -975,10 +751,8 @@ function LibraryHome({
     const next = typeof value === "function" ? value(browseFilter) : value;
     commitNavigation({ ...locationRoute, params: { ...filterParams, ...Object.fromEntries(Object.entries(next).map(([key, value]) => [key, Array.isArray(value) ? value.join(",") : value === "all" ? "" : value])) } }, "push");
   }
-  const [filterOpen, setFilterOpen] = useState(() => (
-    typeof window !== "undefined" && window.matchMedia("(min-width: 1024px)").matches
-      && !window.matchMedia("(any-pointer: coarse)").matches
-  ));
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [libraryLayout, setLibraryLayout] = useState(() => readSession<"grid" | "list">("library-layout", "grid"));
   const [fallbackSeed] = useState(() => randomBrowseSeed());
   const viewSeed = Number(filterParams.seed) || fallbackSeed;
   useEffect(() => {
@@ -1118,51 +892,27 @@ function LibraryHome({
   }, [browseLoading, browseLoadingMore, canLoadMoreFromServer, hasMoreItems, totalVisibleItems, visibleItemCount]);
 
   return (
-    <section className="grid min-w-0 gap-4 lg:grid-cols-[220px_minmax(0,1fr)] lg:items-start lg:gap-6">
-      <DesktopBrowseSidebar
-        activeChannel={browseChannel}
-        activeView={activeSortView}
-        onBrowsePresetChange={onBrowsePresetChange}
-      />
-
+    <section className="library-home grid min-w-0 gap-6" data-library-layout={libraryLayout}>
+      <h1 className="sr-only">分类</h1>
+      <div className="library-controls" aria-label="片库浏览工具">
+      <div className="library-toolbar">
+        <BrowseNavigation activeChannel={browseChannel} activeView={activeSortView} onBrowsePresetChange={onBrowsePresetChange} />
+        <div className="library-toolbar-actions">
+          <LibraryFilter filter={browseFilter} open={filterOpen} genres={[...new Set([...filterGenres, ...browseFilter.genres])]} onOpenChange={setFilterOpen} onChange={setBrowseFilter} />
+          {showingSortControls ? <select className="library-sort" aria-label="排序" id={sortId} value={activeSortView} onChange={event => onBrowseViewChange(event.target.value as BrowseViewId)}>
+            <option value="newGood">最近上映</option><option value="recent">最近收录</option><option value="topRated">综合评分</option>
+          </select> : null}
+          <Button className="library-layout-toggle" variant="ghost" size="icon" aria-label={libraryLayout === "grid" ? "切换列表" : "切换网格"} onClick={() => { const next = libraryLayout === "grid" ? "list" : "grid"; setLibraryLayout(next); writeSession("library-layout", next); }}>{libraryLayout === "grid" ? <List className="h-5 w-5" /> : <LayoutGrid className="h-5 w-5" />}</Button>
+        </div>
+      </div>
+      <div className="library-browse-status" data-filter-active={filterIsActive || undefined} aria-live="polite">
+        <span>{browseLoading ? "正在载入片库…" : `${filterIsActive ? `匹配 ${rankedResults.length} 部 · ` : ""}已载入 ${channelResults.length} 部${browseHasMore ? " · 继续滚动载入更多" : ""}`}</span>
+        <div className="library-applied-filters">{filterLabels(browseFilter).length ? <>{filterLabels(browseFilter).map(label => <button className="library-filter-chip" type="button" key={label} aria-label={`清除筛选：${label}`} onClick={() => setBrowseFilter(clearFilterLabel(browseFilter, label))}>{label}<X className="h-3 w-3" aria-hidden="true" /></button>)}<button type="button" onClick={() => setBrowseFilter(emptyBrowseFilter)}>清除筛选</button></> : <span>电影与剧集 · 全部题材</span>}</div>
+      </div>
+      </div>
       <div className="grid min-w-0 gap-4">
-        <MobileBrowseNavigation
-          activeChannel={browseChannel}
-          activeView={activeSortView}
-          onBrowsePresetChange={onBrowsePresetChange}
-        />
-
-        <DesktopBrowseFilter
-          filter={browseFilter}
-          open={filterOpen}
-          genres={[...new Set([...filterGenres, ...browseFilter.genres])]}
-          browseChannel={browseChannel}
-          onOpenChange={setFilterOpen}
-          onChange={setBrowseFilter}
-        />
-
-        {showingSortControls ? (
-          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-1">
-            <div className="flex min-w-0 items-center gap-2">
-              <label className="shrink-0 text-xs font-semibold text-slate-400" htmlFor={sortId}>排序</label>
-              <select
-                className="min-h-11 min-w-0 max-w-full rounded-lg border border-slate-700 bg-slate-900 px-3 text-sm font-semibold text-slate-100 outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 sm:min-h-9"
-                id={sortId}
-                value={activeSortView}
-                onChange={(event) => onBrowseViewChange(event.target.value as BrowseViewId)}
-              >
-                <option value="newGood">上映时间 · 新到旧</option>
-                <option value="recent">片库更新 · 新到旧</option>
-                <option value="topRated">综合评分 · 高到低</option>
-              </select>
-            </div>
-            {activeSortView === "recent" ? (
-              <p className="text-[11px] leading-4 text-slate-500">依据 Notion 影片页最后编辑时间</p>
-            ) : null}
-          </div>
-        ) : null}
-
-      <div className="grid min-w-0 gap-4 rounded-xl border border-slate-800 bg-slate-950/60 p-3 sm:rounded-lg sm:p-4">
+      {browseChannel === "children" ? <p className="text-sm text-slate-400">按片库的年龄建议和儿童友好标签筛选。资料不全或标有内容风险的作品暂不收录。</p> : null}
+      <div className="library-results">
         {showingTspdtRank ? (
           <>
             <TspdtRankView
@@ -1242,7 +992,7 @@ function LibraryHome({
             />
           </>
         ) : (
-          <EmptyState icon={<Database className="h-5 w-5" />} title={copy.library.emptyBrowse} />
+          <div className="library-empty"><EmptyState icon={<Filter className="h-5 w-5" />} title={filterIsActive ? "没有匹配的作品" : copy.library.emptyBrowse} description={filterIsActive ? "试试放宽年代、评分或题材条件。" : undefined} />{filterIsActive ? <Button variant="outline" onClick={() => setBrowseFilter(emptyBrowseFilter)}>清除筛选</Button> : null}</div>
         )}
       </div>
       </div>
@@ -1309,7 +1059,7 @@ function BrowseLoadingGrid({ children, loadedCount = 0, loading = true }: {
     if (!grid || !loading) return;
     let frame = 0;
     const measure = () => {
-      // MovieCard has separate desktop and mobile roots; ignore the hidden one.
+      // Use a visible card to measure the responsive gallery.
       const card = Array.from(grid.children).find(child => child.getBoundingClientRect().height > 0);
       if (!card) return;
       const style = getComputedStyle(grid);
@@ -1347,35 +1097,12 @@ function BrowseLoadingGrid({ children, loadedCount = 0, loading = true }: {
       <div ref={gridRef} className="gallery-results-grid grid gap-4" data-browse-loading-grid>
         {children}
         {Array.from({ length: loading ? count : 0 }).map((_, index) => (
-          <article
-            data-loading-placeholder
-            aria-hidden="true"
-            className="grid h-full grid-cols-[96px_minmax(0,1fr)] content-start gap-3 overflow-hidden rounded-lg border border-slate-800 bg-slate-950/80 p-3 shadow-2xl shadow-black/20 sm:grid-cols-[132px_minmax(0,1fr)] sm:gap-4 sm:p-4 md:grid-cols-1 md:border-0 md:bg-transparent md:p-0 md:shadow-none"
-            key={`loading-${index}`}
-          >
-            <div className="aspect-[2/3] animate-pulse rounded-md bg-slate-800/70" />
-            <div className="grid min-w-0 content-start gap-3">
-              <div className="h-5 w-4/5 animate-pulse rounded bg-slate-800/70" />
-              <div className="flex gap-2">
-                <div className="h-6 w-12 animate-pulse rounded-full bg-slate-800/70" />
-                <div className="h-6 w-14 animate-pulse rounded-full bg-slate-800/70" />
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <div className="h-6 w-14 animate-pulse rounded-full bg-slate-800/60" />
-                <div className="h-6 w-16 animate-pulse rounded-full bg-slate-800/60" />
-              </div>
-            </div>
-            <div className="col-span-2 grid min-w-0 gap-3 md:hidden">
-              <div className="space-y-2">
-                <div className="h-4 w-full animate-pulse rounded bg-slate-800/60" />
-                <div className="h-4 w-11/12 animate-pulse rounded bg-slate-800/50" />
-                <div className="h-4 w-2/3 animate-pulse rounded bg-slate-800/40" />
-              </div>
-              <div className="grid gap-2">
-                <div className="h-10 animate-pulse rounded-md bg-slate-800/70" />
-                <div className="h-10 animate-pulse rounded-md bg-slate-800/50" />
-              </div>
-            </div>
+          <article data-loading-placeholder aria-hidden="true" className="cinema-film-card" key={`loading-${index}`}>
+            <div className="aspect-[2/3] animate-pulse rounded-lg bg-slate-800/70" />
+            <div className="h-5 w-4/5 animate-pulse rounded bg-slate-800/70" />
+            <div className="h-4 w-3/5 animate-pulse rounded bg-slate-800/50" />
+            <div className="h-4 w-2/5 animate-pulse rounded bg-slate-800/50" />
+            <div className="h-11 w-full animate-pulse rounded-lg bg-slate-800/70" />
           </article>
         ))}
       </div>
@@ -2289,7 +2016,7 @@ function detailTags(result: SearchResult) {
 function MoviePoster({ result, priority = false }: { result: SearchResult; priority?: boolean }) {
   return (
     <div className="relative aspect-[2/3] overflow-hidden rounded-md bg-slate-900">
-      <div className="absolute inset-0 grid place-items-center bg-gradient-to-br from-slate-900 to-emerald-950 text-4xl font-black text-emerald-100">
+      <div className="poster-placeholder absolute inset-0 grid place-items-center text-4xl font-black">
         {titleInitial(result.title)}
       </div>
       <PosterImage
@@ -2586,6 +2313,13 @@ function sortedVariants(variants: MediaVariant[]) {
   });
 }
 
+function primaryFilmTitle(result: SearchResult) {
+  const titles = result.metadata?.work?.titles ?? result.metadata?.titles ?? [];
+  return titles.find(title => (title.kind === "primary" || title.kind === "localized") && (/^zh/i.test(title.lang ?? "") || /[\u3400-\u9fff]/.test(title.title)))?.title
+    ?? titles.find(title => title.kind === "primary")?.title
+    ?? result.title;
+}
+
 function DesktopMovieCard({
   result,
   getDetailHref,
@@ -2605,63 +2339,25 @@ function DesktopMovieCard({
   onUpdateCollectionMark: (result: ResultWithCache, mark: CollectionMark) => void;
   onSummarize: (result: ResultWithCache) => void;
 }) {
-  const tags = genreTags(result);
-  const posterTags = tags.slice(0, 2);
+  const tags = genreTags(result).slice(0, 2);
   const compositeRating = compositeRatingForResult(result);
-  return (
-    <MovieContextMenu
-      result={result}
-      href={getDetailHref(result)}
-      collectionEntry={collectionEntry}
-      onOpenDetail={onOpenDetail}
-      onUpdateCollectionMark={onUpdateCollectionMark}
-      onSummarize={onSummarize}
-    >
-      <a
-        className="group hidden min-w-0 content-start gap-3 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 md:grid"
-        data-gallery-card
-        href={getDetailHref(result)}
-        onClick={(event) => openDetailFromLink(event, result, onOpenDetail)}
-        aria-label={`${result.title}，${compositeRating ? `评分 ${compositeRating.score}` : "暂无评分"}`}
-      >
-        <div className="relative overflow-hidden rounded-lg border border-slate-800 bg-slate-950 shadow-xl shadow-black/20 group-focus-visible:border-emerald-400">
-          <MoviePoster priority={priority} result={result} />
-          <span className="absolute right-2 top-2 z-20 inline-flex items-baseline gap-1 rounded-md border border-white/10 bg-slate-950/82 px-2 py-1 text-[10px] font-bold tracking-wide text-slate-300 shadow-lg shadow-black/30 backdrop-blur">
-            {compositeRating ? (
-              <span className="text-sm leading-none text-amber-200">{compositeRating.score}</span>
-            ) : (
-              <span>暂无评分</span>
-            )}
-          </span>
-        </div>
-
-        <div className="grid min-w-0 gap-2 px-0.5">
-          <h2 className="line-clamp-2 min-h-[2.5rem] text-sm font-semibold leading-5 text-slate-100">
-            {result.title}
-          </h2>
-          {showUpdatedAt ? (
-            <span className="text-[11px] font-medium text-slate-400" title={formatDateTime(result.updatedAt)}>
-              片库更新 {formatLongDate(result.updatedAt)}
-            </span>
-          ) : null}
-          {posterTags.length ? (
-            <div className="flex min-w-0 flex-wrap gap-1.5">
-              {posterTags.map((tag) => (
-                <span
-                  className={`inline-flex max-w-full truncate rounded-full border px-2 py-0.5 text-[10px] font-semibold leading-4 ${tag.className}`}
-                  key={tag.key}
-                >
-                  {tag.tag}
-                </span>
-              ))}
-            </div>
-          ) : (
-            <span className="text-[11px] text-slate-600">未分类</span>
-          )}
+  const wanted = Boolean(collectionEntry?.wantToWatchAt);
+  return <MovieContextMenu result={result} href={getDetailHref(result)} collectionEntry={collectionEntry} onOpenDetail={onOpenDetail} onUpdateCollectionMark={onUpdateCollectionMark} onSummarize={onSummarize}>
+    <article className="cinema-film-card" data-gallery-card>
+      <a className="cinema-film-link" href={getDetailHref(result)} onClick={event => openDetailFromLink(event, result, onOpenDetail)} aria-label={`${result.title}，查看详情`}>
+        <div className="cinema-film-poster"><MoviePoster priority={priority} result={result} /></div>
+        <div className="cinema-film-copy">
+          <h2 title={result.title}>{primaryFilmTitle(result)}</h2>
+          <p className="cinema-film-meta">{[result.metadata?.work?.release?.year ?? result.metadata?.release?.year ?? result.metadata?.year, tags.map(tag => tag.tag).join(" / ")].filter(Boolean).join(" · ") || metadataLine(result)}</p>
+          <p className="cinema-film-score">{compositeRating ? `综合 ${compositeRating.score} / 100` : "暂无综合评分"}</p>
+          {showUpdatedAt ? <p className="cinema-film-updated" title={formatDateTime(result.updatedAt)}>收录 {formatLongDate(result.updatedAt)}</p> : null}
         </div>
       </a>
-    </MovieContextMenu>
-  );
+      <Button className="cinema-want-button" variant={wanted ? "secondary" : "outline"} aria-pressed={wanted} aria-label={`${wanted ? "取消想看" : "想看"}：${result.title}`} onClick={() => onUpdateCollectionMark(result, "wantToWatch")}>
+        {wanted ? <CheckCircle2 className="h-4 w-4" /> : <span aria-hidden="true">＋</span>}{wanted ? "已想看" : "想看"}
+      </Button>
+    </article>
+  </MovieContextMenu>;
 }
 
 function MovieCard({
@@ -2701,96 +2397,7 @@ function MovieCard({
   priority?: boolean;
   showUpdatedAt?: boolean;
 }) {
-  const tags = cardTags(result);
-  const summary = bestSummary(result);
-  const info = basicInfoLine(result);
-
-  return (
-    <>
-      <DesktopMovieCard
-        collectionEntry={collectionMarksByAssetKey.get(result.assetKey)}
-        onUpdateCollectionMark={onUpdateCollectionMark}
-        onSummarize={onSummarize}
-        getDetailHref={getDetailHref}
-        priority={priority}
-        result={result}
-        showUpdatedAt={showUpdatedAt}
-        onOpenDetail={onOpenDetail}
-      />
-      <article className="movie-card group relative grid h-full grid-cols-[112px_minmax(0,1fr)] content-start gap-3 rounded-xl bg-slate-950/40 p-2.5 transition-colors active:bg-slate-900/70 sm:grid-cols-[132px_minmax(0,1fr)] sm:gap-4 sm:p-4 md:hidden">
-        <a
-          className="absolute inset-0 z-10 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-400"
-          href={getDetailHref(result)}
-          onClick={(event) => openDetailFromLink(event, result, onOpenDetail)}
-          aria-label={`${result.title}，查看详情`}
-        />
-        <div className="pointer-events-none relative overflow-hidden rounded-md shadow-lg shadow-black/25">
-          <MoviePoster priority={priority} result={result} />
-        </div>
-        <div className="pointer-events-none grid min-w-0 content-start gap-2">
-          <h2 className="line-clamp-2 text-base font-semibold leading-tight text-slate-50 transition-colors group-hover:text-emerald-100 sm:line-clamp-3 sm:text-lg">
-            {result.title}
-          </h2>
-
-        <div className="pointer-events-none relative z-20">
-          <CompactRatingBadges result={result} />
-        </div>
-        {showUpdatedAt ? (
-          <p className="text-xs font-medium text-slate-400" title={formatDateTime(result.updatedAt)}>
-            片库更新 {formatLongDate(result.updatedAt)}
-          </p>
-        ) : null}
-        {info ? <p className="line-clamp-1 text-xs leading-5 text-slate-500 sm:line-clamp-2">{info}</p> : null}
-        <AgeRecommendationBadge result={result} />
-
-        <div className="pointer-events-none relative z-20 flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5" data-movie-actions>
-          <button
-            className="pointer-events-auto inline-flex min-h-11 items-center gap-1.5 rounded-lg px-1.5 text-xs font-medium text-slate-400 transition-colors hover:text-emerald-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
-            type="button"
-            onClick={() => onSummarize(result)}
-          >
-            <Sparkles className="h-4 w-4" />
-            AI 简介
-          </button>
-          <button
-            className={`pointer-events-auto inline-flex min-h-11 items-center gap-1.5 rounded-lg px-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
-              favoriteAssetKeys.has(result.assetKey) ? "text-amber-200" : "text-slate-400 hover:text-amber-200"
-            }`}
-            type="button"
-            aria-pressed={favoriteAssetKeys.has(result.assetKey)}
-            onClick={() => onToggleFavorite(result)}
-          >
-            <Star className={`h-4 w-4 ${favoriteAssetKeys.has(result.assetKey) ? "fill-amber-300 text-amber-300" : ""}`} />
-            {favoriteAssetKeys.has(result.assetKey) ? "已想看" : "想看"}
-          </button>
-        </div>
-
-        {tags.length ? (
-          <div className="hidden flex-wrap gap-2 sm:flex">
-            {tags.map((tag) => (
-              <Badge className={tag.className} key={tag.key} variant={tag.variant}>{tag.tag}</Badge>
-            ))}
-          </div>
-        ) : null}
-      </div>
-
-      <div className="relative z-20 col-span-2 hidden min-w-0 gap-3 sm:grid">
-        <SummaryText summary={summary} />
-        <VariantButtons
-          creditPolicy={creditPolicy}
-          result={result}
-          pendingAssetKeys={pendingAssetKeys}
-          pendingDownloadAssetKeys={pendingDownloadAssetKeys}
-          trackedByAssetKey={trackedByAssetKey}
-          onSelect={onSelect}
-          onDownload={onDownload}
-          onShowAllVariants={() => onOpenDetail(result)}
-          variantLimit={variantLimit}
-        />
-      </div>
-      </article>
-    </>
-  );
+  return <DesktopMovieCard collectionEntry={collectionMarksByAssetKey.get(result.assetKey)} onUpdateCollectionMark={onUpdateCollectionMark} onSummarize={onSummarize} getDetailHref={getDetailHref} priority={priority} result={result} showUpdatedAt={showUpdatedAt} onOpenDetail={onOpenDetail} />;
 }
 
 function SummaryText({ summary }: { summary: string }) {
@@ -3122,128 +2729,132 @@ function MovieDetailView({
   onSelect: (result: ResultWithCache, variant: MediaVariant) => void;
   onDownload: (result: ResultWithCache, variant: MediaVariant) => void;
 }) {
-  const tags = detailTags(result);
   const ratings = displayRatings(result);
   const directors = directorLine(result);
   const info = basicInfoLine(result);
   const summary = bestDetailSummary(result);
-  const variantCount = result.variants?.length ?? 0;
+  const [infoTab, setInfoTab] = useState("intro");
+  return <section data-movie-detail className="cinema-detail">
+    <Button className="justify-self-start" data-detail-back type="button" variant="ghost" onClick={onBack}><ChevronLeft className="h-4 w-4" />{backLabel}</Button>
+    <div className="cinema-detail-grid" data-series={explicitBrowseKind(result) === "tv" || undefined}>
+      <div className="cinema-detail-poster"><MoviePoster result={result} priority /></div>
+      <div className="cinema-detail-heading">
+        <h1>{primaryFilmTitle(result)}</h1>
+        <p>{metadataLine(result)}</p>
+        {info ? <p className="cinema-detail-basic">{info}</p> : null}
+        {directors ? <p className="cinema-detail-director">{copy.library.director(directors)}</p> : null}
+        <div className="cinema-detail-ratings">{ratings.slice(0, 3).map(rating => rating.href ? <a key={rating.source} href={rating.href} target="_blank" rel="noreferrer" className="cinema-rating">{rating.sourceLabel} {rating.value}</a> : <span className="cinema-rating" key={rating.source}>{rating.sourceLabel} {rating.value}</span>)}</div>
+      </div>
+      <div className="cinema-detail-marks" aria-label="管理观影片单">
+        <CollectionMarkButton active={Boolean(collectionEntry?.wantToWatchAt)} mark="wantToWatch" onClick={() => onUpdateCollectionMark(result, "wantToWatch")} />
+        {explicitBrowseKind(result) === "tv" ? <CollectionMarkButton active={Boolean(collectionEntry?.watchingAt)} mark="watching" onClick={() => onUpdateCollectionMark(result, "watching")} /> : null}
+        <CollectionMarkButton active={Boolean(collectionEntry?.watchedAt)} mark="watched" onClick={() => onUpdateCollectionMark(result, "watched")} />
+      </div>
+      <div className="cinema-detail-play"><DetailPlaybackSelection key={result.assetKey} result={result} pendingAssetKeys={pendingAssetKeys} pendingDownloadAssetKeys={pendingDownloadAssetKeys} trackedByAssetKey={trackedByAssetKey} onSelect={onSelect} onDownload={onDownload} /></div>
+      <Tabs value={infoTab} onValueChange={setInfoTab} className="cinema-detail-secondary" aria-label="作品资料">
+        <TabsList className="cinema-detail-tabs" aria-label="作品资料分类">{[["intro", "简介"], ["credits", "主创演员"], ["ratings", "评分详情"], ...(websitePeopleAvailable() ? [["relations", "影视关系"]] : [])].map(([value, label]) => <TabsTrigger value={value} key={value}>{label}</TabsTrigger>)}</TabsList>
+        <TabsContent value={infoTab} className="cinema-detail-tabpanel">
+          {infoTab === "intro" ? <><div className="flex flex-wrap items-center justify-between gap-3"><h2>简介</h2><AiSummaryButton showLabel onClick={() => onSummarize(result)} /></div><p className="whitespace-pre-wrap text-sm leading-7 text-slate-300">{summary}</p><AgeRecommendationPanel result={result} /></> : null}
+          {infoTab === "credits" ? <LinkedCredits result={result} onOpenPerson={onOpenPerson} /> : null}
+          {infoTab === "ratings" ? <><CompactRatingBadges result={result} /><RatingRadar ratings={ratings} /></> : null}
+          {infoTab === "relations" && websitePeopleAvailable() ? <RelationshipExplorer key={result.assetKey} seed={{ work: result }} /> : null}
+        </TabsContent>
+      </Tabs>
+    </div>
+  </section>;
+}
+
+function DetailPlaybackSelection({ result, pendingAssetKeys, pendingDownloadAssetKeys, trackedByAssetKey, onSelect, onDownload }: {
+  result: ResultWithCache;
+  pendingAssetKeys: string[];
+  pendingDownloadAssetKeys: string[];
+  trackedByAssetKey: Map<string, TrackedCacheItem>;
+  onSelect: (result: ResultWithCache, variant: MediaVariant) => void;
+  onDownload: (result: ResultWithCache, variant: MediaVariant) => void;
+}) {
+  const variants = sortedVariants(result.variants ?? []);
+  const groups = groupEpisodeVariantsBySpec(result.title, variants);
+  const groupedAssetKeys = new Set(groups.flatMap(group => group.variants.map(variant => variant.assetKey)));
+  const standaloneVariants = variants.filter(variant => !groupedAssetKeys.has(variant.assetKey));
+  const includeDefaultEdition = variantsNeedDefaultEditionLabel(variants);
+
+  function statusLabel(variant: MediaVariant) {
+    const tracked = trackedByAssetKey.get(variant.assetKey);
+    const asset = latestVariantAsset(variant, tracked);
+    if (pendingAssetKeys.includes(variant.assetKey)) return pendingCacheStatusLabel();
+    if (tracked && tracked.job.status !== "ready") return `${jobStatusLabel(tracked.job.status)} ${jobProgressLabel(tracked.job)}`;
+    return asset?.status === "ready" ? "已准备" : asset ? cacheLabel(asset) : "待准备";
+  }
+
+  function downloadButton(variant: MediaVariant, label: string, compact = false) {
+    const pending = pendingDownloadAssetKeys.includes(variant.assetKey);
+    return (
+      <Button type="button" className="cinema-version-download" variant="ghost" size="sm"
+        aria-label={`下载原始文件 · ${label}`} disabled={pending} onClick={() => onDownload(result, variant)}>
+        {pending ? "下载准备中" : compact ? "下载" : "下载原始文件"}
+      </Button>
+    );
+  }
 
   return (
-    <section data-movie-detail className="grid min-w-0 gap-5 py-2 sm:py-3 lg:mx-auto lg:w-full lg:max-w-6xl">
-      <div>
-        <div className="flex items-center justify-between gap-3">
-          <Button className="min-h-11 justify-start" data-detail-back type="button" variant="ghost" size="sm" onClick={onBack}>
-            <ChevronLeft className="h-4 w-4" />
-            {backLabel}
-          </Button>
-        </div>
-      </div>
-
-      <div className="grid min-w-0 items-start gap-6 md:grid-cols-[minmax(180px,28%)_minmax(0,1fr)] md:gap-7">
-        <div className="mx-auto w-full max-w-[260px] overflow-hidden rounded-lg md:mx-0 md:max-w-none">
-          <MoviePoster result={result} />
-        </div>
-
-        <div className="grid min-w-0 content-start gap-5">
-          <div className="min-w-0">
-            <h2 className="min-w-0 break-words text-2xl font-semibold leading-tight text-slate-50 sm:text-3xl">{result.title}</h2>
-            <p className="mt-2 text-sm text-slate-400">{metadataLine(result)}</p>
-            {info ? <p className="mt-2 break-words text-sm leading-6 text-slate-400">{info}</p> : null}
-            {directors ? (
-              <p className="mt-2 text-sm font-semibold text-slate-300">{copy.library.director(directors)}</p>
-            ) : null}
+    <section className="cinema-play-selection" aria-label="播放资源">
+      <h2>{groups.length > 0 ? "可用剧集" : "可用版本"}</h2>
+      {variants.length > 0 ? (
+        <p className="cinema-play-note">确认前会展示本次消耗。资源尚未准备时，会先进入准备流程。</p>
+      ) : (
+        <p className="cinema-play-note">这部作品暂时没有可用片源，可以先加入想看。</p>
+      )}
+      {groups.map(group => (
+        <section className="cinema-version-card" key={group.key} aria-label={group.label}>
+          <div className="cinema-version-heading">
+            <h3>{group.label}</h3>
+            <span className="cinema-version-status">{group.rangeLabel}</span>
           </div>
-        <div className={`grid ${explicitBrowseKind(result) === "tv" ? "grid-cols-3" : "grid-cols-2"} items-center gap-2 sm:flex`} aria-label="管理观影片单">
-          <CollectionMarkButton
-            active={Boolean(collectionEntry?.wantToWatchAt)}
-            mark="wantToWatch"
-            onClick={() => onUpdateCollectionMark(result, "wantToWatch")}
-          />
-          {explicitBrowseKind(result) === "tv" && (
-            <CollectionMarkButton
-              active={Boolean(collectionEntry?.watchingAt)}
-              mark="watching"
-              onClick={() => onUpdateCollectionMark(result, "watching")}
-            />
-          )}
-          <CollectionMarkButton
-            active={Boolean(collectionEntry?.watchedAt)}
-            mark="watched"
-            onClick={() => onUpdateCollectionMark(result, "watched")}
-          />
-        </div>
-
-          {websitePeopleAvailable() ? <RelationshipExplorer key={result.assetKey} seed={{ work: result }} /> : null}
-          <LinkedCredits result={result} onOpenPerson={onOpenPerson} />
-
-          {ratings.length ? (
-            <div className="flex flex-wrap gap-2">
-              {ratings.map((rating) => (
-                rating.href ? (
-                  <a
-                    key={`detail-rating-${rating.source}-${rating.value}`}
-                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-bold leading-none transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 ${rating.className}`}
-                    href={rating.href}
-                    target="_blank"
-                    rel="noreferrer"
-                    title={`${rating.sourceLabel} ${rating.value}`}
-                    aria-label={`${rating.sourceLabel} ${rating.value}`}
-                  >
-                    <span className="font-semibold opacity-80">{rating.sourceLabel}</span>
-                    <span>{rating.value}</span>
-                  </a>
-                ) : (
-                  <span
-                    key={`detail-rating-${rating.source}-${rating.value}`}
-                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-bold leading-none ${rating.className}`}
-                    title={`${rating.sourceLabel} ${rating.value}`}
-                    aria-label={`${rating.sourceLabel} ${rating.value}`}
-                  >
-                    <span className="font-semibold opacity-80">{rating.sourceLabel}</span>
-                    <span>{rating.value}</span>
-                  </span>
-                )
-              ))}
-            </div>
-          ) : null}
-
-          {tags.length ? (
-            <div className="flex flex-wrap gap-2">
-              {tags.map((tag) => (
-                <Badge className={tag.className} key={`detail-${tag.key}`} variant={tag.variant}>{tag.tag}</Badge>
-              ))}
-            </div>
-          ) : null}
-
-          <RatingRadar ratings={ratings} />
-          <AgeRecommendationPanel result={result} />
-
-          <div className="grid gap-3 border-t border-slate-800/60 pt-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-slate-200">{copy.library.intro}</h3>
-              <AiSummaryButton showLabel onClick={() => onSummarize(result)} />
-            </div>
-            <p className="whitespace-pre-wrap text-sm leading-7 text-slate-300">{summary}</p>
+          <div className="cinema-episode-grid">
+            {group.variants.map(variant => {
+              const episode = variantEpisodeLabel(variant) ?? "正片";
+              const label = `${group.label} · ${episode}`;
+              const status = statusLabel(variant);
+              return (
+                <div className="cinema-episode-entry" key={variant.assetKey}>
+                  <button type="button" className="cinema-episode-play" data-episode-tile={variant.assetKey}
+                    aria-label={`播放 · ${label} · ${status}`} disabled={pendingAssetKeys.includes(variant.assetKey)}
+                    onClick={() => onSelect(result, variant)}>
+                    <strong>{episode}</strong>
+                    <span>{status}</span>
+                  </button>
+                  {downloadButton(variant, label, true)}
+                </div>
+              );
+            })}
           </div>
-
-          <div className="grid gap-3">
-            <div className="flex items-center justify-between gap-3">
-              <h3 className="text-sm font-semibold text-slate-200">{copy.library.allVariants}</h3>
-              <Badge variant="muted">{variantCount}</Badge>
-            </div>
-            <VariantButtons
-              creditPolicy={creditPolicy}
-              result={result}
-              pendingAssetKeys={pendingAssetKeys}
-              pendingDownloadAssetKeys={pendingDownloadAssetKeys}
-              trackedByAssetKey={trackedByAssetKey}
-              onSelect={onSelect}
-              onDownload={onDownload}
-            />
-          </div>
+        </section>
+      ))}
+      {standaloneVariants.length > 0 ? (
+        <div className="cinema-version-list">
+          {standaloneVariants.map(variant => {
+            const label = variantSpecText(result.title, variant, { compact: false, includeDefaultEdition });
+            const pending = pendingAssetKeys.includes(variant.assetKey);
+            const details = [variant.metadata?.audioCodec, variant.metadata?.audioChannelLayout,
+              variant.metadata?.videoCodec, variant.metadata?.noSubtitles ? "无硬字幕" : ""].filter(Boolean).join(" · ");
+            return (
+              <article className="cinema-version-card" key={variant.assetKey} aria-label={label}>
+                <VariantSpecTags title={result.title} variant={variant} includeDefaultEdition={includeDefaultEdition} />
+                {details ? <p className="cinema-version-status">{details}</p> : null}
+                <span className="cinema-version-status">{statusLabel(variant)}</span>
+                <div className="cinema-version-actions">
+                  <Button className="cinema-play-primary" type="button" aria-label={`播放 · ${label}`}
+                    disabled={pending} onClick={() => onSelect(result, variant)}>
+                    {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
+                    播放
+                  </Button>
+                  {downloadButton(variant, label)}
+                </div>
+              </article>
+            );
+          })}
         </div>
-      </div>
+      ) : null}
     </section>
   );
 }

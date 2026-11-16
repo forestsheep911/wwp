@@ -9,10 +9,23 @@ import { buildRelationshipNetwork, canExploreRelationship, workRelationships, SE
 import { createRelationshipLoader } from "../relationship-loader";
 import { bindRelationshipTouch } from "../relationship-touch";
 import { relationshipLayoutTargets } from "../relationship-layout";
+import { observeAppearanceColors, readAppearanceColors, type AppearanceColors } from "../use-appearance-colors";
 import type { RelationshipSeed } from "./RelationshipExplorer";
 
 const INITIAL_LIMIT = 60;
 const BRANCH_BATCH = 12;
+
+function relationshipNodeColors(node: RelationshipNetworkNode, colors: AppearanceColors) {
+  const accent = node.id.startsWith("work:") ? colors.work : colors.accent300;
+  const pending = !canExploreRelationship(node);
+  return {
+    fill: pending ? colors.grid : accent,
+    stroke: node.depth ? colors.background : accent,
+    haloFill: accent,
+    labelFill: pending ? colors.muted : colors.label,
+    labelBackgroundFill: colors.background
+  };
+}
 
 async function fitGraph(instance: Graph) {
   await instance.fitView({ when: "always" }, false);
@@ -152,8 +165,9 @@ export default function RelationshipGraph({ seed, onClose, onNavigate }: { seed:
     host.appendChild(surface);
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const targets = relationshipLayoutTargets(network);
+    let appearanceColors = readAppearanceColors();
+    let appliedAppearance = JSON.stringify(appearanceColors);
     const nodes: NodeData[] = network.nodes.map((node, index) => {
-      const color = node.id.startsWith("work:") ? "#fbbf24" : "#6ee7b7";
       const pending = !canExploreRelationship(node);
       const target = targets.get(node.id)!;
       return {
@@ -162,17 +176,15 @@ export default function RelationshipGraph({ seed, onClose, onNavigate }: { seed:
           x: target.x,
           y: target.y,
           size: node.depth === 2 ? 11 : index ? 18 : 32,
-          fill: pending ? "#475569" : color,
+          ...relationshipNodeColors(node, appearanceColors),
           fillOpacity: node.depth === 2 ? 0.65 : 1,
-          stroke: index ? "#020617" : color,
           lineWidth: index ? 2 : 4,
-          halo: !index, haloFill: color, haloFillOpacity: 0.10, haloLineWidth: 14,
+          halo: !index, haloFillOpacity: 0.10, haloLineWidth: 14,
           labelText: node.label, labelFontSize: index ? 12 : 16,
           labelFontWeight: index ? 400 : 600,
-          labelFill: pending ? "#94a3b8" : "#e2e8f0",
           labelPlacement: "bottom", labelOffsetY: 9,
           labelMaxWidth: 130, labelWordWrap: true, labelMaxLines: 2,
-          labelBackground: true, labelBackgroundFill: "#020617",
+          labelBackground: true,
           labelBackgroundFillOpacity: 0.85, labelPadding: [2, 4],
           cursor: pending ? "help" : "pointer"
         }
@@ -208,7 +220,7 @@ export default function RelationshipGraph({ seed, onClose, onNavigate }: { seed:
             const right = b.data?.relationship as RelationshipNetworkNode;
             return Math.sign(left.depth - right.depth || right.via.length - left.via.length) as -1 | 0 | 1;
           } }],
-      edge: { style: { stroke: "#334155", lineWidth: 1, strokeOpacity: 0.7 } },
+      edge: { style: { stroke: appearanceColors.grid, lineWidth: 1, strokeOpacity: 0.7 } },
       zoomRange: [0.15, 3]
     });
     graph.current = instance;
@@ -234,6 +246,24 @@ export default function RelationshipGraph({ seed, onClose, onNavigate }: { seed:
       setHovered(undefined);
     });
     const reportRenderError = () => { if (active) { setDrawing(false); setError("图表绘制失败，可打开关系列表继续探索。"); } };
+    let appearanceDraw = Promise.resolve();
+    const updateAppearance = () => {
+      appearanceDraw = appearanceDraw.then(async () => {
+        if (!active || !settled || instance.destroyed) return;
+        const key = JSON.stringify(appearanceColors);
+        if (key === appliedAppearance) return;
+        appliedAppearance = key;
+        instance.updateNodeData(network.nodes.map(node => ({ id: node.id, style: relationshipNodeColors(node, appearanceColors) })));
+        instance.updateEdgeData(network.edges.map(edge => ({ id: edge.id, style: { stroke: appearanceColors.grid } })));
+        // draw updates styles without running the layout or moving the camera.
+        await instance.draw();
+      }).catch(reportRenderError);
+      return appearanceDraw;
+    };
+    const stopAppearanceUpdates = observeAppearanceColors((colors) => {
+      appearanceColors = colors;
+      if (settled) void updateAppearance();
+    });
     const unbindTouch = bindRelationshipTouch(surface, instance, () => active && settled, id => {
       setHovered(undefined);
       const node = instance.getNodeData(id).data?.relationship as RelationshipNetworkNode | undefined;
@@ -241,6 +271,8 @@ export default function RelationshipGraph({ seed, onClose, onNavigate }: { seed:
     }, reportRenderError);
     const rendering = instance.render().then(async () => {
       settled = true;
+      if (!active) return;
+      await updateAppearance();
       if (!active) return;
       const viewport = readSession<{ zoom: number; position: [number, number] } | undefined>(`graph-view:${entryKey}`, undefined);
       if (viewport) { await instance.zoomTo(viewport.zoom, false); await instance.translateTo(viewport.position, false); }
@@ -258,6 +290,7 @@ export default function RelationshipGraph({ seed, onClose, onNavigate }: { seed:
     return () => {
       saveViewport(); window.removeEventListener("pagehide", saveViewport);
       active = false;
+      stopAppearanceUpdates();
       unbindTouch();
       observer.disconnect();
       graph.current = null;

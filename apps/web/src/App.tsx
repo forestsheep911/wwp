@@ -71,6 +71,7 @@ import {
   listOwnNotices,
   listOwnCreditUsage,
   listSessions,
+  logout,
   markOwnNoticeRead,
   previewCredit,
   revokeMemberAccessCode,
@@ -88,6 +89,7 @@ import { AccessGate } from "./cinema/components/AccessGate";
 import { AdminPanel } from "./cinema/components/AdminPanel";
 import { CacheTasksPanel } from "./cinema/components/CacheTasksPanel";
 import { CachedShelf } from "./cinema/components/CachedShelf";
+import { HomeFeed } from "./cinema/components/HomeFeed";
 import { CinemaLayout } from "./cinema/components/CinemaLayout";
 import { CreditConfirmDialog } from "./cinema/components/CreditConfirmDialog";
 import { CreditUsageDialog } from "./cinema/components/CreditUsageDialog";
@@ -106,7 +108,8 @@ import { NowPlayingPanel } from "./cinema/components/NowPlayingPanel";
 import { Player } from "./cinema/components/Player";
 import {
   PlaybackLineDialog,
-  type PlaybackLineChoice
+  type PlaybackLineChoice,
+  type PlaybackLinePrice
 } from "./cinema/components/PlaybackLineDialog";
 import { PlaybackOpening } from "./cinema/components/PlaybackOpening";
 import { PlaybackQueue } from "./cinema/components/PlaybackQueue";
@@ -138,9 +141,9 @@ import {
   historyStorageKey,
   memberScopedStorageKey,
   readJsonStorage,
-  themeStorageKey,
   writeJsonStorage
 } from "./cinema/storage";
+import { applyAppearance, readStoredAppearance, saveAppearance, type AppSkin } from "./cinema/appearance";
 import { browseCacheKey, readBrowseCache, writeBrowseCache } from "./cinema/browse-cache";
 import { mergeBrowsePage } from "./cinema/browse-page";
 import {
@@ -151,13 +154,14 @@ import { releaseFailedBrowseRoute, scheduleBrowseRoute } from "./cinema/browse-r
 import {
   browseResponseIsCurrent,
   finishBrowseRequest,
+  invalidateBrowseRequests,
   startBrowseRequest,
   type BrowseRequestState
 } from "./cinema/browse-state";
 import { useColdStartWakeDialog } from "./cinema/use-service-wake";
 import { serviceWakeProbeEnabled } from "./cinema/service-wake";
 import { variantVideoCodec } from "./cinema/media-compatibility";
-import { directDownloadUrl, triggerDirectDownload } from "./cinema/download";
+import { directDownloadUrl, directPlaybackUrl, isNotionPlaybackUrl, triggerDirectDownload } from "./cinema/download";
 import {
   readPlaybackLine,
   writePlaybackLine
@@ -181,7 +185,10 @@ import type {
   ResultWithCache,
   TrackedCacheItem
 } from "./cinema/types";
-import { defaultCreditPolicy } from "./cinema/types";
+import { defaultCreditPolicy, playbackCreditCost } from "./cinema/types";
+import { createScopedRefresh } from "./cinema/scoped-refresh";
+import { loadIndependentSection } from "./cinema/independent-load";
+import { createPlaybackOwnership, type PlaybackOwnershipToken } from "./cinema/playback-ownership";
 
 type PendingCreditAction =
   | {
@@ -196,7 +203,10 @@ type PendingCreditAction =
     line: PlaybackLine;
     result?: SearchResult;
     options?: { syncHistory?: boolean };
+    ownership?: PlaybackOwnershipToken;
   };
+
+type AdminOperationToken = { epoch: number; id: number };
 
 type PlaybackLineDialogState = PlaybackLineChoice & {
   result?: SearchResult;
@@ -236,15 +246,6 @@ interface BrowseViewCacheEntry {
 
 const browseRetryDelaysMs = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000] as const;
 
-function isAppTheme(value: unknown): value is AppTheme {
-  return value === "dark" || value === "light";
-}
-
-function readStoredTheme(): AppTheme {
-  const storedTheme = readJsonStorage<unknown>(themeStorageKey, "dark");
-  return isAppTheme(storedTheme) ? storedTheme : "dark";
-}
-
 function favoriteKeyForIdentity(role?: AccessRole, memberId?: string) {
   return memberScopedStorageKey(favoriteStorageKey, memberId ?? role ?? "guest");
 }
@@ -259,8 +260,8 @@ function normalizeFavorites(entries: FavoriteEntry[]) {
 
 
 function CinemaApp() {
-  const { showToast } = useToast();
   const peopleEnabled = websitePeopleAvailable();
+  const { showToast } = useToast();
   const locationRoute = useLocationRoute();
   const [initialRoute] = useState<CinemaRoute>(() => routeFromLocation());
   const [hasStoredAccessKey] = useState(false);
@@ -272,7 +273,8 @@ function CinemaApp() {
   const [activeTab, setActiveTab] = useState<AppTab>(initialRoute.tab);
   const [browseChannel, setBrowseChannel] = useState<BrowseChannel>(initialRoute.browseChannel);
   const [browseView, setBrowseView] = useState<BrowseViewId>(initialRoute.browseView);
-  const [theme, setTheme] = useState<AppTheme>(() => readStoredTheme());
+  const [theme, setTheme] = useState<AppTheme>(() => readStoredAppearance().theme);
+  const [skin, setSkin] = useState<AppSkin>(() => readStoredAppearance().skin);
   const [preferredPlaybackLine, setPreferredPlaybackLine] = useState<PlaybackLine>(() => readPlaybackLine());
   const [libraryViewMode, setLibraryViewMode] = useState<LibraryViewMode>(() => readJsonStorage("wwp-library-view", "gallery"));
   useEffect(() => { writeJsonStorage("wwp-library-view", libraryViewMode); }, [libraryViewMode]);
@@ -280,6 +282,8 @@ function CinemaApp() {
   const [personId, setPersonId] = useState<string | undefined>(initialRoute.personId);
   const [person, setPerson] = useState<PublicPersonDetail | undefined>();
   const [personWorks, setPersonWorks] = useState<SearchResult[]>([]);
+  const [personWorksLoading, setPersonWorksLoading] = useState(false);
+  const [personWorksError, setPersonWorksError] = useState("");
   const [personLoading, setPersonLoading] = useState(Boolean(initialRoute.personId));
   const [personError, setPersonError] = useState("");
   const [directoryPeople, setDirectoryPeople] = useState<PublicPersonSummary[]>([]);
@@ -290,7 +294,7 @@ function CinemaApp() {
   const [directoryAppliedQuery, setDirectoryAppliedQuery] = useState("");
   const [directoryLoading, setDirectoryLoading] = useState(false);
   const [directoryLoadingMore, setDirectoryLoadingMore] = useState(false);
-  const [directoryLoaded, setDirectoryLoaded] = useState(false);
+  const [directoryRequestedQuery, setDirectoryRequestedQuery] = useState<string | undefined>();
   const [directoryError, setDirectoryError] = useState("");
   const [detailAssetKey, setDetailAssetKey] = useState<string | undefined>(initialRoute.detailAssetKey);
   const [routedDetailResult, setRoutedDetailResult] = useState<ResultWithCache | undefined>();
@@ -313,12 +317,21 @@ function CinemaApp() {
   const [asset, setAsset] = useState<CacheAsset | undefined>();
   const [trackedItems, setTrackedItems] = useState<TrackedCacheItem[]>([]);
   const [playback, setPlayback] = useState<PlaybackResponse | undefined>();
+  const playbackOwnershipRef = useRef(createPlaybackOwnership(async id => { await releasePlaybackAdmission(id); }));
+  const playbackRenewRequestRef = useRef(0);
+  const creditActionRequestRef = useRef(0);
+  const creditConfirmBusyRef = useRef(false);
+  const signOutBusyRef = useRef(false);
+  const playbackLineRequestRef = useRef(0);
+  const downloadWindowsRef = useRef(new Set<Window>());
+  const freePlaybackWindowRef = useRef<Window | undefined>(undefined);
   const [playbackOpening, setPlaybackOpening] = useState(Boolean(initialRoute.playerAssetKey));
   const [playbackQueue, setPlaybackQueue] = useState<{
     admission: PlaybackAdmissionResponse;
     line: PlaybackLine;
     result?: SearchResult;
     options: { syncHistory?: boolean };
+    ownership: PlaybackOwnershipToken;
   }>();
   const [playbackLineChoice, setPlaybackLineChoice] = useState<PlaybackLineDialogState>();
   const [downloadRequestAssetKeys, setDownloadRequestAssetKeys] = useState<string[]>([]);
@@ -388,6 +401,18 @@ function CinemaApp() {
   const collectionEpoch = useRef(0);
   const collectionReadSequence = useRef(0);
   const [legacyRecords, setLegacyRecords] = useState<unknown[]>([]);
+  function resetCollectionSession() {
+    collectionEpoch.current += 1;
+    collectionReadSequence.current += 1;
+    collectionBusyRef.current = false;
+    setCollectionBusy(false);
+    setFavorites([]);
+    setCollectionRevision("0");
+    setCollectionReady(false);
+    setCollectionUndoId(undefined);
+    setCollectionError("");
+    setLegacyRecords([]);
+  }
   function acceptCollection(value: CollectionResponse) {
     collectionReadSequence.current += 1;
     setFavorites(value.entries);
@@ -400,7 +425,10 @@ function CinemaApp() {
     const epoch = collectionEpoch.current;
     const sequence=++collectionReadSequence.current;
     try {const value=await getMemberCollection();if(epoch===collectionEpoch.current && sequence===collectionReadSequence.current) acceptCollection(value);}
-    catch(e){if(epoch===collectionEpoch.current) setCollectionError(e instanceof Error ? e.message : "读取个人片单失败。");}
+    catch(e){if(epoch===collectionEpoch.current && sequence===collectionReadSequence.current) {
+      if (isUnauthorizedError(e)) { handleRequestError(e, "读取个人片单失败。"); return; }
+      setCollectionError(e instanceof Error ? e.message : "读取个人片单失败。");
+    }}
   }
   useEffect(() => {
     if (!unlocked) return;
@@ -416,7 +444,17 @@ function CinemaApp() {
   const [historyAssetStatus, setHistoryAssetStatus] = useState<HistoryAssetStatusMap>({});
   const [cachedAssets, setCachedAssets] = useState<CacheAsset[]>([]);
   const [cachedAssetsLoading, setCachedAssetsLoading] = useState(false);
+  const cachedAssetsRefreshRef = useRef(createScopedRefresh<CacheAsset[]>());
   const [adminUnlocked, setAdminUnlocked] = useState(false);
+  const adminRefreshRef = useRef({
+    members: createScopedRefresh<{ codes: ManagedMemberCode[]; invitations: ManagedMemberInvitation[] }>(),
+    audit: createScopedRefresh<AdminLoginAuditEntry[]>(),
+    requests: createScopedRefresh<MovieRequestEntry[]>(),
+    notices: createScopedRefresh<MemberNoticeEntry[]>(),
+    jobs: createScopedRefresh<AdminCacheJobEntry[]>()
+  });
+  const adminOperationRequestRef = useRef(0);
+  const adminOperationBusyRef = useRef(false);
   const [adminError, setAdminError] = useState("");
   const [adminLoading, setAdminLoading] = useState(false);
   const [cacheJobsLoading, setCacheJobsLoading] = useState(false);
@@ -438,11 +476,32 @@ function CinemaApp() {
   const historyInitializedRef = useRef(false);
   const libraryScrollPositionsRef = useRef(new Map<string, number>());
   const pendingLibraryScrollRestoreRef = useRef<{ key: string; top: number } | undefined>(undefined);
-  const ownMovieRequestsRefreshRef = useRef<Promise<void> | undefined>(undefined);
+  const accountRequestEpochRef = useRef(0);
+  const profileSaveRequestRef = useRef(0);
+  const profileSaveAbortRef = useRef<AbortController | undefined>(undefined);
+  const profileSaveBusyRef = useRef(false);
+  const sessionsRefreshRef = useRef(createScopedRefresh<BrowserSession[]>());
+  const creditUsageRequestRef = useRef(0);
+  const creditUsageAbortRef = useRef<AbortController | undefined>(undefined);
+  const forumCreateRequestRef = useRef(0);
+  const forumCreateBusyRef = useRef(false);
+  const forumListRequestRef = useRef(0);
+  const ownMovieRequestsRefreshRef = useRef(createScopedRefresh<MovieRequestEntry[]>());
+  const ownNoticesRefreshRef = useRef(createScopedRefresh<MemberNoticeEntry[]>());
+  const forumThreadRequestRef = useRef(0);
+  const forumReplyRequestRef = useRef(0);
   const searchPreviewRequestRef = useRef(0);
   const [submittedSearch, setSubmittedSearch] = useState<{ query: string }>();
   const detailRequestRef = useRef(0);
   const directoryRequestRef = useRef(0);
+  const directoryAbortRef = useRef<AbortController | undefined>(undefined);
+  const personDetailRequestRef = useRef(0);
+  const personDetailAbortRef = useRef<AbortController | undefined>(undefined);
+  const personWorksRequestRef = useRef(0);
+  const personWorksAbortRef = useRef<AbortController | undefined>(undefined);
+  const searchAbortRef = useRef<AbortController | undefined>(undefined);
+  const librarySearchRequestRef = useRef(0);
+  const librarySearchAbortRef = useRef<AbortController | undefined>(undefined);
   const forumThreadsAutoLoadRef = useRef(false);
   const browseRouteLoadRef = useRef("");
   const browseRetryRef = useRef<{ routeKey: string; attempt: number; timer?: number }>({
@@ -500,11 +559,10 @@ function CinemaApp() {
     }
   }
 
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    document.documentElement.style.colorScheme = theme;
-    writeJsonStorage(themeStorageKey, theme);
-  }, [theme]);
+  useLayoutEffect(() => {
+    applyAppearance(theme, skin);
+    saveAppearance(theme, skin);
+  }, [theme, skin]);
 
   useEffect(() => {
     const previous = window.history.scrollRestoration;
@@ -635,7 +693,7 @@ function CinemaApp() {
       detailAssetKey: undefined,
       playerAssetKey: undefined
     }));
-    setPlayback(undefined);
+    resetPlayback();
     setPersonId(undefined);
     setPerson(undefined);
     setDetailAssetKey(undefined);
@@ -645,7 +703,7 @@ function CinemaApp() {
     window.scrollTo({ top: 0, left: 0, behavior: "auto" });
   }
 
-  function openBrowsePreset(nextChannel: BrowseChannel, nextBrowseView: BrowseViewId, options: { refresh?: boolean } = {}) {
+  function openBrowsePreset(nextChannel: BrowseChannel, nextBrowseView: BrowseViewId, options: { refresh?: boolean; params?: CinemaRoute["params"] } = {}) {
     const routeMode = options.refresh && nextChannel === browseChannel && nextBrowseView === browseView
       ? "replace"
       : "push";
@@ -656,13 +714,13 @@ function CinemaApp() {
     setError("");
     setQuery("");
     setResults([]);
-    setPlayback(undefined);
+    resetPlayback();
     setActiveTab("library");
     writeRoute({
       tab: "library",
       browseChannel: nextChannel,
       browseView: nextBrowseView,
-      params: nextChannel === browseChannel ? locationRoute.params : undefined,
+      params: options.params ?? (nextChannel === browseChannel ? locationRoute.params : undefined),
       query: "",
       detailAssetKey: undefined,
       playerAssetKey: undefined
@@ -754,7 +812,7 @@ function CinemaApp() {
     setRoutedDetailResult(result);
     setDetailLoading(false);
     setFocusedLibraryAssetKey(result.assetKey);
-    setPlayback(undefined);
+    resetPlayback();
     writeRoute(routeForCurrentView({
       tab: "library",
       personId: undefined,
@@ -792,60 +850,95 @@ function CinemaApp() {
     }
   }
 
-  const personDetailRequestRef = useRef(0);
   async function loadPersonDetail(nextPersonId: string) {
     const requestId = ++personDetailRequestRef.current;
+    personDetailAbortRef.current?.abort();
+    const controller = new AbortController();
+    personDetailAbortRef.current = controller;
     setPersonLoading(true);
     setPersonError("");
-    try {
-      const [nextPerson, workResponse] = await Promise.all([
-        getPerson(nextPersonId),
-        browseAssets(100, 0, { mode: "paged", personId: nextPersonId })
-      ]);
-      if (requestId !== personDetailRequestRef.current || routeFromLocation().personId !== nextPersonId) return;
-      setPerson(nextPerson);
-      setPersonWorks(workResponse.results);
-    } catch (personLoadError) {
-      if (requestId !== personDetailRequestRef.current) return;
-      setPerson(undefined);
-      setPersonWorks([]);
-      setPersonError(errorMessage(personLoadError, "人物资料加载失败。"));
-    } finally {
-      if (requestId === personDetailRequestRef.current) setPersonLoading(false);
-    }
+    setPersonWorks([]);
+    const isCurrent = () => requestId === personDetailRequestRef.current && routeFromLocation().personId === nextPersonId;
+    await Promise.all([
+      loadIndependentSection(signal => getPerson(nextPersonId, signal), {
+        signal: controller.signal,
+        isCurrent,
+        value: setPerson,
+        error: personLoadError => {
+          if (isUnauthorizedError(personLoadError)) { handleRequestError(personLoadError, "人物资料加载失败。"); return; }
+          setPerson(undefined);
+          setPersonError(errorMessage(personLoadError, "人物资料加载失败。"));
+        },
+        finish: () => { personDetailAbortRef.current = undefined; setPersonLoading(false); }
+      }),
+      loadPersonWorks(nextPersonId)
+    ]);
+  }
+
+  async function loadPersonWorks(nextPersonId: string) {
+    const requestId = ++personWorksRequestRef.current;
+    personWorksAbortRef.current?.abort();
+    const controller = new AbortController();
+    personWorksAbortRef.current = controller;
+    setPersonWorksLoading(true);
+    setPersonWorksError("");
+    await loadIndependentSection(signal => browseAssets(100, 0, { mode: "paged", personId: nextPersonId, signal }), {
+      signal: controller.signal,
+      isCurrent: () => requestId === personWorksRequestRef.current && routeFromLocation().personId === nextPersonId,
+      value: response => setPersonWorks(response.results),
+      error: worksLoadError => {
+        if (isUnauthorizedError(worksLoadError)) { handleRequestError(worksLoadError, "作品列表加载失败。"); return; }
+        setPersonWorksError(errorMessage(worksLoadError, "作品列表加载失败。"));
+      },
+      finish: () => { personWorksAbortRef.current = undefined; setPersonWorksLoading(false); }
+    });
   }
 
   async function refreshPeopleDirectory(nextQuery = directoryQuery) {
     const requestId = ++directoryRequestRef.current;
+    directoryAbortRef.current?.abort();
+    const controller = new AbortController();
+    directoryAbortRef.current = controller;
+    setDirectoryRequestedQuery(nextQuery);
     setDirectoryLoading(true);
+    setDirectoryLoadingMore(false);
     setDirectoryError("");
     if (nextQuery !== directoryAppliedQuery) setDirectoryPeople([]);
     try {
       const saved = readSession<{ people: PublicPersonSummary[]; total: number; workRelationshipCount: number; nextOffset?: number } | undefined>(`people:${nextQuery}`, undefined);
-      const response = saved ?? await searchPeople(nextQuery, 48, 0);
+      const response = saved ?? await searchPeople(nextQuery, 48, 0, controller.signal);
       if (directoryRequestRef.current !== requestId) return;
       setDirectoryPeople(response.people);
       setDirectoryTotal(response.total);
       setDirectoryWorkRelationshipCount(response.workRelationshipCount);
       setDirectoryNextOffset(response.nextOffset);
       setDirectoryAppliedQuery(nextQuery);
-      setDirectoryLoaded(true);
       writeSession(`people:${nextQuery}`, response);
     } catch (directoryLoadError) {
       if (directoryRequestRef.current !== requestId) return;
+      if (isUnauthorizedError(directoryLoadError)) {
+        handleRequestError(directoryLoadError, "人物索引加载失败。");
+        return;
+      }
       setDirectoryError(errorMessage(directoryLoadError, "人物索引加载失败。"));
     } finally {
-      if (directoryRequestRef.current === requestId) setDirectoryLoading(false);
+      if (directoryRequestRef.current === requestId) {
+        directoryAbortRef.current = undefined;
+        setDirectoryLoading(false);
+      }
     }
   }
 
   async function loadMorePeople() {
-    if (directoryNextOffset === undefined || directoryLoading || directoryLoadingMore) return;
+    if (directoryNextOffset === undefined || directoryLoading || directoryLoadingMore || directoryQuery !== directoryAppliedQuery) return;
     const requestId = ++directoryRequestRef.current;
+    directoryAbortRef.current?.abort();
+    const controller = new AbortController();
+    directoryAbortRef.current = controller;
     setDirectoryLoadingMore(true);
     setDirectoryError("");
     try {
-      const response = await searchPeople(directoryAppliedQuery, 48, directoryNextOffset);
+      const response = await searchPeople(directoryAppliedQuery, 48, directoryNextOffset, controller.signal);
       if (directoryRequestRef.current !== requestId) return;
       setDirectoryPeople((current) => {
         const merged = new Map(current.map((entry) => [entry.personId, entry]));
@@ -859,9 +952,16 @@ function CinemaApp() {
       setDirectoryNextOffset(response.nextOffset);
     } catch (directoryLoadError) {
       if (directoryRequestRef.current !== requestId) return;
+      if (isUnauthorizedError(directoryLoadError)) {
+        handleRequestError(directoryLoadError, "更多人物加载失败。");
+        return;
+      }
       setDirectoryError(errorMessage(directoryLoadError, "更多人物加载失败。"));
     } finally {
-      if (directoryRequestRef.current === requestId) setDirectoryLoadingMore(false);
+      if (directoryRequestRef.current === requestId) {
+        directoryAbortRef.current = undefined;
+        setDirectoryLoadingMore(false);
+      }
     }
   }
 
@@ -875,7 +975,7 @@ function CinemaApp() {
     setRoutedDetailResult(undefined);
     setDetailLoading(false);
     setDetailOpenedFromSearch(false);
-    setPlayback(undefined);
+    resetPlayback();
     setActiveTab(targetTab);
     writeRoute(routeForCurrentView({
       tab: targetTab,
@@ -980,6 +1080,7 @@ function CinemaApp() {
 
   function handleRequestError(errorValue: unknown, fallback: string) {
     if (isUnauthorizedError(errorValue)) {
+      resetDiscoveryLoads();
       setAuthRestoring(false);
       clearAccessKey();
       setUnlocked(false);
@@ -987,7 +1088,7 @@ function CinemaApp() {
       browseRouteLoadRef.current = "";
       cancelBrowseRetry();
       setAdminUnlocked(false);
-      setPlayback(undefined);
+      resetPlayback();
       setPlaybackOpening(false);
       setJob(undefined);
       setAsset(undefined);
@@ -1006,30 +1107,40 @@ function CinemaApp() {
     queryOverride = query
   ) {
     const normalizedQuery = queryOverride.trim();
+    const requestId = ++librarySearchRequestRef.current;
+    librarySearchAbortRef.current?.abort();
+    const controller = new AbortController();
+    librarySearchAbortRef.current = controller;
+    const requestRoute = routeFromLocation();
+    const isCurrent = () => requestId === librarySearchRequestRef.current && !controller.signal.aborted;
     if (!normalizedQuery) {
       setResults([]);
       setError("");
-      if (options.showLoading) {
-        setSearchLoading(false);
-      }
-      return;
+      setSearchLoading(false);
+      librarySearchAbortRef.current = undefined;
+      return true;
     }
 
+    setSearchLoading(options.showLoading);
     if (options.showLoading) {
-      setSearchLoading(true);
       setError("");
     }
     try {
-      const response = await searchAssets(normalizedQuery);
+      const response = await searchAssets(normalizedQuery, undefined, controller.signal);
+      if (!isCurrent() || !sameRoute(requestRoute, routeFromLocation())) return false;
       setResults(response.results);
       setFocusedLibraryAssetKey(undefined);
       if (options.activateLibrary) {
         setActiveTab("library");
       }
+      return true;
     } catch (searchError) {
+      if (!isCurrent() || !sameRoute(requestRoute, routeFromLocation())) return false;
       handleRequestError(searchError, copy.fallbackErrors.searchFailed);
+      return false;
     } finally {
-      if (options.showLoading) {
+      if (isCurrent()) {
+        librarySearchAbortRef.current = undefined;
         setSearchLoading(false);
       }
     }
@@ -1040,7 +1151,8 @@ function CinemaApp() {
     const normalizedQuery = query.trim();
     setDetailAssetKey(undefined);
     setDetailOpenedFromSearch(false);
-    await refreshResults({ showLoading: true, activateLibrary: true }, normalizedQuery);
+    const accepted = await refreshResults({ showLoading: true, activateLibrary: true }, normalizedQuery);
+    if (!accepted) return;
     writeRoute({
       tab: "library",
       browseChannel,
@@ -1082,7 +1194,7 @@ function CinemaApp() {
     });
     setQuery("");
     setActiveTab("library");
-    setPlayback(undefined);
+    resetPlayback();
     setFocusedLibraryAssetKey(result.assetKey);
     setDetailAssetKey(result.assetKey);
     setDetailError("");
@@ -1129,9 +1241,7 @@ function CinemaApp() {
         assetKey: action.assetKey
       };
 
-    const preview = await previewCredit({ ...request, line: action.line });
-    updateCurrentMemberCreditsFromPreview(preview);
-    return preview;
+    return previewCredit({ ...request, line: action.line });
   }
 
   function closeCreditConfirm() {
@@ -1139,6 +1249,7 @@ function CinemaApp() {
       return;
     }
 
+    creditActionRequestRef.current += 1;
     setCreditConfirmOpen(false);
     setCreditPreview(undefined);
     setPendingCreditAction(undefined);
@@ -1146,20 +1257,31 @@ function CinemaApp() {
   }
 
   async function requestCreditAction(action: PendingCreditAction) {
+    const epoch = accountRequestEpochRef.current;
+    const requestId = ++creditActionRequestRef.current;
+    const isCurrent = () => epoch === accountRequestEpochRef.current && requestId === creditActionRequestRef.current
+      && (action.kind !== "playback" || !action.ownership || playbackOwnershipRef.current.isCurrent(action.ownership));
+    creditConfirmBusyRef.current = false;
+    setCreditConfirmLoading(false);
+    setCreditConfirmOpen(false);
+    setPendingCreditAction(undefined);
     setError("");
     let resolvedPolicy = creditPolicy;
     if (resolvedPolicy.billingEnabled !== false) {
       try {
         resolvedPolicy = await getCreditPolicy();
+        if (!isCurrent()) return;
         setCreditPolicy(resolvedPolicy);
       } catch {
         // Fall through to the existing preview path when policy refresh is unavailable.
       }
     }
-    if (resolvedPolicy.billingEnabled === false) {
+    if (!isCurrent()) return;
+    if (resolvedPolicy.billingEnabled === false || (action.kind === "cache" && resolvedPolicy.cacheCredits === 0)) {
       try {
         await executeCreditAction(action);
       } catch (actionError) {
+        if (!isCurrent()) return;
         if (action.kind === "playback") setPlaybackOpening(false);
         handleRequestError(actionError, copy.fallbackErrors.creditAction);
       }
@@ -1168,31 +1290,41 @@ function CinemaApp() {
 
     try {
       const preview = await previewCreditAction(action);
+      if (!isCurrent()) return;
+      updateCurrentMemberCreditsFromPreview(preview);
       setPendingCreditAction(action);
       setCreditPreview(preview);
       if (action.kind === "playback") setPlaybackOpening(false);
       setCreditConfirmOpen(true);
     } catch (previewError) {
+      if (!isCurrent()) return;
       if (action.kind === "playback") setPlaybackOpening(false);
       handleRequestError(previewError, copy.fallbackErrors.checkCredit);
     }
   }
 
   async function confirmCreditAction() {
-    if (!pendingCreditAction) {
+    if (!pendingCreditAction || creditConfirmBusyRef.current) {
       return;
     }
 
+    const action = pendingCreditAction;
+    const epoch = accountRequestEpochRef.current;
+    const requestId = creditActionRequestRef.current;
+    const isCurrent = () => epoch === accountRequestEpochRef.current && requestId === creditActionRequestRef.current;
+    creditConfirmBusyRef.current = true;
     setCreditConfirmLoading(true);
     try {
-      await executeCreditAction(pendingCreditAction);
+      await executeCreditAction(action);
+      if (!isCurrent()) return;
       setCreditConfirmOpen(false);
       setCreditPreview(undefined);
       setPendingCreditAction(undefined);
     } catch (confirmError) {
+      if (!isCurrent()) return;
       handleRequestError(confirmError, copy.fallbackErrors.creditAction);
     } finally {
-      setCreditConfirmLoading(false);
+      if (isCurrent()) { creditConfirmBusyRef.current = false; setCreditConfirmLoading(false); }
     }
   }
 
@@ -1202,7 +1334,14 @@ function CinemaApp() {
       return;
     }
 
-    await executeOpenPlayer(action.assetKey, action.line, action.result, action.options);
+    await executeOpenPlayer(action.assetKey, action.line, action.result, action.options, action.ownership);
+  }
+
+  function closePlaybackLineDialog() {
+    playbackLineRequestRef.current += 1;
+    freePlaybackWindowRef.current?.close();
+    freePlaybackWindowRef.current = undefined;
+    setPlaybackLineChoice(undefined);
   }
 
   async function openPlaybackLineDialog(
@@ -1215,6 +1354,10 @@ function CinemaApp() {
       title?: string;
     } = {}
   ) {
+    const epoch = accountRequestEpochRef.current;
+    closePlaybackLineDialog();
+    const requestId = playbackLineRequestRef.current;
+    const isCurrent = () => epoch === accountRequestEpochRef.current && requestId === playbackLineRequestRef.current;
     const title = options.title
       ?? result?.title
       ?? cachedAssets.find((item) => item.assetKey === assetKey)?.title
@@ -1231,35 +1374,112 @@ function CinemaApp() {
       },
       canPrepare: Boolean(result),
       canDownload: Boolean(result),
+      canFreePlay: Boolean(result && isNotionPlaybackUrl(result.sourceUrl)),
       loading: true
     });
 
+    const variant = result?.variants?.find((item) => item.assetKey === assetKey) ?? result?.variants?.[0];
+    const resultSize = result?.metadata as { exactByteSize?: number; approximateSizeGb?: number } | undefined;
+    const exactBytes = variant?.metadata?.exactByteSize ?? resultSize?.exactByteSize;
+    const approximateGb = variant?.metadata?.approximateSizeGb ?? resultSize?.approximateSizeGb;
+    const estimatedBytes = typeof exactBytes === "number" && exactBytes > 0
+      ? exactBytes
+      : typeof approximateGb === "number" && approximateGb > 0
+        ? approximateGb * 1_000_000_000
+        : undefined;
+
+    async function lookupLine(line: PlaybackLine) {
+      const status = await getCacheAsset(assetKey, line);
+      let price: PlaybackLinePrice | undefined;
+      if (status.playable) {
+        try {
+          const preview = await previewCredit({ action: "playback", assetKey, line });
+          price = { credits: preview.credits };
+        } catch {
+          // The playback confirmation still fetches the authoritative quote.
+        }
+      }
+      if (!price) {
+        const credits = role === "admin"
+          ? 0
+          : playbackCreditCost(status.asset?.media?.contentLength ?? estimatedBytes, creditPolicy, line);
+        if (credits !== undefined) price = { credits, estimated: credits > 0 };
+      }
+      return { status, price };
+    }
+
+    const [domestic, international] = await Promise.allSettled([
+      lookupLine("domestic"),
+      lookupLine("international")
+    ]);
+    if (!isCurrent()) return;
+    const domesticLine = domestic.status === "fulfilled" ? domestic.value : undefined;
+    const internationalLine = international.status === "fulfilled" ? international.value : undefined;
+    setPlaybackLineChoice((current) => current?.assetKey === assetKey
+      ? {
+        ...current,
+        loading: false,
+        availability: { domestic: domesticLine?.status, international: internationalLine?.status },
+        prices: { domestic: domesticLine?.price, international: internationalLine?.price },
+        error: domesticLine && internationalLine ? current.error : "部分播放线路暂时无法报价。"
+      }
+      : current);
+  }
+
+  async function openFreePlayback() {
+    const choice = playbackLineChoice;
+    if (!choice?.canFreePlay || !choice.result || freePlaybackWindowRef.current) return;
+
+    const playbackWindow = window.open("about:blank", "_blank");
+    if (!playbackWindow) {
+      setPlaybackLineChoice({ ...choice, error: "浏览器拦截了新标签页，请允许弹出窗口后再试。" });
+      return;
+    }
+
+    const requestId = playbackLineRequestRef.current;
+    const epoch = accountRequestEpochRef.current;
+    const isCurrent = () => requestId === playbackLineRequestRef.current
+      && epoch === accountRequestEpochRef.current;
+    playbackWindow.opener = null;
+    freePlaybackWindowRef.current = playbackWindow;
+    downloadWindowsRef.current.add(playbackWindow);
+    setPlaybackLineChoice({ ...choice, openingFreePlayback: true, error: undefined });
+
     try {
-      const [domestic, international] = await Promise.all([
-        getCacheAsset(assetKey, "domestic"),
-        getCacheAsset(assetKey, "international")
-      ]);
-      setPlaybackLineChoice((current) => current?.assetKey === assetKey
-        ? {
-          ...current,
-          loading: false,
-          availability: { domestic, international }
-        }
-        : current);
-    } catch (lineError) {
-      setPlaybackLineChoice((current) => current?.assetKey === assetKey
-        ? {
-          ...current,
-          loading: false,
-          error: cacheErrorLabel(errorMessage(lineError, "暂时无法检查播放线路。"))
-        }
-        : current);
+      const response = await getDirectDownload(choice.result);
+      if (!isCurrent()) {
+        playbackWindow.close();
+        return;
+      }
+      if (!isNotionPlaybackUrl(response.downloadUrl)) {
+        throw new Error("此规格暂时没有可播放的 Notion 地址。");
+      }
+      if (playbackWindow.closed) throw new Error("播放标签页已关闭，请再试一次。");
+      playbackWindow.location.replace(directPlaybackUrl(response.downloadUrl));
+      setPlaybackLineChoice(undefined);
+      playbackLineRequestRef.current += 1;
+    } catch (playbackError) {
+      playbackWindow.close();
+      if (!isCurrent()) return;
+      if (isUnauthorizedError(playbackError)) {
+        closePlaybackLineDialog();
+        handleRequestError(playbackError, "暂时无法获取 Notion 播放地址。");
+        return;
+      }
+      setPlaybackLineChoice((current) => current && {
+        ...current,
+        openingFreePlayback: false,
+        error: errorMessage(playbackError, "暂时无法获取 Notion 播放地址。")
+      });
+    } finally {
+      if (freePlaybackWindowRef.current === playbackWindow) freePlaybackWindowRef.current = undefined;
+      downloadWindowsRef.current.delete(playbackWindow);
     }
   }
 
   async function choosePlaybackLine(line: PlaybackLine) {
     const choice = playbackLineChoice;
-    if (!choice || choice.loading) {
+    if (!choice || choice.loading || choice.openingFreePlayback) {
       return;
     }
     const playable = choice.availability?.[line]?.playable;
@@ -1310,7 +1530,7 @@ function CinemaApp() {
       return;
     }
 
-    setPlaybackLineChoice(undefined);
+    closePlaybackLineDialog();
     await startDirectDownload(target);
   }
 
@@ -1318,6 +1538,8 @@ function CinemaApp() {
     target: SearchResult,
     options: { autoDownload: boolean; downloadWindow?: Window | null }
   ) {
+    const epoch = accountRequestEpochRef.current;
+    if (options.downloadWindow) downloadWindowsRef.current.add(options.downloadWindow);
     setDirectDownloadDialog({
       assetKey: target.assetKey,
       title: target.title,
@@ -1330,6 +1552,7 @@ function CinemaApp() {
     ));
     try {
       const response = await getDirectDownload(target);
+      if (epoch !== accountRequestEpochRef.current) { options.downloadWindow?.close(); return undefined; }
       setDirectDownloadDialog((current) => current?.assetKey === target.assetKey ? {
         assetKey: response.assetKey,
         title: response.title,
@@ -1350,6 +1573,7 @@ function CinemaApp() {
       return response;
     } catch (downloadError) {
       options.downloadWindow?.close();
+      if (epoch !== accountRequestEpochRef.current) return undefined;
       if (isUnauthorizedError(downloadError)) {
         setDirectDownloadDialog(undefined);
         handleRequestError(downloadError, copy.fallbackErrors.directDownload);
@@ -1364,7 +1588,10 @@ function CinemaApp() {
       }
       return undefined;
     } finally {
-      setDownloadRequestAssetKeys((currentKeys) => currentKeys.filter((assetKey) => assetKey !== target.assetKey));
+      if (options.downloadWindow) downloadWindowsRef.current.delete(options.downloadWindow);
+      if (epoch === accountRequestEpochRef.current) {
+        setDownloadRequestAssetKeys((currentKeys) => currentKeys.filter((assetKey) => assetKey !== target.assetKey));
+      }
     }
   }
 
@@ -1380,13 +1607,19 @@ function CinemaApp() {
   }
 
   async function executeCache(target: SearchResult, line: PlaybackLine, after?: "historyRecache") {
+    const epoch = accountRequestEpochRef.current;
+    const actionId = creditActionRequestRef.current;
+    const sourceRoute = routeFromLocation();
+    const canNavigate = () => epoch === accountRequestEpochRef.current
+      && actionId === creditActionRequestRef.current && sameRoute(sourceRoute, routeFromLocation());
     setError("");
-    setPlayback(undefined);
+    resetPlayback(false);
     setCacheRequestAssetKeys((currentKeys) => (
       currentKeys.includes(target.assetKey) ? currentKeys : [...currentKeys, target.assetKey]
     ));
     try {
       const response = await ensureCache(target, line);
+      if (epoch !== accountRequestEpochRef.current) return;
       updateCurrentMemberCredits(response.memberCredits);
       setJob(response.job);
       setAsset(response.asset);
@@ -1396,18 +1629,22 @@ function CinemaApp() {
         result: target
       });
       mergeCacheAssetIntoVisibleResults(response.asset);
-      if (response.asset.status === "ready") {
+      if (response.asset.status === "ready" && canNavigate()) {
         await openPlayer(response.asset.assetKey, target, { target: "currentTab", line });
       }
-      await refreshResultsInBackground();
-      if (after === "historyRecache") {
+      if (canNavigate()) await refreshResultsInBackground();
+      if (epoch !== accountRequestEpochRef.current) return;
+      if (after === "historyRecache" && canNavigate()) {
         navigateToTab("library");
         await refreshHistoryAssetStatus();
       }
     } catch (cacheError) {
+      if (epoch !== accountRequestEpochRef.current) return;
       handleRequestError(cacheError, copy.fallbackErrors.cacheRequest);
     } finally {
-      setCacheRequestAssetKeys((currentKeys) => currentKeys.filter((assetKey) => assetKey !== target.assetKey));
+      if (epoch === accountRequestEpochRef.current) {
+        setCacheRequestAssetKeys((currentKeys) => currentKeys.filter((assetKey) => assetKey !== target.assetKey));
+      }
     }
   }
 
@@ -1421,7 +1658,13 @@ function CinemaApp() {
       result
     };
     setHistory((currentHistory) => {
-      const next = [entry, ...currentHistory.filter((item) => item.assetKey !== response.assetKey)].slice(0, 20);
+      const previous = currentHistory.find(item => item.assetKey === response.assetKey);
+      const next = [{
+        ...entry,
+        result: result ?? previous?.result,
+        contentType: entry.contentType ?? previous?.contentType,
+        contentLength: entry.contentLength ?? previous?.contentLength
+      }, ...currentHistory.filter((item) => item.assetKey !== response.assetKey)].slice(0, 20);
       writeJsonStorage(historyStorageKey, next);
       return next;
     });
@@ -1449,11 +1692,17 @@ function CinemaApp() {
       }
     }
 
+    const line = options.line ?? preferredPlaybackLine;
+    const ownership = playbackOwnershipRef.current.begin({ assetKey, line });
+    playbackRenewRequestRef.current += 1;
+    setPlayback(undefined);
+    setPlaybackQueue(undefined);
     setPlaybackOpening(true);
     await requestCreditAction({
       kind: "playback",
       assetKey,
-      line: options.line ?? preferredPlaybackLine,
+      line,
+      ownership,
       result,
       options: { syncHistory: options.syncHistory }
     });
@@ -1463,26 +1712,32 @@ function CinemaApp() {
     assetKey = asset?.assetKey,
     line: PlaybackLine,
     result?: SearchResult,
-    options: { syncHistory?: boolean } = {}
+    options: { syncHistory?: boolean } = {},
+    ownership?: PlaybackOwnershipToken
   ) {
     if (!assetKey) {
       return;
     }
-
+    const owner = playbackOwnershipRef.current;
+    const token = ownership ?? owner.begin({ assetKey, line });
+    if (!owner.isCurrent(token)) return;
     setPlaybackOpening(true);
     try {
-      const admission = await requestPlaybackAdmission(assetKey, undefined, line);
+      const admission = await requestPlaybackAdmission(assetKey, owner.ticketId(token), line);
+      if (!owner.adoptTicket(token, admission.ticketId)) return;
       if (admission.status === "queued") {
+        setPlayback(undefined);
         setPlaybackOpening(false);
-        setPlaybackQueue({ admission, line, result, options });
+        setPlaybackQueue({ admission, line, result, options, ownership: token });
         if (options.syncHistory !== false) {
           writeRoute(routeForCurrentView({ playerAssetKey: assetKey, playerLine: line }), "push");
         }
         return;
       }
-      await enterAdmittedPlayback(admission, line, result, options);
+      await enterAdmittedPlayback(admission, line, result, options, token);
     } catch (playbackError) {
-      setPlaybackOpening(false);
+      if (!owner.isCurrent(token)) return;
+      resetPlayback(false);
       handleRequestError(playbackError, copy.fallbackErrors.playbackNotReady);
     }
   }
@@ -1491,10 +1746,15 @@ function CinemaApp() {
     admission: PlaybackAdmissionResponse,
     line: PlaybackLine,
     result?: SearchResult,
-    options: { syncHistory?: boolean } = {}
+    options: { syncHistory?: boolean } = {},
+    ownership?: PlaybackOwnershipToken
   ) {
+    const owner = playbackOwnershipRef.current;
+    const token = ownership ?? owner.current();
+    if (!token || !owner.adoptTicket(token, admission.ticketId)) return;
     try {
       const response = await getPlayback(admission.assetKey, admission.ticketId, line);
+      if (!owner.isCurrent(token)) return;
       const nextPlayback = {
         ...response,
         videoCodec: response.videoCodec ?? variantVideoCodec(result, admission.assetKey)
@@ -1511,29 +1771,35 @@ function CinemaApp() {
         }), "push");
       }
     } catch (playbackError) {
-      if (admission.ticketId) {
-        void releasePlaybackAdmission(admission.ticketId).catch(() => undefined);
-      }
-      setPlaybackQueue(undefined);
-      setPlaybackOpening(false);
+      if (!owner.isCurrent(token)) return;
+      resetPlayback(false);
       handleRequestError(playbackError, copy.fallbackErrors.playbackNotReady);
     }
   }
 
-  async function renewCurrentPlayback(assetKey: string) {
+  async function renewCurrentPlayback(assetKey: string, line = playback?.line ?? preferredPlaybackLine) {
+    const owner = playbackOwnershipRef.current;
+    const token = owner.current();
+    if (!token || token.assetKey !== assetKey || token.line !== line) return undefined;
+    const requestId = ++playbackRenewRequestRef.current;
+    const isCurrent = () => owner.isCurrent(token) && requestId === playbackRenewRequestRef.current;
     try {
       const preview = await previewCreditAction({
         kind: "playback",
         assetKey,
-        line: playback?.line ?? preferredPlaybackLine,
+        line,
+        ownership: token,
         options: { syncHistory: false }
       });
+      if (!isCurrent()) return undefined;
+      updateCurrentMemberCreditsFromPreview(preview);
 
       if (preview.chargeable) {
         setPendingCreditAction({
           kind: "playback",
           assetKey,
-          line: playback?.line ?? preferredPlaybackLine,
+          line,
+          ownership: token,
           options: { syncHistory: false }
         });
         setCreditPreview(preview);
@@ -1541,29 +1807,41 @@ function CinemaApp() {
         return undefined;
       }
 
-      const response = await getPlayback(assetKey, playback?.admission?.ticketId, playback?.line ?? preferredPlaybackLine);
+      const response = await getPlayback(assetKey, owner.ticketId(token), line);
+      if (!isCurrent()) return undefined;
       updateCurrentMemberCredits(response.memberCredits);
       setPlayback((currentPlayback) => (
-        currentPlayback?.assetKey === assetKey
+        currentPlayback?.assetKey === assetKey && currentPlayback.line === line
           ? { ...response, videoCodec: response.videoCodec ?? currentPlayback.videoCodec }
           : currentPlayback
       ));
       rememberPlayback(response);
       return response;
     } catch (renewError) {
+      if (!isCurrent()) return undefined;
       handleRequestError(renewError, copy.fallbackErrors.playbackNotReady);
       return undefined;
     }
   }
 
-  function closePlayer() {
-    const ticketId = playback?.admission?.ticketId ?? playbackQueue?.admission.ticketId;
-    if (ticketId) {
-      void releasePlaybackAdmission(ticketId).catch(() => undefined);
+  function resetPlayback(invalidateCreditAction = true) {
+    playbackOwnershipRef.current.invalidate();
+    playbackRenewRequestRef.current += 1;
+    if (invalidateCreditAction) {
+      creditActionRequestRef.current += 1;
+      creditConfirmBusyRef.current = false;
+      setCreditConfirmOpen(false);
+      setCreditConfirmLoading(false);
+      setCreditPreview(undefined);
+      setPendingCreditAction(undefined);
     }
     setPlayback(undefined);
     setPlaybackQueue(undefined);
     setPlaybackOpening(false);
+  }
+
+  function closePlayer() {
+    resetPlayback();
     writeRoute(routeForCurrentView({
       playerAssetKey: undefined
     }), "replace");
@@ -1572,8 +1850,14 @@ function CinemaApp() {
   useEffect(() => {
     const ticketId = playback?.admission?.ticketId;
     if (!ticketId) return;
+    const owner = playbackOwnershipRef.current;
+    const token = owner.current();
+    if (!token) return;
     const keepAlive = () => {
-      void requestPlaybackAdmission(playback.assetKey, ticketId, playback.line).catch(() => undefined);
+      if (!owner.isCurrent(token)) return;
+      void requestPlaybackAdmission(playback.assetKey, ticketId, playback.line)
+        .then(admission => { owner.adoptTicket(token, admission.ticketId); })
+        .catch(() => undefined);
     };
     const timer = window.setInterval(keepAlive, 20_000);
     const handleVisibility = () => {
@@ -1602,11 +1886,12 @@ function CinemaApp() {
       if(epoch===collectionEpoch.current) acceptCollection(value);
     } catch(e) {
       if(epoch===collectionEpoch.current) {
+        if (isUnauthorizedError(e)) { handleRequestError(e, "保存片单失败。"); return; }
         const message=e instanceof Error ? e.message : "保存失败，请刷新后重试。";
         setCollectionError(message);
         showToast({title:"片单保存失败",description:message});
       }
-    } finally {collectionBusyRef.current=false;if(epoch===collectionEpoch.current) setCollectionBusy(false);}
+    } finally {if(epoch===collectionEpoch.current) {collectionBusyRef.current=false;setCollectionBusy(false);}}
   }
   function updateCollectionMark(result: ResultWithCache, mark: CollectionMark) {
     const entry=favorites.find(item=>item.assetKey===result.assetKey);
@@ -1636,16 +1921,18 @@ function CinemaApp() {
     }
   }
 
-  async function refreshCachedAssets() {
-    setCachedAssetsLoading(true);
-    try {
-      const response = await listCachedAssets(100);
-      setCachedAssets(response.items.map((item) => item.asset));
-    } catch (cachedAssetsError) {
-      handleRequestError(cachedAssetsError, copy.fallbackErrors.cachedTitles);
-    } finally {
-      setCachedAssetsLoading(false);
-    }
+  async function refreshCachedAssets(options: { force?: boolean } = {}) {
+    // A completed mutation/job invalidates reads started before that change.
+    if (options.force) cachedAssetsRefreshRef.current.reset();
+    return cachedAssetsRefreshRef.current.run(
+      signal => listCachedAssets(100, undefined, signal).then(response => response.items.map(item => item.asset)),
+      {
+        start: () => setCachedAssetsLoading(true),
+        value: setCachedAssets,
+        error: cachedAssetsError => handleRequestError(cachedAssetsError, copy.fallbackErrors.cachedTitles),
+        finish: () => setCachedAssetsLoading(false)
+      }
+    );
   }
 
   function browseViewCacheKey(channel: BrowseChannel, view?: BrowseViewId) {
@@ -1806,14 +2093,13 @@ function CinemaApp() {
   }
 
   function applyAuth(auth: AuthCheckResponse) {
+    resetDiscoveryLoads();
     setSessionScope(auth.member?.id ?? auth.role);
     browseViewCacheRef.current.clear();
     setAuthRestoring(false);
     setRole(auth.role);
     setMember(auth.member);
     setAdminUnlocked(auth.role === "admin");
-    collectionEpoch.current += 1;
-    setFavorites([]);setCollectionRevision("0");setCollectionReady(false);setCollectionUndoId(undefined);setCollectionError("");
     const legacy=normalizeFavorites(readJsonStorage<FavoriteEntry[]>(favoriteKeyForIdentity(auth.role, auth.member?.id), []));
     setLegacyRecords(legacy.flatMap(entry => entry.doubanImport ? [entry.doubanImport] : []));
   }
@@ -1839,120 +2125,163 @@ function CinemaApp() {
     ));
   }
 
-  async function refreshMemberCodes() {
-    if (!adminUnlocked) {
+  function handleAdminRequestError(errorValue: unknown, fallback: string) {
+    if (isUnauthorizedError(errorValue)) {
+      handleRequestError(errorValue, fallback);
       return;
     }
+    if (errorValue instanceof Error && errorValue.name === "AbortError") return;
+    setAdminError(errorMessage(errorValue, fallback));
+  }
 
-    try {
-      const [codesResponse, invitationsResponse] = await Promise.all([
-        listMemberCodes(),
-        listMemberInvitations()
-      ]);
-      setMemberCodes(codesResponse.codes);
-      setMemberInvitations((currentInvitations) => invitationsResponse.invitations.map((invitation) => {
-        const currentInvitation = currentInvitations.find((item) => item.id === invitation.id);
-        return {
-          ...invitation,
-          code: currentInvitation?.code
-        };
-      }));
-      setAdminError("");
-    } catch (adminListError) {
-      setAdminError(errorMessage(adminListError, copy.fallbackErrors.memberAccess));
-    }
+  function beginAdminOperation(allowLocked = false): AdminOperationToken | undefined {
+    if ((!adminUnlocked && !allowLocked) || adminOperationBusyRef.current) return undefined;
+    const operation = { epoch: accountRequestEpochRef.current, id: ++adminOperationRequestRef.current };
+    adminOperationBusyRef.current = true;
+    setAdminLoading(true);
+    setAdminError("");
+    return operation;
+  }
+
+  function adminOperationIsCurrent(operation: AdminOperationToken) {
+    return operation.epoch === accountRequestEpochRef.current && operation.id === adminOperationRequestRef.current;
+  }
+
+  function finishAdminOperation(operation: AdminOperationToken) {
+    if (!adminOperationIsCurrent(operation)) return;
+    adminOperationBusyRef.current = false;
+    setAdminLoading(false);
+  }
+
+  function invalidateAdminRead(section: keyof typeof adminRefreshRef.current) {
+    adminRefreshRef.current[section].reset();
+    if (section === "audit") setLoginAuditLoading(false);
+    if (section === "requests") setAdminMovieRequestsLoading(false);
+    if (section === "notices") setAdminNoticesLoading(false);
+    if (section === "jobs") setCacheJobsLoading(false);
+  }
+
+  function resetAdminContentLoads() {
+    for (const refresh of Object.values(adminRefreshRef.current)) refresh.reset();
+    adminOperationRequestRef.current += 1;
+    adminOperationBusyRef.current = false;
+    setAdminLoading(false);
+    setAdminError("");
+    setAdminKeyInput("");
+    setMemberCredits(defaultMemberCredits);
+    setMemberBulkCredits(1);
+    setMemberCreditEdits({});
+    setMemberCodes([]);
+    setMemberInvitations([]);
+    setLoginAudit([]);
+    setLoginAuditLoading(false);
+    setAdminMovieRequests([]);
+    setAdminMovieRequestsLoading(false);
+    setAdminNotices([]);
+    setAdminNoticesLoading(false);
+    setCacheJobs([]);
+    setCacheJobsLoading(false);
+  }
+
+  async function refreshMemberCodes() {
+    if (!adminUnlocked) return;
+    return adminRefreshRef.current.members.run(
+      signal => Promise.all([listMemberCodes(signal), listMemberInvitations(signal)])
+        .then(([codes, invitations]) => ({ codes: codes.codes, invitations: invitations.invitations })),
+      {
+        start: () => setAdminError(""),
+        value: response => {
+          setMemberCodes(response.codes);
+          setMemberInvitations(current => response.invitations.map(invitation => ({
+            ...invitation,
+            code: current.find(item => item.id === invitation.id)?.code
+          })));
+        },
+        error: errorValue => handleAdminRequestError(errorValue, copy.fallbackErrors.memberAccess),
+        finish() {}
+      }
+    );
   }
 
   async function refreshLoginAudit() {
-    if (!adminUnlocked) {
-      return;
-    }
-
-    setLoginAuditLoading(true);
-    try {
-      const response = await listLoginAudit(loginAuditLimit);
-      setLoginAudit(response.events);
-      setAdminError("");
-    } catch (auditError) {
-      setAdminError(errorMessage(auditError, copy.fallbackErrors.loginAudit));
-    } finally {
-      setLoginAuditLoading(false);
-    }
+    if (!adminUnlocked) return;
+    return adminRefreshRef.current.audit.run(
+      signal => listLoginAudit(loginAuditLimit, signal).then(response => response.events),
+      {
+        start: () => { setAdminError(""); setLoginAuditLoading(true); }, value: setLoginAudit,
+        error: errorValue => handleAdminRequestError(errorValue, copy.fallbackErrors.loginAudit),
+        finish: () => setLoginAuditLoading(false)
+      }
+    );
   }
 
   async function refreshAdminMovieRequests() {
-    if (!adminUnlocked) {
-      return;
-    }
-
-    setAdminMovieRequestsLoading(true);
-    try {
-      const response = await listMovieRequests(movieRequestLimit);
-      setAdminMovieRequests(response.requests);
-      setAdminError("");
-    } catch (requestError) {
-      setAdminError(errorMessage(requestError, copy.fallbackErrors.movieRequests));
-    } finally {
-      setAdminMovieRequestsLoading(false);
-    }
+    if (!adminUnlocked) return;
+    return adminRefreshRef.current.requests.run(
+      signal => listMovieRequests(movieRequestLimit, signal).then(response => response.requests),
+      {
+        start: () => { setAdminError(""); setAdminMovieRequestsLoading(true); }, value: setAdminMovieRequests,
+        error: errorValue => handleAdminRequestError(errorValue, copy.fallbackErrors.movieRequests),
+        finish: () => setAdminMovieRequestsLoading(false)
+      }
+    );
   }
 
   async function refreshAdminNotices() {
-    if (!adminUnlocked) {
-      return;
-    }
-
-    setAdminNoticesLoading(true);
-    try {
-      const response = await listAdminNotices(100);
-      setAdminNotices(response.notices);
-      setAdminError("");
-    } catch (noticeListError) {
-      setAdminError(errorMessage(noticeListError, "无法加载站内信。"));
-    } finally {
-      setAdminNoticesLoading(false);
-    }
+    if (!adminUnlocked) return;
+    return adminRefreshRef.current.notices.run(
+      signal => listAdminNotices(100, signal).then(response => response.notices),
+      {
+        start: () => { setAdminError(""); setAdminNoticesLoading(true); }, value: setAdminNotices,
+        error: errorValue => handleAdminRequestError(errorValue, "无法加载站内信。"),
+        finish: () => setAdminNoticesLoading(false)
+      }
+    );
   }
 
   async function refreshCacheJobs() {
-    if (!adminUnlocked) {
-      return;
-    }
-
-    setCacheJobsLoading(true);
-    try {
-      const response = await listCacheJobs(adminCacheJobLimit);
-      setCacheJobs(response.jobs);
-      setAdminError("");
-    } catch (cacheJobError) {
-      setAdminError(errorMessage(cacheJobError, copy.fallbackErrors.cacheJobs));
-    } finally {
-      setCacheJobsLoading(false);
-    }
+    if (!adminUnlocked) return;
+    return adminRefreshRef.current.jobs.run(
+      signal => listCacheJobs(adminCacheJobLimit, signal).then(response => response.jobs),
+      {
+        start: () => { setAdminError(""); setCacheJobsLoading(true); }, value: setCacheJobs,
+        error: errorValue => handleAdminRequestError(errorValue, copy.fallbackErrors.cacheJobs),
+        finish: () => setCacheJobsLoading(false)
+      }
+    );
   }
 
   async function retryAdminCacheJob(jobId: string) {
+    const operation = beginAdminOperation();
+    if (!operation) return;
     setCacheJobsLoading(true);
-    setAdminError("");
     try {
       const response = await retryCacheJob(jobId);
+      if (!adminOperationIsCurrent(operation)) return;
+      invalidateAdminRead("jobs");
       upsertTrackedItem({
         job: response.job,
         asset: response.asset
       });
       await refreshCacheJobs();
     } catch (retryError) {
-      setAdminError(errorMessage(retryError, copy.fallbackErrors.retryCacheJob));
+      if (!adminOperationIsCurrent(operation)) return;
+      handleAdminRequestError(retryError, copy.fallbackErrors.retryCacheJob);
     } finally {
-      setCacheJobsLoading(false);
+      if (adminOperationIsCurrent(operation)) setCacheJobsLoading(false);
+      finishAdminOperation(operation);
     }
   }
 
   async function deleteAdminCacheJob(jobId: string) {
+    const operation = beginAdminOperation();
+    if (!operation) return;
     setCacheJobsLoading(true);
-    setAdminError("");
     try {
       const response = await deleteCacheJob(jobId);
+      if (!adminOperationIsCurrent(operation)) return;
+      invalidateAdminRead("jobs");
+      cachedAssetsRefreshRef.current.reset();
       if (response.jobId) {
         setTrackedItems((currentItems) => currentItems.filter((item) => item.job.id !== response.jobId));
       }
@@ -1960,19 +2289,26 @@ function CinemaApp() {
         setCachedAssets((currentAssets) => currentAssets.filter((item) => item.assetKey !== response.assetKey));
       }
       await refreshCacheJobs();
-      await refreshCachedAssets();
+      if (!adminOperationIsCurrent(operation)) return;
+      await refreshCachedAssets({ force: true });
     } catch (deleteError) {
-      setAdminError(errorMessage(deleteError, copy.fallbackErrors.deleteCacheEntry));
+      if (!adminOperationIsCurrent(operation)) return;
+      handleAdminRequestError(deleteError, copy.fallbackErrors.deleteCacheEntry);
     } finally {
-      setCacheJobsLoading(false);
+      if (adminOperationIsCurrent(operation)) setCacheJobsLoading(false);
+      finishAdminOperation(operation);
     }
   }
 
   async function deleteAdminCachedAsset(assetKey: string) {
+    const operation = beginAdminOperation();
+    if (!operation) return;
     setCachedAssetsLoading(true);
-    setAdminError("");
     try {
       const response = await deleteCachedAsset(assetKey);
+      if (!adminOperationIsCurrent(operation)) return;
+      invalidateAdminRead("jobs");
+      cachedAssetsRefreshRef.current.reset();
       if (response.assetKey) {
         setCachedAssets((currentAssets) => currentAssets.filter((item) => item.assetKey !== response.assetKey));
       }
@@ -1980,34 +2316,42 @@ function CinemaApp() {
         setTrackedItems((currentItems) => currentItems.filter((item) => item.job.id !== response.jobId));
       }
       await refreshCacheJobs();
-      await refreshCachedAssets();
+      if (!adminOperationIsCurrent(operation)) return;
+      await refreshCachedAssets({ force: true });
     } catch (deleteError) {
-      setAdminError(errorMessage(deleteError, copy.fallbackErrors.deleteCachedVideo));
+      if (!adminOperationIsCurrent(operation)) return;
+      handleAdminRequestError(deleteError, copy.fallbackErrors.deleteCachedVideo);
     } finally {
-      setCachedAssetsLoading(false);
+      if (adminOperationIsCurrent(operation)) setCachedAssetsLoading(false);
+      finishAdminOperation(operation);
     }
   }
 
   async function updateAdminMovieRequestStatus(id: string, status: MovieRequestStatus) {
-    setAdminLoading(true);
-    setAdminError("");
+    const operation = beginAdminOperation();
+    if (!operation) return;
     try {
       const response = await updateMovieRequestStatusApi(id, { status });
+      if (!adminOperationIsCurrent(operation)) return;
+      invalidateAdminRead("requests");
       setAdminMovieRequests((currentRequests) => currentRequests.map((request) => (
         request.id === id ? response.request : request
       )));
     } catch (requestError) {
-      setAdminError(errorMessage(requestError, copy.fallbackErrors.updateMovieRequest));
+      if (!adminOperationIsCurrent(operation)) return;
+      handleAdminRequestError(requestError, copy.fallbackErrors.updateMovieRequest);
     } finally {
-      setAdminLoading(false);
+      finishAdminOperation(operation);
     }
   }
 
   async function createMemberNotice(input: Parameters<typeof createAdminNotice>[0]) {
-    setAdminLoading(true);
-    setAdminError("");
+    const operation = beginAdminOperation();
+    if (!operation) return false;
     try {
       const response = await createAdminNotice(input);
+      if (!adminOperationIsCurrent(operation)) return false;
+      invalidateAdminRead("notices");
       setAdminNotices((currentNotices) => [
         response.notice,
         ...currentNotices.filter((notice) => notice.id !== response.notice.id)
@@ -2017,10 +2361,13 @@ function CinemaApp() {
         description: response.notice.audience === "all" ? "所有成员都会看到这条公告。" : "目标成员会在站内信里看到它。",
         variant: "success"
       });
+      return true;
     } catch (noticeError) {
-      setAdminError(errorMessage(noticeError, "无法发送站内信。"));
+      if (!adminOperationIsCurrent(operation)) return false;
+      handleAdminRequestError(noticeError, "无法发送站内信。");
+      return false;
     } finally {
-      setAdminLoading(false);
+      finishAdminOperation(operation);
     }
   }
 
@@ -2030,90 +2377,53 @@ function CinemaApp() {
       setAdminError(copy.admin.errors.enterAdminKey);
       return;
     }
-
+    const operation = beginAdminOperation(true);
+    if (!operation) return;
     const previousKey = getAccessKey();
-    setAdminLoading(true);
-    setAdminError("");
     setAccessKey(candidate);
     try {
       const auth = await checkAccess();
+      if (!adminOperationIsCurrent(operation)) return;
       if (auth.role !== "admin") {
         setAccessKey(previousKey);
         setAdminError(copy.admin.errors.notAdminKey);
         return;
       }
-
       applyAuth(auth);
-      setAdminKeyInput("");
-      const [codesResponse, invitationsResponse] = await Promise.all([
-        listMemberCodes(),
-        listMemberInvitations()
-      ]);
-      setMemberCodes(codesResponse.codes);
-      setMemberInvitations(invitationsResponse.invitations);
-      await refreshCachedAssets();
-      try {
-        const jobsResponse = await listCacheJobs(adminCacheJobLimit);
-        setCacheJobs(jobsResponse.jobs);
-      } catch (cacheJobError) {
-        setAdminError(errorMessage(cacheJobError, copy.fallbackErrors.cacheJobs));
-      }
-      try {
-        setAdminMovieRequestsLoading(true);
-        const requestsResponse = await listMovieRequests(movieRequestLimit);
-        setAdminMovieRequests(requestsResponse.requests);
-      } catch (requestError) {
-        setAdminError(errorMessage(requestError, copy.fallbackErrors.movieRequests));
-      } finally {
-        setAdminMovieRequestsLoading(false);
-      }
-      try {
-        setAdminNoticesLoading(true);
-        const noticesResponse = await listAdminNotices(100);
-        setAdminNotices(noticesResponse.notices);
-      } catch (noticeError) {
-        setAdminError(errorMessage(noticeError, "无法加载站内信。"));
-      } finally {
-        setAdminNoticesLoading(false);
-      }
-      try {
-        setLoginAuditLoading(true);
-        const auditResponse = await listLoginAudit(loginAuditLimit);
-        setLoginAudit(auditResponse.events);
-      } catch (auditError) {
-        setAdminError(errorMessage(auditError, copy.fallbackErrors.loginAudit));
-      } finally {
-        setLoginAuditLoading(false);
-      }
     } catch (adminAccessError) {
+      if (!adminOperationIsCurrent(operation)) return;
       setAccessKey(previousKey);
-      setAdminError(errorMessage(adminAccessError, copy.fallbackErrors.adminKey));
+      handleAdminRequestError(adminAccessError, copy.fallbackErrors.adminKey);
     } finally {
-      setAdminLoading(false);
+      finishAdminOperation(operation);
     }
   }
 
   async function generateSignupInvitation() {
-    setAdminLoading(true);
-    setAdminError("");
+    const submittedCredits = memberCredits;
+    const operation = beginAdminOperation();
+    if (!operation) return;
     try {
       const response = await createSignupInvitation({
         credits: Number.isFinite(memberCredits) && memberCredits >= 0 ? memberCredits : defaultMemberCredits
       });
+      if (!adminOperationIsCurrent(operation)) return;
+      invalidateAdminRead("members");
       setMemberInvitations((currentInvitations) => [
         response.invitation,
         ...currentInvitations.filter((invitation) => invitation.id !== response.invitation.id)
       ]);
-      setMemberCredits(defaultMemberCredits);
+      setMemberCredits(current => Object.is(current, submittedCredits) ? defaultMemberCredits : current);
       showToast({
         title: copy.toast.signupInviteCreated.title,
         description: copy.toast.signupInviteCreated.description,
         variant: "success"
       });
     } catch (generateError) {
-      setAdminError(errorMessage(generateError, copy.fallbackErrors.generateInvitation));
+      if (!adminOperationIsCurrent(operation)) return;
+      handleAdminRequestError(generateError, copy.fallbackErrors.generateInvitation);
     } finally {
-      setAdminLoading(false);
+      finishAdminOperation(operation);
     }
   }
 
@@ -2126,40 +2436,49 @@ function CinemaApp() {
 
   async function updateMemberCredits(id: string) {
     const currentCode = memberCodes.find((code) => code.id === id);
-    const credits = memberCreditEdits[id] ?? currentCode?.credits.remaining ?? 0;
+    const submittedEdit = memberCreditEdits[id];
+    const credits = submittedEdit ?? currentCode?.credits.remaining ?? 0;
     if (!Number.isFinite(credits) || credits < 0) {
       setAdminError(copy.admin.errors.creditNonNegative);
       return;
     }
 
-    setAdminLoading(true);
-    setAdminError("");
+    const operation = beginAdminOperation();
+    if (!operation) return;
     try {
       const response = await setMemberCreditsApi(id, { credits });
+      if (!adminOperationIsCurrent(operation)) return;
+      invalidateAdminRead("members");
       setMemberCodes((currentCodes) => currentCodes.map((code) => (
         code.id === id
           ? { ...response.code, code: code.code }
           : code
       )));
-      setMemberCreditEdit(id, response.code.credits.remaining);
+      setMemberCreditEdits(current => Object.is(current[id], submittedEdit)
+        ? { ...current, [id]: response.code.credits.remaining }
+        : current);
     } catch (creditUpdateError) {
-      setAdminError(errorMessage(creditUpdateError, copy.fallbackErrors.updateCredits));
+      if (!adminOperationIsCurrent(operation)) return;
+      handleAdminRequestError(creditUpdateError, copy.fallbackErrors.updateCredits);
     } finally {
-      setAdminLoading(false);
+      finishAdminOperation(operation);
     }
   }
 
   async function adjustMemberCredits(delta: number) {
+    const submittedEdits = memberCreditEdits;
     const normalizedDelta = Math.trunc(delta);
     if (!Number.isFinite(normalizedDelta) || normalizedDelta === 0) {
       setAdminError(copy.admin.errors.creditAdjustment);
       return;
     }
 
-    setAdminLoading(true);
-    setAdminError("");
+    const operation = beginAdminOperation();
+    if (!operation) return;
     try {
       const response = await adjustMemberCreditsApi({ delta: normalizedDelta });
+      if (!adminOperationIsCurrent(operation)) return;
+      invalidateAdminRead("members");
       setMemberCodes((currentCodes) => response.codes.map((code) => {
         const currentCode = currentCodes.find((item) => item.id === code.id);
         return {
@@ -2167,19 +2486,23 @@ function CinemaApp() {
           code: currentCode?.code
         };
       }));
-      setMemberCreditEdits({});
+      setMemberCreditEdits(current => Object.fromEntries(Object.entries(current)
+        .filter(([id, value]) => !Object.is(value, submittedEdits[id]))));
     } catch (creditUpdateError) {
-      setAdminError(errorMessage(creditUpdateError, copy.fallbackErrors.adjustCredits));
+      if (!adminOperationIsCurrent(operation)) return;
+      handleAdminRequestError(creditUpdateError, copy.fallbackErrors.adjustCredits);
     } finally {
-      setAdminLoading(false);
+      finishAdminOperation(operation);
     }
   }
 
   async function generateResetInvitation(id: string) {
-    setAdminLoading(true);
-    setAdminError("");
+    const operation = beginAdminOperation();
+    if (!operation) return false;
     try {
       const response = await createResetInvitation(id);
+      if (!adminOperationIsCurrent(operation)) return false;
+      invalidateAdminRead("members");
       setMemberInvitations((currentInvitations) => [
         response.invitation,
         ...currentInvitations.filter((invitation) => invitation.id !== response.invitation.id)
@@ -2191,43 +2514,49 @@ function CinemaApp() {
       });
       return true;
     } catch (passcodeUpdateError) {
-      setAdminError(errorMessage(passcodeUpdateError, copy.fallbackErrors.resetInvitation));
+      if (!adminOperationIsCurrent(operation)) return false;
+      handleAdminRequestError(passcodeUpdateError, copy.fallbackErrors.resetInvitation);
       return false;
     } finally {
-      setAdminLoading(false);
+      finishAdminOperation(operation);
     }
   }
 
   async function revokeMemberCode(id: string) {
-    setAdminLoading(true);
-    setAdminError("");
+    const operation = beginAdminOperation();
+    if (!operation) return;
     try {
       const response = await revokeMemberAccessCode(id);
+      if (!adminOperationIsCurrent(operation)) return;
+      invalidateAdminRead("members");
       setMemberCodes((currentCodes) => currentCodes.map((code) => (
         code.id === id
           ? { ...response.code, code: code.code }
           : code
       )));
     } catch (revokeError) {
-      setAdminError(errorMessage(revokeError, copy.fallbackErrors.revokeCode));
+      if (!adminOperationIsCurrent(operation)) return;
+      handleAdminRequestError(revokeError, copy.fallbackErrors.revokeCode);
     } finally {
-      setAdminLoading(false);
+      finishAdminOperation(operation);
     }
   }
 
   async function deleteMemberCode(id: string) {
-    setAdminLoading(true);
-    setAdminError("");
+    const operation = beginAdminOperation();
+    if (!operation) return;
     try {
       await deleteMemberAccessCode(id);
+      if (!adminOperationIsCurrent(operation)) return;
+      invalidateAdminRead("members");
       setMemberCodes((currentCodes) => currentCodes.filter((code) => code.id !== id));
     } catch (deleteError) {
-      setAdminError(errorMessage(deleteError, copy.fallbackErrors.deleteCode));
+      if (!adminOperationIsCurrent(operation)) return;
+      handleAdminRequestError(deleteError, copy.fallbackErrors.deleteCode);
     } finally {
-      setAdminLoading(false);
+      finishAdminOperation(operation);
     }
   }
-
   async function copyMemberCode(code: string) {
     try {
       await navigator.clipboard?.writeText(code);
@@ -2245,74 +2574,112 @@ function CinemaApp() {
     }
   }
 
+  function resetCreditUsageRequest() {
+    creditUsageRequestRef.current += 1;
+    creditUsageAbortRef.current?.abort();
+    creditUsageAbortRef.current = undefined;
+    setCreditUsageLoading(false);
+  }
+
   async function openOwnCreditUsage() {
     if (routeFromLocation().section !== "usage" || routeFromLocation().tab !== "profile") { navigatePage({ tab: "profile", browseChannel, browseView, query: "", section: "usage" }); return; }
+    resetCreditUsageRequest();
+    const epoch = accountRequestEpochRef.current;
+    const requestId = creditUsageRequestRef.current;
+    const controller = new AbortController();
+    creditUsageAbortRef.current = controller;
+    const isCurrent = () => epoch === accountRequestEpochRef.current
+      && requestId === creditUsageRequestRef.current
+      && !controller.signal.aborted
+      && routeFromLocation().tab === "profile"
+      && routeFromLocation().section === "usage";
     setCreditUsageOpen(true);
     setCreditUsageLoading(true);
     setCreditUsageError("");
     setCreditUsage(undefined);
     try {
-      const response = await listOwnCreditUsage(100);
+      const response = await listOwnCreditUsage(100, controller.signal);
+      if (!isCurrent()) return;
       setCreditUsage(response);
       updateCurrentMemberCredits(response.member?.credits);
     } catch (usageError) {
+      if (!isCurrent()) return;
       if (isUnauthorizedError(usageError)) {
         handleRequestError(usageError, copy.fallbackErrors.spendingRecord);
         return;
       }
       setCreditUsageError(errorMessage(usageError, copy.fallbackErrors.spendingRecord));
     } finally {
-      setCreditUsageLoading(false);
+      if (isCurrent()) {
+        creditUsageAbortRef.current = undefined;
+        setCreditUsageLoading(false);
+      }
     }
   }
 
-  async function refreshOwnMovieRequests(showLoading = false) {
-    if (role !== "member" && role !== "admin") {
-      return;
-    }
-
-    if (ownMovieRequestsRefreshRef.current) {
-      if (showLoading && !ownMovieRequestsLoaded) {
-        setMovieRequestLoading(true);
-      }
-      try {
-        await ownMovieRequestsRefreshRef.current;
-      } finally {
-        if (showLoading) {
-          setMovieRequestLoading(false);
-        }
-      }
-      return;
-    }
-
-    if (showLoading) {
-      setMovieRequestLoading(true);
-    }
+  function resetMemberContentLoads() {
+    accountRequestEpochRef.current += 1;
+    resetAdminContentLoads();
+    profileSaveRequestRef.current += 1;
+    profileSaveAbortRef.current?.abort();
+    profileSaveAbortRef.current = undefined;
+    profileSaveBusyRef.current = false;
+    setProfileLoading(false);
+    setProfileError("");
+    sessionsRefreshRef.current.reset();
+    setSessions([]);
+    setSessionsLoading(false);
+    resetCreditUsageRequest();
+    setCreditUsage(undefined);
+    setCreditUsageError("");
+    setCreditUsageOpen(false);
+    forumCreateRequestRef.current += 1;
+    forumCreateBusyRef.current = false;
+    forumListRequestRef.current += 1;
+    setForumSubmitting(false);
+    ownMovieRequestsRefreshRef.current.reset();
+    ownNoticesRefreshRef.current.reset();
+    forumThreadRequestRef.current += 1;
+    forumReplyRequestRef.current += 1;
+    setOwnMovieRequests([]);
+    setOwnMovieRequestsLoaded(false);
+    setMovieRequestLoading(false);
     setMovieRequestError("");
+    setOwnNotices([]);
+    setOwnNoticesLoaded(false);
+    setNoticeLoading(false);
+    setNoticeError("");
+    setForumThread(undefined);
+    setForumThreads([]);
+    setForumThreadsLoaded(false);
+    forumThreadsAutoLoadRef.current = false;
+    setForumLoading(false);
+    setForumThreadLoading(false);
+    setForumReplySubmitting(false);
+    setForumError("");
+  }
 
-    const refreshPromise = (async () => {
-      const response = await listOwnMovieRequests(movieRequestLimit);
-      setOwnMovieRequests(response.requests);
-      setOwnMovieRequestsLoaded(true);
-    })();
-    ownMovieRequestsRefreshRef.current = refreshPromise;
-
-    try {
-      await refreshPromise;
-    } catch (requestError) {
-      if (isUnauthorizedError(requestError)) {
-        handleRequestError(requestError, copy.fallbackErrors.movieRequests);
-        return;
+  async function refreshOwnMovieRequests(showLoading = false) {
+    if (role !== "member" && role !== "admin") return;
+    if (showLoading) setMovieRequestLoading(true);
+    return ownMovieRequestsRefreshRef.current.run(
+      signal => listOwnMovieRequests(movieRequestLimit, signal).then(response => response.requests),
+      {
+        start: () => setMovieRequestError(""),
+        value: requests => {
+          setOwnMovieRequests(requests);
+          setOwnMovieRequestsLoaded(true);
+        },
+        error: requestError => {
+          if (isUnauthorizedError(requestError)) {
+            handleRequestError(requestError, copy.fallbackErrors.movieRequests);
+            return;
+          }
+          setMovieRequestError(errorMessage(requestError, copy.fallbackErrors.movieRequests));
+        },
+        finish: () => setMovieRequestLoading(false)
       }
-      if (showLoading || movieRequestOpen) {
-        setMovieRequestError(errorMessage(requestError, copy.fallbackErrors.movieRequests));
-      }
-    } finally {
-      ownMovieRequestsRefreshRef.current = undefined;
-      if (showLoading) {
-        setMovieRequestLoading(false);
-      }
-    }
+    );
   }
 
   function openMovieRequestDialog() {
@@ -2322,29 +2689,26 @@ function CinemaApp() {
   }
 
   async function refreshOwnNotices(showLoading = false) {
-    if (role !== "member") {
-      return;
-    }
-
-    if (showLoading) {
-      setNoticeLoading(true);
-    }
-    setNoticeError("");
-    try {
-      const response = await listOwnNotices(100);
-      setOwnNotices(response.notices);
-      setOwnNoticesLoaded(true);
-    } catch (noticeListError) {
-      if (isUnauthorizedError(noticeListError)) {
-        handleRequestError(noticeListError, "无法加载站内信。");
-        return;
+    if (role !== "member") return;
+    if (showLoading) setNoticeLoading(true);
+    return ownNoticesRefreshRef.current.run(
+      signal => listOwnNotices(100, signal).then(response => response.notices),
+      {
+        start: () => setNoticeError(""),
+        value: notices => {
+          setOwnNotices(notices);
+          setOwnNoticesLoaded(true);
+        },
+        error: noticeListError => {
+          if (isUnauthorizedError(noticeListError)) {
+            handleRequestError(noticeListError, "无法加载站内信。");
+            return;
+          }
+          setNoticeError(errorMessage(noticeListError, "无法加载站内信。"));
+        },
+        finish: () => setNoticeLoading(false)
       }
-      setNoticeError(errorMessage(noticeListError, "无法加载站内信。"));
-    } finally {
-      if (showLoading) {
-        setNoticeLoading(false);
-      }
-    }
+    );
   }
 
   function openNoticeInbox() {
@@ -2354,17 +2718,25 @@ function CinemaApp() {
   }
 
   async function markNoticeRead(id: string) {
+    const epoch = accountRequestEpochRef.current;
     setNoticeLoading(true);
     setNoticeError("");
     try {
       const response = await markOwnNoticeRead(id);
+      if (epoch !== accountRequestEpochRef.current) return;
+      ownNoticesRefreshRef.current.reset();
       setOwnNotices((currentNotices) => currentNotices.map((notice) => (
         notice.id === id ? response.notice : notice
       )));
     } catch (noticeReadError) {
+      if (epoch !== accountRequestEpochRef.current) return;
+      if (isUnauthorizedError(noticeReadError)) {
+        handleRequestError(noticeReadError, "无法标记已读。");
+        return;
+      }
       setNoticeError(errorMessage(noticeReadError, "无法标记已读。"));
     } finally {
-      setNoticeLoading(false);
+      if (epoch === accountRequestEpochRef.current) setNoticeLoading(false);
     }
   }
 
@@ -2376,54 +2748,66 @@ function CinemaApp() {
       return;
     }
 
+    const epoch = accountRequestEpochRef.current;
     setMovieRequestLoading(true);
     setMovieRequestError("");
     try {
       const response = await createMovieRequest({ text });
+      if (epoch !== accountRequestEpochRef.current) return;
+      ownMovieRequestsRefreshRef.current.reset();
       setOwnMovieRequests((currentRequests) => [
         response.request,
         ...currentRequests.filter((request) => request.id !== response.request.id)
       ]);
       setOwnMovieRequestsLoaded(true);
-      setMovieRequestText("");
+      setMovieRequestText(current => current.trim() === text ? "" : current);
       showToast({
         title: copy.toast.requestSubmitted.title,
         description: copy.toast.requestSubmitted.description,
         variant: "success"
       });
     } catch (requestError) {
+      if (epoch !== accountRequestEpochRef.current) return;
       if (isUnauthorizedError(requestError)) {
         handleRequestError(requestError, copy.fallbackErrors.submitRequest);
         return;
       }
       setMovieRequestError(errorMessage(requestError, copy.fallbackErrors.submitRequest));
     } finally {
-      setMovieRequestLoading(false);
+      if (epoch === accountRequestEpochRef.current) setMovieRequestLoading(false);
     }
   }
 
   async function openForumThread(threadId: string, options: { showLoading?: boolean } = {}) {
-    if (options.showLoading ?? true) {
-      setForumThreadLoading(true);
-    }
+    const epoch = accountRequestEpochRef.current;
+    const requestId = ++forumThreadRequestRef.current;
+    const isCurrent = () => epoch === accountRequestEpochRef.current
+      && requestId === forumThreadRequestRef.current
+      && routeFromLocation().tab === "forum"
+      && routeFromLocation().threadId === threadId;
+    if (options.showLoading ?? true) setForumThreadLoading(true);
     setForumError("");
     try {
       const response = await getForumThread(threadId);
-      if (routeFromLocation().threadId && routeFromLocation().threadId !== threadId) return;
+      if (!isCurrent()) return;
       setForumThread(response.thread);
       setForumReplyText(readSession(`draft:reply:${member?.id ?? role}:${threadId}`, ""));
     } catch (forumThreadError) {
+      if (!isCurrent()) return;
       if (isUnauthorizedError(forumThreadError)) {
         handleRequestError(forumThreadError, copy.fallbackErrors.forum);
         return;
       }
       setForumError(errorMessage(forumThreadError, copy.fallbackErrors.forum));
     } finally {
-      setForumThreadLoading(false);
+      if (isCurrent()) setForumThreadLoading(false);
     }
   }
 
   async function refreshForumThreads(showLoading = true) {
+    const epoch = accountRequestEpochRef.current;
+    const requestId = ++forumListRequestRef.current;
+    const isCurrent = () => epoch === accountRequestEpochRef.current && requestId === forumListRequestRef.current;
     setForumThreadsLoaded(true);
     if (showLoading) {
       setForumLoading(true);
@@ -2431,6 +2815,7 @@ function CinemaApp() {
     setForumError("");
     try {
       const response = await listForumThreads(forumThreadLimit);
+      if (!isCurrent()) return;
       setForumThreads(response.threads);
       const currentThreadId = routeFromLocation().threadId ?? forumThread?.id;
       const nextThreadId = currentThreadId;
@@ -2440,13 +2825,14 @@ function CinemaApp() {
         setForumThread(undefined);
       }
     } catch (forumListError) {
+      if (!isCurrent()) return;
       if (isUnauthorizedError(forumListError)) {
         handleRequestError(forumListError, copy.fallbackErrors.forum);
         return;
       }
       setForumError(errorMessage(forumListError, copy.fallbackErrors.forum));
     } finally {
-      setForumLoading(false);
+      if (isCurrent()) setForumLoading(false);
     }
   }
 
@@ -2462,11 +2848,25 @@ function CinemaApp() {
       setForumError(copy.forum.errors.bodyRequired);
       return;
     }
-
+    if (forumCreateBusyRef.current) return;
+    const submittedRoute = routeFromLocation();
+    if (submittedRoute.tab !== "forum") return;
+    const epoch = accountRequestEpochRef.current;
+    const requestId = ++forumCreateRequestRef.current;
+    const ownsRequest = () => epoch === accountRequestEpochRef.current && requestId === forumCreateRequestRef.current;
+    const isCurrent = () => ownsRequest() && sameRoute(routeFromLocation(), submittedRoute);
+    forumCreateBusyRef.current = true;
     setForumSubmitting(true);
     setForumError("");
     try {
       const response = await createForumThread({ title, body });
+      if (!isCurrent()) return;
+      forumListRequestRef.current += 1;
+      forumThreadRequestRef.current += 1;
+      forumReplyRequestRef.current += 1;
+      setForumLoading(false);
+      setForumThreadLoading(false);
+      setForumReplySubmitting(false);
       setForumThreads((currentThreads) => [
         response.thread,
         ...currentThreads.filter((thread) => thread.id !== response.thread.id)
@@ -2474,59 +2874,84 @@ function CinemaApp() {
       setForumThread(response.thread);
       commitNavigation({ ...routeFromLocation(), tab: "forum", page: "thread", threadId: response.thread.id }, "push");
       setForumThreadsLoaded(true);
-      setForumDraftTitle("");
-      setForumDraftBody("");
+      setForumDraftTitle(current => current.trim() === title ? "" : current);
+      setForumDraftBody(current => current.trim() === body ? "" : current);
       setForumReplyText("");
     } catch (forumCreateError) {
+      if (!isCurrent()) return;
       if (isUnauthorizedError(forumCreateError)) {
         handleRequestError(forumCreateError, copy.fallbackErrors.submitForumThread);
         return;
       }
       setForumError(errorMessage(forumCreateError, copy.fallbackErrors.submitForumThread));
     } finally {
-      setForumSubmitting(false);
+      if (ownsRequest()) {
+        forumCreateBusyRef.current = false;
+        setForumSubmitting(false);
+      }
     }
   }
 
   async function submitForumReply(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const body = forumReplyText.trim();
-    if (!forumThread) {
-      return;
-    }
+    if (!forumThread) return;
     if (!body) {
       setForumError(copy.forum.errors.replyRequired);
       return;
     }
 
+    const threadId = forumThread.id;
+    const epoch = accountRequestEpochRef.current;
+    const requestId = ++forumReplyRequestRef.current;
+    const isCurrent = () => epoch === accountRequestEpochRef.current
+      && requestId === forumReplyRequestRef.current
+      && routeFromLocation().tab === "forum"
+      && routeFromLocation().threadId === threadId;
+    if (!isCurrent()) return;
     setForumReplySubmitting(true);
     setForumError("");
     try {
-      const response = await createForumReply(forumThread.id, { body });
+      const response = await createForumReply(threadId, { body });
+      if (!isCurrent()) return;
+      // Reads started before this reply must not hide the accepted reply.
+      forumThreadRequestRef.current += 1;
+      forumListRequestRef.current += 1;
+      setForumLoading(false);
+      setForumThreadLoading(false);
       setForumThread(response.thread);
       setForumThreads((currentThreads) => [
         response.thread,
         ...currentThreads.filter((thread) => thread.id !== response.thread.id)
       ].slice(0, forumThreadLimit));
-      setForumReplyText("");
+      setForumReplyText(current => current.trim() === body ? "" : current);
     } catch (forumReplyError) {
+      if (!isCurrent()) return;
       if (isUnauthorizedError(forumReplyError)) {
         handleRequestError(forumReplyError, copy.fallbackErrors.submitForumReply);
         return;
       }
       setForumError(errorMessage(forumReplyError, copy.fallbackErrors.submitForumReply));
     } finally {
-      setForumReplySubmitting(false);
+      if (isCurrent()) setForumReplySubmitting(false);
     }
   }
 
   async function openMemberCreditUsage(id: string) {
+    resetCreditUsageRequest();
+    const epoch = accountRequestEpochRef.current;
+    const requestId = creditUsageRequestRef.current;
+    const controller = new AbortController();
+    creditUsageAbortRef.current = controller;
+    const isCurrent = () => epoch === accountRequestEpochRef.current
+      && requestId === creditUsageRequestRef.current && !controller.signal.aborted;
     setCreditUsageOpen(true);
     setCreditUsageLoading(true);
     setCreditUsageError("");
     setCreditUsage(undefined);
     try {
-      const response = await listMemberCreditUsage(id, 100);
+      const response = await listMemberCreditUsage(id, 100, controller.signal);
+      if (!isCurrent()) return;
       setCreditUsage(response);
       setMemberCodes((currentCodes) => currentCodes.map((code) => (
         code.id === id && response.member
@@ -2534,27 +2959,35 @@ function CinemaApp() {
           : code
       )));
     } catch (usageError) {
+      if (!isCurrent()) return;
       if (isUnauthorizedError(usageError)) {
         handleRequestError(usageError, copy.fallbackErrors.memberSpendingRecord);
         return;
       }
       setCreditUsageError(errorMessage(usageError, copy.fallbackErrors.memberSpendingRecord));
     } finally {
-      setCreditUsageLoading(false);
+      if (isCurrent()) {
+        creditUsageAbortRef.current = undefined;
+        setCreditUsageLoading(false);
+      }
     }
   }
 
   async function saveOwnProfile(name: string, newPasscode?: string) {
+    if (profileSaveBusyRef.current) return;
+    const epoch = accountRequestEpochRef.current;
+    const requestId = ++profileSaveRequestRef.current;
+    const controller = new AbortController();
+    profileSaveAbortRef.current = controller;
+    const isCurrent = () => epoch === accountRequestEpochRef.current
+      && requestId === profileSaveRequestRef.current && !controller.signal.aborted;
+    profileSaveBusyRef.current = true;
     setProfileLoading(true);
     setProfileError("");
     try {
-      const response = await updateMemberProfile({
-        name,
-        newPasscode
-      });
-      if (newPasscode) {
-        setAccessKey(newPasscode);
-      }
+      const response = await updateMemberProfile({ name, newPasscode }, controller.signal);
+      if (!isCurrent() || response.code.id !== member?.id) return;
+      if (newPasscode) setAccessKey(newPasscode);
       setMember({
         id: response.code.id,
         name: response.code.name,
@@ -2567,36 +3000,146 @@ function CinemaApp() {
         variant: "success"
       });
     } catch (profileUpdateError) {
+      if (!isCurrent()) return;
+      if (isUnauthorizedError(profileUpdateError)) {
+        handleRequestError(profileUpdateError, copy.fallbackErrors.updateProfile);
+        return;
+      }
       setProfileError(errorMessage(profileUpdateError, copy.fallbackErrors.updateProfile));
     } finally {
-      setProfileLoading(false);
+      if (isCurrent()) {
+        profileSaveAbortRef.current = undefined;
+        profileSaveBusyRef.current = false;
+        setProfileLoading(false);
+      }
     }
   }
 
   async function refreshSessions() {
-    setSessionsLoading(true);
-    try { setSessions((await listSessions()).sessions); }
-    catch (sessionError) { setProfileError(errorMessage(sessionError, "无法加载已登录设备。")); }
-    finally { setSessionsLoading(false); }
+    return sessionsRefreshRef.current.run(
+      signal => listSessions(signal).then(response => response.sessions),
+      {
+        start: () => setSessionsLoading(true),
+        value: setSessions,
+        error: sessionError => {
+          if (isUnauthorizedError(sessionError)) {
+            handleRequestError(sessionError, "无法加载已登录设备。");
+            return;
+          }
+          setProfileError(errorMessage(sessionError, "无法加载已登录设备。"));
+        },
+        finish: () => setSessionsLoading(false)
+      }
+    );
   }
 
   async function removeSession(id: string) {
+    const epoch = accountRequestEpochRef.current;
+    const isCurrentSession = sessions.some(session => session.id === id && session.current);
     try {
       await revokeSession(id);
+      if (epoch !== accountRequestEpochRef.current) return;
+      sessionsRefreshRef.current.reset();
+      setSessionsLoading(false);
       setSessions((current) => current.filter((session) => session.id !== id));
-      if (sessions.some((session) => session.id === id && session.current)) lockCinema();
-    } catch (sessionError) { setProfileError(errorMessage(sessionError, "无法退出该设备。")); }
+      if (isCurrentSession) lockCinema();
+    } catch (sessionError) {
+      if (epoch !== accountRequestEpochRef.current) return;
+      if (isUnauthorizedError(sessionError)) {
+        handleRequestError(sessionError, "无法退出该设备。");
+        return;
+      }
+      setProfileError(errorMessage(sessionError, "无法退出该设备。"));
+    }
+  }
+
+  function resetDiscoveryLoads() {
+    resetPlayback();
+    playbackLineRequestRef.current += 1;
+    for (const downloadWindow of downloadWindowsRef.current) downloadWindow.close();
+    downloadWindowsRef.current.clear();
+    resetMemberContentLoads();
+    resetCollectionSession();
+    detailRequestRef.current += 1;
+    setRoutedDetailResult(undefined);
+    setDetailLoading(false);
+    setDetailError("");
+    librarySearchRequestRef.current += 1;
+    librarySearchAbortRef.current?.abort();
+    librarySearchAbortRef.current = undefined;
+    setSearchLoading(false);
+    setResults([]);
+    browseRequestStateRef.current = invalidateBrowseRequests(browseRequestStateRef.current);
+    browseViewCacheRef.current.clear();
+    browseRouteLoadRef.current = "";
+    cancelBrowseRetry();
+    setBrowseResults([]);
+    setBrowseLoading(false);
+    setBrowseLoadingMore(false);
+    setBrowseHasMore(false);
+    setBrowseNextOffset(0);
+    setBrowseCatalogRevision(undefined);
+    historyInitializedRef.current = false;
+    directoryRequestRef.current += 1;
+    directoryAbortRef.current?.abort();
+    directoryAbortRef.current = undefined;
+    personDetailRequestRef.current += 1;
+    personWorksRequestRef.current += 1;
+    searchPreviewRequestRef.current += 1;
+    personDetailAbortRef.current?.abort();
+    personWorksAbortRef.current?.abort();
+    searchAbortRef.current?.abort();
+    personDetailAbortRef.current = undefined;
+    personWorksAbortRef.current = undefined;
+    searchAbortRef.current = undefined;
+    cachedAssetsRefreshRef.current.reset();
+    setPersonId(undefined);
+    setPerson(undefined);
+    setPersonWorks([]);
+    setPersonWorksLoading(false);
+    setPersonWorksError("");
+    setSearchPreviewLoading(false);
+    setSearchPreviewResults([]);
+    setSearchPreviewPeople([]);
+    setSearchDialogError("");
+    setSearchSavedAt(0);
+    setPersonError("");
+    setPersonLoading(false);
+    setDirectoryRequestedQuery(undefined);
+    setDirectoryPeople([]);
+    setDirectoryNextOffset(undefined);
+    setDirectoryTotal(0);
+    setDirectoryWorkRelationshipCount(0);
+    setDirectoryError("");
+    setDirectoryLoading(false);
+    setDirectoryLoadingMore(false);
+    setCachedAssetsLoading(false);
+    setCachedAssets([]);
+  }
+
+  async function signOut() {
+    if (signOutBusyRef.current) return;
+    const epoch = accountRequestEpochRef.current;
+    signOutBusyRef.current = true;
+    try {
+      await logout();
+      if (epoch === accountRequestEpochRef.current) lockCinema();
+    } catch (logoutError) {
+      if (epoch !== accountRequestEpochRef.current) return;
+      if (isUnauthorizedError(logoutError)) lockCinema();
+      else showToast({ title: "退出未完成", description: errorMessage(logoutError, "请检查网络后重试。") });
+    } finally {
+      signOutBusyRef.current = false;
+    }
   }
 
   function lockCinema() {
+    resetDiscoveryLoads();
     clearSessionState();
     setSearchSessionReady("");
     setSearchDraft("");
     setSubmittedSearch(undefined);
     setSearchPreviewResults([]);
-    collectionEpoch.current += 1;
-    setCollectionReady(false);
-    setLegacyRecords([]);
     clearAccessKey();
     setAuthRestoring(false);
     setUnlocked(false);
@@ -2646,16 +3189,11 @@ function CinemaApp() {
     setBrowseLoading(false);
     browseRouteLoadRef.current = "";
     cancelBrowseRetry();
-    browseRequestStateRef.current = {
-      ...browseRequestStateRef.current,
-      loadingInitial: false,
-      loadingMore: false
-    };
     setBrowseLoadingMore(false);
     setBrowseHasMore(false);
     setBrowseNextOffset(0);
     setBrowseCatalogRevision(undefined);
-    setPlayback(undefined);
+    resetPlayback();
     setJob(undefined);
     setAsset(undefined);
     setMemberCodes([]);
@@ -2697,7 +3235,7 @@ function CinemaApp() {
   }, [unlocked, searchSessionReady]);
 
   useEffect(() => {
-    if ((!searchOpen && locationRoute.page !== "search") || !submittedSearch) {
+    if (!unlocked || searchSessionReady !== (member?.id ?? role ?? "guest") || (!searchOpen && locationRoute.page !== "search") || !submittedSearch) {
       searchPreviewRequestRef.current += 1;
       setSearchDialogError("");
       setSearchPreviewLoading(false);
@@ -2719,39 +3257,48 @@ function CinemaApp() {
 
     setSearchDialogError("");
     setSearchPreviewLoading(true);
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
+    const isCurrent = () => searchPreviewRequestRef.current === requestId && !controller.signal.aborted;
     const timer = window.setTimeout(async () => {
-      try {
-        const [response, peopleResponse] = await Promise.all([
-          searchAssets(normalizedQuery),
-          peopleEnabled ? searchPeople(normalizedQuery, 20) : undefined
-        ]);
-        if (searchPreviewRequestRef.current !== requestId) {
-          return;
-        }
-        setSearchPreviewResults(response.results);
-        setSearchPreviewPeople(peopleResponse?.people ?? []);
-        setSearchSavedAt(Date.now());
-      } catch (previewError) {
-        if (searchPreviewRequestRef.current !== requestId) {
-          return;
-        }
+      const errors = { works: "", people: "" };
+      const failed = (section: keyof typeof errors, previewError: unknown) => {
         if (isUnauthorizedError(previewError)) {
           handleRequestError(previewError, copy.fallbackErrors.searchFailed);
           return;
         }
-        setSearchDialogError(cacheErrorLabel(errorMessage(previewError, copy.fallbackErrors.searchFailed)));
-      } finally {
-        if (searchPreviewRequestRef.current === requestId) {
-          setSearchPreviewLoading(false);
-        }
+        errors[section] = `${section === "works" ? "影片搜索" : "人物搜索"}：${cacheErrorLabel(errorMessage(previewError, copy.fallbackErrors.searchFailed))}`;
+        setSearchDialogError(Object.values(errors).filter(Boolean).join("；"));
+      };
+      const finish = () => {};
+      await Promise.all([
+        loadIndependentSection(signal => searchAssets(normalizedQuery, undefined, signal), {
+          signal: controller.signal, isCurrent,
+          value: response => setSearchPreviewResults(response.results),
+          error: error => { setSearchPreviewResults([]); failed("works", error); },
+          finish
+        }),
+        peopleEnabled ? loadIndependentSection(signal => searchPeople(normalizedQuery, 20, 0, signal), {
+          signal: controller.signal, isCurrent,
+          value: response => setSearchPreviewPeople(response.people),
+          error: error => { setSearchPreviewPeople([]); failed("people", error); },
+          finish
+        }) : undefined
+      ]);
+      if (isCurrent()) {
+        searchAbortRef.current = undefined;
+        setSearchSavedAt(errors.works || errors.people ? 0 : Date.now());
+        setSearchPreviewLoading(false);
       }
     }, 0);
 
     return () => {
       window.clearTimeout(timer);
+      controller.abort();
+      if (searchAbortRef.current === controller) searchAbortRef.current = undefined;
       searchPreviewRequestRef.current += 1;
     };
-  }, [submittedSearch, searchOpen, locationRoute.page, peopleEnabled]);
+  }, [submittedSearch, searchOpen, locationRoute.page, unlocked, searchSessionReady, member?.id, role, peopleEnabled]);
 
   useEffect(() => {
     if (!unlocked) {
@@ -2806,7 +3353,7 @@ function CinemaApp() {
         if (responses.some((response) => response.asset?.status === "ready" || response.job.status === "failed")) {
           await refreshResultsInBackground();
           if (activeTab === "cached" || activeTab === "favorites" || activeTab === "watchlist" || activeTab === "tasks") {
-            await refreshCachedAssets();
+            await refreshCachedAssets({ force: true });
           }
         }
       } catch (statusError) {
@@ -2949,7 +3496,7 @@ function CinemaApp() {
       }
 
       if (!nextRoute.playerAssetKey) {
-        setPlayback(undefined);
+        resetPlayback();
       }
 
       if (nextQuery && nextRoute.tab === "library" && nextRoute.page !== "search") {
@@ -3029,16 +3576,16 @@ function CinemaApp() {
   }, [activeTab, role, unlocked]);
 
   useEffect(() => {
-    if ((role === "member" || role === "admin") && !ownMovieRequestsLoaded) {
+    if (unlocked && (role === "member" || role === "admin") && !ownMovieRequestsLoaded) {
       void refreshOwnMovieRequests(false);
     }
-  }, [role, ownMovieRequestsLoaded]);
+  }, [unlocked, role, member?.id, ownMovieRequestsLoaded]);
 
   useEffect(() => {
-    if (role === "member" && !ownNoticesLoaded) {
+    if (unlocked && role === "member" && !ownNoticesLoaded) {
       void refreshOwnNotices(false);
     }
-  }, [role, ownNoticesLoaded]);
+  }, [unlocked, role, member?.id, ownNoticesLoaded]);
 
   useEffect(() => {
     if (!unlocked || !role) {
@@ -3049,25 +3596,54 @@ function CinemaApp() {
       forumThreadsAutoLoadRef.current = true;
       void refreshForumThreads(true);
     }
-  }, [activeTab, forumThreadsLoaded, role, unlocked]);
+  }, [activeTab, forumThreadsLoaded, role, member?.id, unlocked]);
+
+  useEffect(() => () => {
+    playbackOwnershipRef.current.invalidate();
+    playbackRenewRequestRef.current += 1;
+    creditActionRequestRef.current += 1;
+    for (const downloadWindow of downloadWindowsRef.current) downloadWindow.close();
+    downloadWindowsRef.current.clear();
+    directoryRequestRef.current += 1;
+    personDetailRequestRef.current += 1;
+    personWorksRequestRef.current += 1;
+    directoryAbortRef.current?.abort();
+    personDetailAbortRef.current?.abort();
+    personWorksAbortRef.current?.abort();
+    searchAbortRef.current?.abort();
+    cachedAssetsRefreshRef.current.reset();
+    for (const refresh of Object.values(adminRefreshRef.current)) refresh.reset();
+    accountRequestEpochRef.current += 1;
+    profileSaveAbortRef.current?.abort();
+    creditUsageAbortRef.current?.abort();
+    sessionsRefreshRef.current.reset();
+    ownMovieRequestsRefreshRef.current.reset();
+    ownNoticesRefreshRef.current.reset();
+    librarySearchRequestRef.current += 1;
+    librarySearchAbortRef.current?.abort();
+  }, []);
 
   useEffect(() => {
-    if (!unlocked || !role) {
+    if (personId) return;
+    personDetailRequestRef.current += 1;
+    personWorksRequestRef.current += 1;
+    personDetailAbortRef.current?.abort();
+    personWorksAbortRef.current?.abort();
+    setPersonLoading(false);
+    setPersonWorksLoading(false);
+  }, [personId]);
+
+  useEffect(() => {
+    if (!peopleEnabled || !unlocked || !role || activeTab !== "people" || personId || directoryQuery === directoryRequestedQuery) {
       return;
     }
-
-    if (peopleEnabled && activeTab === "people" && !directoryLoaded && !directoryLoading) {
-      void refreshPeopleDirectory();
-    }
-  }, [activeTab, directoryLoaded, directoryLoading, peopleEnabled, role, unlocked]);
-
-  useEffect(() => {
-    if (!peopleEnabled || !unlocked || !role || activeTab !== "people" || personId || !directoryLoaded || directoryQuery === directoryAppliedQuery) {
+    if (directoryRequestedQuery === undefined) {
+      void refreshPeopleDirectory(directoryQuery);
       return;
     }
     const timer = window.setTimeout(() => void refreshPeopleDirectory(directoryQuery), 300);
     return () => window.clearTimeout(timer);
-  }, [activeTab, directoryAppliedQuery, directoryLoaded, directoryQuery, peopleEnabled, personId, role, unlocked]);
+  }, [activeTab, directoryRequestedQuery, directoryQuery, peopleEnabled, personId, role, unlocked]);
 
   useEffect(() => {
     if (!unlocked || !role) {
@@ -3141,7 +3717,7 @@ function CinemaApp() {
   useEffect(() => {
     if (!unlocked || !searchSessionReady || locationRoute.page !== "search") return;
     setSearchDraft(locationRoute.query); setSearchScope(locationRoute.scope ?? "all");
-    if (submittedSearch?.query !== locationRoute.query) { setSearchSavedAt(0); setSearchPreviewResults([]); setSubmittedSearch(locationRoute.query ? { query: locationRoute.query } : undefined); }
+    if (submittedSearch?.query !== locationRoute.query) { setSearchSavedAt(0); setSearchPreviewResults([]); setSearchPreviewPeople([]); setSubmittedSearch(locationRoute.query ? { query: locationRoute.query } : undefined); }
   }, [unlocked, searchSessionReady, locationRoute.page, locationRoute.query]);
 
   const draftScope = member?.id ?? role ?? "guest";
@@ -3151,14 +3727,19 @@ function CinemaApp() {
   useSessionDraft(`request:${draftScope}`, movieRequestText, setMovieRequestText, unlocked && Boolean(searchSessionReady));
   useEffect(() => {
     if (!unlocked) return;
+    forumThreadRequestRef.current += 1;
+    forumReplyRequestRef.current += 1;
+    setForumThreadLoading(false);
+    setForumReplySubmitting(false);
     if (locationRoute.tab === "forum" && locationRoute.threadId) { setForumThread(undefined); void openForumThread(locationRoute.threadId); }
+    if (locationRoute.tab !== "profile" || locationRoute.section !== "usage") resetCreditUsageRequest();
     if (locationRoute.tab === "profile") {
       setMovieRequestOpen(locationRoute.section === "requests"); setNoticeInboxOpen(locationRoute.section === "notices"); setCreditUsageOpen(locationRoute.section === "usage");
       if (locationRoute.section === "requests") openMovieRequestDialog();
       if (locationRoute.section === "notices") openNoticeInbox();
       if (locationRoute.section === "usage") void openOwnCreditUsage();
     } else { setMovieRequestOpen(false); setNoticeInboxOpen(false); setCreditUsageOpen(false); }
-  }, [unlocked, locationRoute.tab, locationRoute.threadId, locationRoute.section]);
+  }, [unlocked, role, member?.id, locationRoute.tab, locationRoute.threadId, locationRoute.section]);
   useEffect(() => {
     if (!unlocked || locationRoute.tab !== "people" || locationRoute.personId) return;
     if (directoryQuery === locationRoute.query) return;
@@ -3167,8 +3748,8 @@ function CinemaApp() {
   }, [directoryQuery, unlocked, locationRoute.tab, locationRoute.personId]);
 
   if (authRestoring) {
-    if (initialRoute.playerAssetKey) {
-      return <PlaybackOpening restoringSession />;
+    if (locationRoute.playerAssetKey) {
+      return <PlaybackOpening restoringSession onCancel={closePlayer} />;
     }
     return (
       <ServiceWakeDialog
@@ -3185,6 +3766,8 @@ function CinemaApp() {
         {serviceWakeDialog}
         <AccessGate
           theme={theme}
+          skin={skin}
+          onSkinChange={setSkin}
           onToggleTheme={() => setTheme((currentTheme) => (currentTheme === "dark" ? "light" : "dark"))}
           onUnlock={(auth, options) => {
             completeAuth(auth);
@@ -3214,6 +3797,11 @@ function CinemaApp() {
         onOpenChange={handleSearchDialogOpenChange}
         onQueryChange={setSearchDraft}
         onSearch={(event) => void runDialogSearch(event)}
+        onRetry={() => {
+          if (!submittedSearch || searchPreviewLoading) return;
+          setSearchSavedAt(0);
+          setSubmittedSearch({ ...submittedSearch });
+        }}
         onSelectResult={openSearchResult}
         onSelectPerson={(nextPersonId) => {
           setSearchOpen(false);
@@ -3234,7 +3822,7 @@ function CinemaApp() {
   );
 
   if (playbackOpening) {
-    return <PlaybackOpening />;
+    return <PlaybackOpening onCancel={closePlayer} />;
   }
 
   if (playback) {
@@ -3244,7 +3832,7 @@ function CinemaApp() {
           playback={playback}
           onClose={closePlayer}
           onPlaybackEnded={closePlayer}
-          onRenewPlayback={() => renewCurrentPlayback(playback.assetKey)}
+          onRenewPlayback={() => renewCurrentPlayback(playback.assetKey, playback.line ?? preferredPlaybackLine)}
         />
         {creditConfirmDialog}
         {searchSurface}
@@ -3260,11 +3848,12 @@ function CinemaApp() {
           void enterAdmittedPlayback(admission, playbackQueue.line, playbackQueue.result, {
             ...playbackQueue.options,
             syncHistory: false
-          });
+          }, playbackQueue.ownership);
         }}
         onCancel={closePlayer}
         onUpdate={(admission) => {
-          setPlaybackQueue((current) => current
+          if (!playbackOwnershipRef.current.adoptTicket(playbackQueue.ownership, admission.ticketId)) return;
+          setPlaybackQueue((current) => current?.ownership === playbackQueue.ownership
             ? { ...current, admission }
             : current);
         }}
@@ -3320,6 +3909,7 @@ function CinemaApp() {
           setCreditUsageOpen(open);
           if (!open && locationRoute.tab === "profile" && locationRoute.section) backTo({ tab: "profile", browseChannel, browseView, query: "" });
           if (!open) {
+            resetCreditUsageRequest();
             setCreditUsageError("");
           }
         }}
@@ -3328,7 +3918,8 @@ function CinemaApp() {
       <PlaybackLineDialog
         choice={playbackLineChoice}
         preferredLine={preferredPlaybackLine}
-        onClose={() => setPlaybackLineChoice(undefined)}
+        onClose={closePlaybackLineDialog}
+        onFreePlayback={() => void openFreePlayback()}
         onDownload={() => void downloadPlaybackLineChoice()}
         onSelect={(line) => void choosePlaybackLine(line)}
       />
@@ -3372,9 +3963,21 @@ function CinemaApp() {
         noticeUnreadCount={noticeUnreadCount}
         showAdmin={showAdmin}
         theme={theme}
+        skin={skin}
+        onSkinChange={setSkin}
         onActiveTabChange={navigateToTab}
-        onLock={lockCinema}
-        onOpenHome={() => openBrowseChannel("recommended")}
+        onLock={() => void signOut()}
+        onOpenHome={() => navigateToTab("home")}
+        onOpenCategories={() => openBrowseChannel("recommended")}
+        home={activeTab === "home" ? <HomeFeed
+          key={member?.id ?? role}
+          workHref={libraryDetailHref}
+          onOpenWork={openLibraryDetail}
+          onBrowse={({ channel, genres }) => {
+            openBrowsePreset(channel, defaultBrowseView(channel), { params: genres?.length ? { genres: genres.join(",") } : {} });
+            window.scrollTo(0, 0);
+          }}
+        /> : null}
         onOpenPeople={peopleEnabled ? () => navigateToTab("people") : undefined}
         onOpenStatistics={() => navigateToTab("statistics")}
         onOpenForum={() => navigateToTab("forum")}
@@ -3394,12 +3997,15 @@ function CinemaApp() {
           <PersonDetail
             person={person}
             works={personWorks}
+            worksLoading={personWorksLoading}
+            worksError={personWorksError}
             loading={personLoading}
             error={personError}
             backLabel="返回片库"
             onBack={closePersonDetail}
             onOpenWork={openWorkFromPerson}
             onRetry={() => void loadPersonDetail(personId)}
+            onRetryWorks={() => void loadPersonWorks(personId)}
           />
         ) : (
           <LibraryTab
@@ -3447,12 +4053,15 @@ function CinemaApp() {
           <PersonDetail
             person={person}
             works={personWorks}
+            worksLoading={personWorksLoading}
+            worksError={personWorksError}
             loading={personLoading}
             error={personError}
             backLabel="返回人物索引"
             onBack={closePersonDetail}
             onOpenWork={openWorkFromPerson}
             onRetry={() => void loadPersonDetail(personId)}
+            onRetryWorks={() => void loadPersonWorks(personId)}
           />
         ) : (
           <PeopleDirectory
@@ -3568,7 +4177,9 @@ function CinemaApp() {
             noticeUnreadCount={noticeUnreadCount}
             showAdmin={showAdmin}
             theme={theme}
-            onLock={lockCinema}
+            skin={skin}
+            onSkinChange={setSkin}
+            onLock={() => void signOut()}
             onOpenAdmin={() => navigateToTab("admin")}
             onOpenCached={() => navigateToTab("cached")}
             onOpenFavorites={() => navigateToTab("favorites")}
@@ -3590,7 +4201,7 @@ function CinemaApp() {
             creditPolicy={creditPolicy}
             currentMemberId={member?.id}
             loadingCached={cachedAssetsLoading}
-            preparingItems={trackedPreparingItems}
+            preparingItems={trackedItems}
             onOpenPlayer={(assetKey, result) => void openPlaybackLineDialog(assetKey, result)}
             onRefreshCached={() => void refreshCachedAssets()}
           />
@@ -3629,7 +4240,7 @@ function CinemaApp() {
             onRefreshLoginAudit={() => void refreshLoginAudit()}
             onRefreshMovieRequests={() => void refreshAdminMovieRequests()}
             onRefreshNotices={() => void refreshAdminNotices()}
-            onCreateNotice={(input) => void createMemberNotice(input)}
+            onCreateNotice={(input) => createMemberNotice(input)}
             onRetryCacheJob={(jobId) => void retryAdminCacheJob(jobId)}
             onDeleteCacheJob={(jobId) => void deleteAdminCacheJob(jobId)}
             onDeleteCachedAsset={(assetKey) => void deleteAdminCachedAsset(assetKey)}

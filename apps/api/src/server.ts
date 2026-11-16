@@ -1,3 +1,4 @@
+import { createPersonCatalogReader } from "./person-catalog-reader.js";
 import { gzipSync } from "node:zlib";
 import { publicIdentityCandidates } from "./public-identity-candidates.js";
 import { createPublicIdentityStore } from "./public-identities.js";
@@ -14,6 +15,7 @@ import path from "node:path";
 import { URL } from "node:url";
 import {
   durationMs,
+  isChildrenBrowseEligible,
   errorLogFields,
   logError,
   logInfo,
@@ -64,7 +66,7 @@ import {
   type SetMemberCreditsRequest,
   type UpdateMovieRequestStatusRequest,
   type UpdateMemberProfileRequest,
-  cacheCreditCost,
+  creditHundredths,
   defaultCreditPolicy,
   invitationCodeFromInput,
   playbackCreditCost,
@@ -81,8 +83,9 @@ import { CacheWorkerTrigger } from "./job-trigger.js";
 import { getNowPlaying } from "./now-playing-source.js";
 import { createSearchSource } from "./search-source.js";
 import { refreshAssetInputFromJob, refreshAssetInputFromResult } from "./cache-source-refresh.js";
-import { applyCors, clearSessionCookie, csrfValid, readCookie, requestOrigin, sessionCookie } from "./auth-http.js";
+import { applyCors, clearSessionCookie, csrfValid, publicAuthRequestAllowed, readCookie, requestOrigin, sessionCookie } from "./auth-http.js";
 import { internalServerErrorPayload } from "./api-error.js";
+import { HttpInputError, readJsonObjectBody } from "./http-input.js";
 import { AliyunOssPocUnavailableError, createAliyunOssPoc } from "./aliyun-oss-poc.js";
 import { AliyunFcPrepare } from "./aliyun-fc-prepare.js";
 import { AliyunOssStorage, type OssMultipartProgress } from "./aliyun-oss-storage.js";
@@ -91,7 +94,7 @@ import {
   OssPreparationCleanupClaimedError,
   type OssPreparationJob
 } from "./oss-preparation-store.js";
-import { createSessionStore, type AuthenticatedSession, type SessionSubject } from "./session-store.js";
+import { createSessionStore, SessionGenerationChangedError, type AuthenticatedSession, type SessionIssuanceTicket, type SessionSubject } from "./session-store.js";
 import { inferVideoCodec, videoCodecForAsset } from "./playback-codec.js";
 import { PlaybackAdmissionQueue, playbackRequiresLocalAdmission } from "./playback-admission.js";
 import { mergePreparedLineAssets } from "./playback-lines.js";
@@ -110,7 +113,8 @@ const memberCollections = new MemberCollectionService(createCollectionDocumentSt
 const websitePeopleEnabled = !["0", "false", "no", "off"].includes(
   (process.env.WWPDW_WEBSITE_PEOPLE_ENABLED ?? "true").toLowerCase()
 );
-const personCatalog = websitePeopleEnabled ? createPersonCatalogStore() : undefined;
+const personCatalogStore = websitePeopleEnabled ? createPersonCatalogStore() : undefined;
+const personCatalog = personCatalogStore ? createPersonCatalogReader(() => personCatalogStore.getState()) : undefined;
 const disabledPersonCatalog = emptyPersonCatalogState(new Date(0).toISOString());
 
 async function readWebsitePersonCatalog() {
@@ -157,7 +161,7 @@ if (searchIndexEnabled) {
     logWarn("api.browse.warmup_failed", errorLogFields(error));
   });
 }
-type BrowseChannel = "recommended" | "movie" | "tv" | "animation";
+type BrowseChannel = "recommended" | "movie" | "tv" | "animation" | "children";
 type BrowseViewId =
   | "lucky"
   | "recent"
@@ -194,15 +198,7 @@ const ossCleanupIdleTtlDays = (() => {
 })();
 const requestIdHeaderName = "x-request-id";
 const terminalJobStatuses: CacheStatus[] = ["ready", "failed"];
-const cacheMinimumCredits = Math.max(1, Math.floor(Number(process.env.MEMBER_CACHE_CREDIT_COST ?? defaultCreditPolicy.cacheCredits)));
-const cacheCreditBytes = Math.max(1, Math.floor(Number(process.env.MEMBER_CACHE_CREDIT_BYTES ?? defaultCreditPolicy.cacheCreditBytes)));
 const playbackReplayFreeHours = Math.max(1, Math.floor(Number(process.env.MEMBER_PLAYBACK_REPLAY_FREE_HOURS ?? defaultCreditPolicy.playbackReplayFreeHours)));
-const internationalPlaybackCreditBytes = Math.max(1, Math.floor(Number(
-  process.env.MEMBER_PLAYBACK_CREDIT_BYTES ?? defaultCreditPolicy.internationalPlaybackCreditBytes
-)));
-const domesticPlaybackCreditBytes = Math.max(1, Math.floor(Number(
-  process.env.MEMBER_DOMESTIC_PLAYBACK_CREDIT_BYTES ?? defaultCreditPolicy.domesticPlaybackCreditBytes
-)));
 const creditBillingEnabled = !["0", "false", "no", "off"].includes(
   (process.env.WWPDW_CREDIT_BILLING_ENABLED ?? "true").toLowerCase()
 );
@@ -526,6 +522,9 @@ async function requireAccess(
   }
 
   context.session = session!;
+  if (request.method === "GET" && context.path === "/api/auth/check") {
+    response.setHeader("Set-Cookie", sessionCookie(readCookie(request)!, session!.idleExpiresAt));
+  }
   if (!["GET", "HEAD", "OPTIONS"].includes(request.method ?? "") && (!requestOrigin(request) || !csrfValid(request, session!.csrfToken))) {
     sendJson(response, 403, { error: "Cross-site request verification failed." });
     return undefined;
@@ -600,11 +599,17 @@ async function sendAuthenticatedSession(
   response: http.ServerResponse,
   statusCode: number,
   identity: AccessIdentity,
-  payload: Record<string, unknown> = {}
+  payload: Record<string, unknown>,
+  ticket: SessionIssuanceTicket
 ) {
   const device = requestDevice(request);
-  const issued = await sessionStore.create(sessionSubject(identity), { ipAddress: requestIp(request), device: device.device, userAgent: device.userAgent });
-  sendJson(response, statusCode, { ...payload, auth: authPayload(identity), csrfToken: issued.csrfToken }, { "Set-Cookie": sessionCookie(issued.cookieValue, issued.record.idleExpiresAt) });
+  try {
+    const issued = await sessionStore.create(sessionSubject(identity), { ipAddress: requestIp(request), device: device.device, userAgent: device.userAgent }, ticket);
+    sendJson(response, statusCode, { ...payload, auth: authPayload(identity), csrfToken: issued.csrfToken }, { "Set-Cookie": sessionCookie(issued.cookieValue, issued.record.idleExpiresAt) });
+  } catch (error) {
+    if (!(error instanceof SessionGenerationChangedError)) throw error;
+    sendJson(response, 401, { error: "登录状态已变化，请重新登录。" });
+  }
 }
 
 function passcodeValidationError(passcode: string) {
@@ -690,13 +695,7 @@ async function recordLoginAudit(request: http.IncomingMessage, identity: AccessI
 }
 
 async function readBody<T>(request: http.IncomingMessage): Promise<T> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of request) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-  }
-
-  const raw = Buffer.concat(chunks).toString("utf8");
-  return raw ? (JSON.parse(raw) as T) : ({} as T);
+  return readJsonObjectBody<T>(request);
 }
 
 function rememberResults(results: SearchResult[]) {
@@ -1668,6 +1667,10 @@ function resultMatchesBrowseChannel(result: SearchResult, channel: BrowseChannel
     return true;
   }
 
+  if (channel === "children") {
+    return isChildrenBrowseEligible(result);
+  }
+
   const text = browseMetadataText(result);
   if (channel === "animation") {
     return /动画|動畫|动漫|動漫|番剧|番劇|anime|animation|animated/.test(text);
@@ -1878,7 +1881,7 @@ async function handleBrowseAssets(url: URL, response: http.ServerResponse, conte
   const requestedPersonId = url.searchParams.get("person")?.trim();
   let personWorkIds: Set<string> | undefined;
   if (requestedPersonId) {
-    const person = getPublicPerson(await readWebsitePersonCatalog(), requestedPersonId);
+    const person = getPublicPerson(await readWebsitePersonCatalog(), publicIdentity("person", requestedPersonId)?.key ?? requestedPersonId);
     personWorkIds = new Set(person?.works.map((work) => work.workId) ?? []);
   }
   const pagedLimitMaximum = channel === "movie" && view === "tspdtRank"
@@ -2157,37 +2160,10 @@ function playbackSizeMissingErrorMessage() {
 
 function creditPolicyPayload(): CreditPolicyResponse {
   return {
+    ...defaultCreditPolicy,
     billingEnabled: creditBillingEnabled,
-    unitSymbol: defaultCreditPolicy.unitSymbol,
-    cacheCredits: creditBillingEnabled ? cacheMinimumCredits : 0,
-    cacheCreditBytes,
-    domesticPlaybackCreditBytes,
-    internationalPlaybackCreditBytes,
     playbackReplayFreeHours
   };
-}
-
-function positiveCreditContentLength(value: unknown) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
-}
-
-function resultCreditContentLength(result: SearchResult) {
-  const matchingVariant = result.variants?.find((variant) => variant.assetKey === result.assetKey)
-    ?? result.variants?.[0];
-  const exactBytes = positiveCreditContentLength(matchingVariant?.metadata?.exactByteSize)
-    ?? positiveCreditContentLength((result.metadata as Record<string, unknown> | undefined)?.exactByteSize);
-  if (exactBytes) {
-    return exactBytes;
-  }
-
-  const approximateSizeGb = positiveCreditContentLength(matchingVariant?.metadata?.approximateSizeGb)
-    ?? positiveCreditContentLength((result.metadata as Record<string, unknown> | undefined)?.approximateSizeGb);
-  return approximateSizeGb ? approximateSizeGb * 1_000_000_000 : undefined;
-}
-
-function resultCacheCreditCost(result: SearchResult) {
-  return cacheCreditCost(resultCreditContentLength(result), creditPolicyPayload());
 }
 
 function previewPayload(input: {
@@ -2203,7 +2179,7 @@ function previewPayload(input: {
   const remaining = input.identity.credits?.remaining;
   const chargeable = creditBillingEnabled && input.identity.role === "member" && !input.freeReason && input.credits > 0;
   const remainingAfter = chargeable && remaining !== undefined
-    ? Math.max(0, remaining - input.credits)
+    ? Math.max(0, creditHundredths(remaining) - creditHundredths(input.credits)) / 100
     : remaining;
 
   return {
@@ -2214,7 +2190,7 @@ function previewPayload(input: {
     credits: chargeable ? input.credits : 0,
     unitSymbol: input.identity.credits?.unitSymbol ?? "🍀",
     chargeable,
-    canAfford: !chargeable || remaining === undefined || remaining >= input.credits,
+    canAfford: !chargeable || remaining === undefined || creditHundredths(remaining) >= creditHundredths(input.credits),
     remaining,
     remainingAfter,
     freeReason: input.identity.role === "admin"
@@ -2280,7 +2256,7 @@ async function handleCreditPreview(
       assetKey,
       title: candidate.title,
       line,
-      credits: resultCacheCreditCost(candidate),
+      credits: 0,
       identity: usage?.code
         ? { ...identity, credits: usage.code.credits }
         : identity,
@@ -2325,31 +2301,22 @@ async function handleCreditPreview(
     return;
   }
 
-  const usage = await memberCreditUsage(identity, 200);
-  const now = Date.now();
-  const recentPlayback = usage?.entries.find((entry) => {
-    if (
-      entry.reason !== "playback_stream"
-      || entry.assetKey !== assetKey
-      || (entry.line && entry.line !== line)
-    ) {
-      return false;
-    }
-
-    const chargedAt = new Date(entry.chargedAt).getTime();
-    return Number.isFinite(chargedAt) && now - chargedAt <= playbackReplayFreeHours * 60 * 60 * 1000;
-  });
+  const playbackState = identity.role === "member" && identity.memberId
+    ? await accessStore.getMemberPlaybackCreditState(identity.memberId, {
+      assetKey,
+      line,
+      windowHours: playbackReplayFreeHours
+    })
+    : undefined;
   const preview = previewPayload({
     action: "playback",
     assetKey,
     title: asset.title,
     line,
     credits: playbackCredits ?? 0,
-    identity: usage?.code
-      ? { ...identity, credits: usage.code.credits }
-      : identity,
-    freeReason: recentPlayback ? "playback_replay" : undefined,
-    windowExpiresAt: recentPlayback?.windowExpiresAt
+    identity: playbackState ? { ...identity, credits: playbackState.credits } : identity,
+    freeReason: playbackState?.replay ? "playback_replay" : undefined,
+    windowExpiresAt: playbackState?.windowExpiresAt
   });
 
   logInfo("api.credit.preview", {
@@ -2393,7 +2360,6 @@ async function handleEnsureCache(
 
   const result = await refreshResultBeforeCache(candidate, context);
   const line = requestPlaybackLine(body.line);
-  const cacheCredits = resultCacheCreditCost(result);
 
   if (line === "domestic") {
     if (!aliyunFcPrepare.enabled || !aliyunOssStorage.enabled) {
@@ -2409,34 +2375,6 @@ async function handleEnsureCache(
 
     const existing = await syncedOssJobByAssetKey(result.assetKey);
     const readyHit = existing?.status === "ready";
-    const activeHit = Boolean(existing && ["queued", "running", "cancelling"].includes(existing.status));
-    const shouldChargeMember = creditBillingEnabled &&
-      identity.role === "member" &&
-      Boolean(identity.memberId) &&
-      !readyHit &&
-      !activeHit;
-    const charge = shouldChargeMember
-      ? await accessStore.chargeMemberCredits(identity.memberId!, {
-        credits: cacheCredits,
-        assetKey: result.assetKey,
-        title: result.title,
-        requestId: context.requestId
-      })
-      : undefined;
-
-    if (shouldChargeMember && !charge) {
-      sendJson(response, 403, { error: "This member pass is no longer available." });
-      return;
-    }
-    if (charge && !charge.ok) {
-      sendJson(response, 429, {
-        error: creditLimitErrorMessage(),
-        reason: charge.reason,
-        credits: charge.code.credits
-      });
-      return;
-    }
-
     const output = await ensureOssPreparationForResult(result, context);
     const publicJob = ossJobToCacheJob(output.job);
     const publicAsset = ossJobToCacheAsset(output.job);
@@ -2448,7 +2386,6 @@ async function handleEnsureCache(
       assetStatus: publicAsset.status,
       jobStatus: publicJob.status,
       readyHit,
-      chargedCredits: charge?.ok ? charge.charge.credits : 0,
       memberId: identity.memberId,
       durationMs: durationMs(startedAt)
     });
@@ -2459,57 +2396,13 @@ async function handleEnsureCache(
       trigger: {
         status: output.created ? "started" : "skipped",
         message: output.created ? "国内线路准备任务已启动。" : "国内线路已有准备任务。"
-      },
-      charge: charge?.ok ? charge.charge : undefined,
-      memberCredits: charge?.ok ? charge.code.credits : undefined
+      }
     });
     return;
   }
 
   const existingAsset = await store.getAsset(result.assetKey, { fresh: true });
-  const existingJob = existingAsset?.jobId ? await store.getJob(existingAsset.jobId) : undefined;
   const readyHit = isFreshReady(existingAsset);
-  const activeAssetJobHit = Boolean(existingAsset && existingJob && !terminalJobStatuses.includes(existingJob.status));
-  const shouldChargeMember = creditBillingEnabled &&
-    identity.role === "member" &&
-    Boolean(identity.memberId) &&
-    !readyHit &&
-    !activeAssetJobHit;
-  const charge = shouldChargeMember
-    ? await accessStore.chargeMemberCredits(identity.memberId!, {
-      credits: cacheCredits,
-      assetKey: result.assetKey,
-      title: result.title,
-      requestId: context.requestId
-    })
-    : undefined;
-
-  if (shouldChargeMember && !charge) {
-    logWarn("api.cache.credit_member_not_found", {
-      requestId: context.requestId,
-      memberId: identity.memberId,
-      assetKey: result.assetKey,
-      durationMs: durationMs(startedAt)
-    });
-    sendJson(response, 403, { error: "This member pass is no longer available." });
-    return;
-  }
-
-  if (charge && !charge.ok) {
-    logWarn("api.cache.credit_denied", {
-      requestId: context.requestId,
-      memberId: identity.memberId,
-      assetKey: result.assetKey,
-      reason: charge.reason,
-      durationMs: durationMs(startedAt)
-    });
-    sendJson(response, 429, {
-      error: creditLimitErrorMessage(),
-      reason: charge.reason,
-      credits: charge.code.credits
-    });
-    return;
-  }
 
   const activeJobsBefore = await store.listActiveJobs(1);
   const output = await store.ensureCache(result);
@@ -2518,12 +2411,22 @@ async function handleEnsureCache(
   output.job.requestId ??= context.requestId;
   output.job.lastRequestId = context.requestId;
   output.job.lastRequestedAt = requestedAt;
-  await store.saveJob(output.job);
+  if (!await store.saveJobForAttempt(output.job)) {
+    const currentAsset = await store.getAsset(result.assetKey, { fresh: true });
+    const currentJob = currentAsset?.jobId ? await store.getJob(currentAsset.jobId) : undefined;
+    if (currentAsset && currentJob && currentAsset.jobId === currentJob.id && currentAsset.attemptId === currentJob.attemptId) {
+      output.asset = currentAsset;
+      output.job = currentJob;
+    }
+  }
   if (identity.role === "member" && identity.memberId) {
-    output.asset.requestedByMemberId ??= identity.memberId;
-    output.asset.requestedByMemberName ??= identity.memberName;
-    output.asset.lastRequestedAt = requestedAt;
-    await store.saveAsset(output.asset);
+    const updatedAsset = await store.updateAssetForJob(output.job, current => ({
+      ...current,
+      requestedByMemberId: current.requestedByMemberId ?? identity.memberId,
+      requestedByMemberName: current.requestedByMemberName ?? identity.memberName,
+      lastRequestedAt: requestedAt
+    }));
+    if (updatedAsset) output.asset = updatedAsset;
   }
   const shouldStartWorker = !terminalJobStatuses.includes(output.job.status) && activeJobsBefore.length === 0;
   const trigger = shouldStartWorker
@@ -2543,7 +2446,6 @@ async function handleEnsureCache(
     assetStatus: output.asset.status,
     jobStatus: output.job.status,
     readyHit,
-    chargedCredits: charge?.ok ? charge.charge.credits : 0,
     memberId: identity.memberId,
     activeJobsBefore: activeJobsBefore.length,
     triggerStatus: trigger.status,
@@ -2555,9 +2457,7 @@ async function handleEnsureCache(
     asset: { ...output.asset, line },
     job: { ...await preparationQueueJob(output.job), line },
     line,
-    trigger,
-    charge: charge?.ok ? charge.charge : undefined,
-    memberCredits: charge?.ok ? charge.code.credits : undefined
+    trigger
   });
 }
 
@@ -2731,7 +2631,7 @@ function requestOffset(url: URL) {
 
 function requestBrowseChannel(url: URL): BrowseChannel {
   const value = url.searchParams.get("channel");
-  return value === "movie" || value === "tv" || value === "animation" ? value : "recommended";
+  return value === "movie" || value === "tv" || value === "animation" || value === "children" ? value : "recommended";
 }
 
 async function handleStatus(jobId: string, response: http.ServerResponse, context: RequestContext) {
@@ -2832,6 +2732,7 @@ async function handlePlayback(
       sendJson(response, 409, { error: playbackSizeMissingErrorMessage() });
       return;
     }
+    const signed = aliyunOssStorage.createSignedUrl(job.objectKey);
     const chargeResult = shouldChargeMember
       ? await accessStore.chargeMemberPlayback(identity.memberId!, {
         credits: playbackCredits!,
@@ -2854,7 +2755,6 @@ async function handlePlayback(
       });
       return;
     }
-    const signed = aliyunOssStorage.createSignedUrl(job.objectKey);
     const videoCodec = await playbackVideoCodec(assetKey).catch(() => undefined);
     logInfo("api.playback.ready", {
       requestId: context.requestId,
@@ -2915,6 +2815,20 @@ async function handlePlayback(
     return;
   }
 
+  // Resolve the media URL before recording a charge: readiness can change or
+  // URL signing/storage can fail after the initial asset lookup.
+  const playback = await store.getPlayback(assetKey);
+
+  if (!playback) {
+    logWarn("api.playback.not_ready", {
+      requestId: context.requestId,
+      assetKey,
+      durationMs: durationMs(startedAt)
+    });
+    sendJson(response, 409, { error: "Asset is not ready for playback." });
+    return;
+  }
+
   const chargeResult = shouldChargeMember
     ? await accessStore.chargeMemberPlayback(identity.memberId!, {
       credits: playbackCredits!,
@@ -2951,18 +2865,6 @@ async function handlePlayback(
       reason: chargeResult.reason,
       credits: chargeResult.code.credits
     });
-    return;
-  }
-
-  const playback = await store.getPlayback(assetKey);
-
-  if (!playback) {
-    logWarn("api.playback.not_ready", {
-      requestId: context.requestId,
-      assetKey,
-      durationMs: durationMs(startedAt)
-    });
-    sendJson(response, 409, { error: "Asset is not ready for playback." });
     return;
   }
 
@@ -3645,7 +3547,12 @@ async function handleRegisterMember(
   }
 
   const identity = memberIdentityFromCode(result.code);
-  await sessionStore.revokeSubject(sessionSubject(identity), undefined, "passcode_reset");
+  const ticket = await sessionStore.revokeSubject(sessionSubject(identity), undefined, "passcode_reset");
+  const verified = await accessStore.findMemberByCode(passcode, { recordUsage: false });
+  if (!verified || verified.memberId !== identity.memberId) {
+    sendJson(response, 401, { error: "登录状态已变化，请重新登录。" });
+    return;
+  }
   await recordLoginAudit(request, identity, context);
   logInfo("api.auth.register", {
     requestId: context.requestId,
@@ -3654,7 +3561,7 @@ async function handleRegisterMember(
     remainingCredits: result.code.credits.remaining,
     durationMs: durationMs(startedAt)
   });
-  await sendAuthenticatedSession(request, response, 201, identity, { code: result.code });
+  await sendAuthenticatedSession(request, response, 201, verified, { code: result.code }, ticket);
 }
 
 async function handleUpdateMemberProfile(
@@ -3711,20 +3618,32 @@ async function handleUpdateMemberProfile(
     durationMs: durationMs(startedAt)
   });
   if (newPasscode) await sessionStore.revokeSubject(sessionSubject(identity), context.session?.id, "passcode_changed");
-  await sendAuthenticatedSession(request, response, 200, identity, { code: result.code });
+  sendJson(response, 200, {
+    code: result.code,
+    auth: authPayload(memberIdentityFromCode(result.code)),
+    csrfToken: context.session!.csrfToken
+  });
 }
 
 async function handleLogin(request: http.IncomingMessage, response: http.ServerResponse, context: RequestContext) {
   const body = await readBody<{ passcode?: string }>(request);
   const passcode = body.passcode?.trim() ?? "";
-  const identity = isAdminKey(passcode) ? { role: "admin" as const } : await accessStore.findMemberByCode(passcode);
+  const identity = isAdminKey(passcode) ? { role: "admin" as const } : await accessStore.findMemberByCode(passcode, { recordUsage: false });
   if (!identity) {
     logWarn("api.auth.login_denied", { requestId: context.requestId });
     sendJson(response, 401, { error: "Access key did not match." });
     return;
   }
-  await recordLoginAudit(request, identity, context);
-  await sendAuthenticatedSession(request, response, 200, identity);
+  const ticket = await sessionStore.captureSubjectGeneration(sessionSubject(identity));
+  // Recheck after taking the durable issuance ticket: a reset may have landed
+  // between the first credential read and the generation read.
+  const verified = identity.role === "admin" ? identity : await accessStore.findMemberByCode(passcode, { recordUsage: false });
+  if (!verified || verified.memberId !== identity.memberId) {
+    sendJson(response, 401, { error: "Access key did not match." });
+    return;
+  }
+  await recordLoginAudit(request, verified, context);
+  await sendAuthenticatedSession(request, response, 200, verified, {}, ticket);
 }
 
 async function handleChangeMemberPasscode(
@@ -3772,7 +3691,11 @@ async function handleChangeMemberPasscode(
     durationMs: durationMs(startedAt)
   });
   await sessionStore.revokeSubject(sessionSubject(identity), context.session?.id, "passcode_changed");
-  await sendAuthenticatedSession(request, response, 200, identity, { code: result.code });
+  sendJson(response, 200, {
+    code: result.code,
+    auth: authPayload(memberIdentityFromCode(result.code)),
+    csrfToken: context.session!.csrfToken
+  });
 }
 
 async function handleResetMemberPasscode(
@@ -3808,13 +3731,19 @@ async function handleResetMemberPasscode(
   }
 
   const identity = memberIdentityFromCode(result.code);
+  const ticket = await sessionStore.revokeSubject(sessionSubject(identity), undefined, "passcode_reset");
+  const verified = await accessStore.findMemberByCode(newPasscode, { recordUsage: false });
+  if (!verified || verified.memberId !== identity.memberId) {
+    sendJson(response, 401, { error: "登录状态已变化，请重新登录。" });
+    return;
+  }
   await recordLoginAudit(request, identity, context);
   logInfo("api.auth.passcode_reset", {
     requestId: context.requestId,
     memberId: result.code.id,
     durationMs: durationMs(startedAt)
   });
-  await sendAuthenticatedSession(request, response, 200, identity, { code: result.code });
+  await sendAuthenticatedSession(request, response, 200, verified, { code: result.code }, ticket);
 }
 
 function creditUsagePayload(usage: MemberCreditUsageList): MemberCreditUsageResponse {
@@ -4973,7 +4902,15 @@ async function handleDeleteMemberCode(
 async function handleRequest(request: http.IncomingMessage, response: http.ServerResponse) {
   const startedAt = Date.now();
   const requestId = requestIdFromHeader(request);
-  const url = new URL(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`);
+  response.setHeader(requestIdHeaderName, requestId);
+  let url;
+  try {
+    url = new URL(request.url ?? "/", "http://localhost");
+    decodeURIComponent(url.pathname);
+  } catch {
+    sendJson(response, 400, { error: "Request URL is invalid.", requestId });
+    return;
+  }
   const pathname = url.pathname;
   const context: RequestContext = {
     requestId,
@@ -4981,7 +4918,6 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
     path: pathname,
     startedAt
   };
-  response.setHeader(requestIdHeaderName, requestId);
   const corsAllowed = applyCors(request, response);
 
   try {
@@ -5011,6 +4947,11 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
           queueEnabled: capacity.enabled
         }
       });
+      return;
+    }
+
+    if (request.method === "POST" && ["/api/auth/login", "/api/auth/register", "/api/auth/reset-passcode"].includes(pathname) && !publicAuthRequestAllowed(request)) {
+      sendJson(response, 403, { error: "Origin is not allowed." });
       return;
     }
 
@@ -5469,8 +5410,7 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
     const personMatch = pathname.match(/^\/api\/people\/([^/]+)$/);
     if (request.method === "GET" && personMatch) {
       const state = await readWebsitePersonCatalog();
-      const visibleWorkIds = websitePeopleEnabled ? await visiblePersonWorkIds() : undefined;
-      const person = getPublicPerson(state, publicIdentity("person", decodeURIComponent(personMatch[1]))?.key ?? decodeURIComponent(personMatch[1]), { visibleWorkIds });
+      const person = getPublicPerson(state, publicIdentity("person", decodeURIComponent(personMatch[1]))?.key ?? decodeURIComponent(personMatch[1]), { visibleWorkIds: websitePeopleEnabled ? await visiblePersonWorkIds() : undefined });
       if (!person) {
         sendJson(response, 404, { error: "Person was not found." });
         return;
@@ -5567,7 +5507,11 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
     }
 
     const playbackMatch = pathname.match(/^\/api\/playback\/([^/]+)$/);
-    if (request.method === "GET" && playbackMatch) {
+    if (playbackMatch) {
+      if (request.method !== "POST") {
+        sendJson(response, 405, { error: "Playback access requires POST." }, { Allow: "POST" });
+        return;
+      }
       await handlePlayback(
         decodeURIComponent(playbackMatch[1]),
         url.searchParams.get("admission"),
@@ -5634,6 +5578,10 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
 
     sendJson(response, 404, { error: "Route was not found." });
   } catch (error) {
+    if (error instanceof HttpInputError) {
+      sendJson(response, error.status, { error: error.message, requestId }, error.status === 413 ? { Connection: "close" } : {});
+      return;
+    }
     logError("api.request.error", {
       requestId,
       method: context.method,

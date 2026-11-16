@@ -91,22 +91,14 @@ The API still uses `x-wwpdw-access-key` internally.
 Default pass allowance settings:
 
 - `MEMBER_DEFAULT_CREDITS=200`
-- `MEMBER_CACHE_CREDIT_COST=2`
-- `MEMBER_CACHE_CREDIT_BYTES=2000000000`
-- `MEMBER_DOMESTIC_PLAYBACK_CREDIT_BYTES=200000000`
 - `MEMBER_PLAYBACK_REPLAY_FREE_HOURS=168`
-- `MEMBER_PLAYBACK_CREDIT_BYTES=100000000`
 
-Search, cache hits, and joining an already-running cache job are free. Creating
-a new cache job spends the greater of `MEMBER_CACHE_CREDIT_COST` and
-`ceil(contentLength / MEMBER_CACHE_CREDIT_BYTES)` 🍀. Domestic playback spends
-`ceil(contentLength / MEMBER_DOMESTIC_PLAYBACK_CREDIT_BYTES)` 🍀; international
-playback spends `ceil(contentLength / MEMBER_PLAYBACK_CREDIT_BYTES)` 🍀. The
-same member can replay the same asset on the same line within
-`MEMBER_PLAYBACK_REPLAY_FREE_HOURS` without another playback charge. Admin keys
-bypass member allowance checks. A
-member request that exceeds the remaining balance returns HTTP 429 before it
-creates a cache job or issues a playback URL.
+Search, preparation, Notion playback, and original-file downloads are free.
+Both paid lines charge one credit per decimal GB, rounded to two decimal places.
+The same member can replay the same asset on the same line within
+`MEMBER_PLAYBACK_REPLAY_FREE_HOURS` without another charge. Admin keys bypass
+member allowance checks. A paid playback request that exceeds the remaining
+balance returns HTTP 429 before issuing a playback URL.
 
 Member passes do not currently expire by date. Existing stored `expiresAt`
 values are retained for backward compatibility, but `revokedAt` is the only

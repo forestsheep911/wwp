@@ -9,20 +9,23 @@ export function serviceWakeProbeEnabled({ unlocked }: { unlocked: boolean }) {
 }
 
 function readWarmUntilFromStorage() {
-  if (typeof sessionStorage === "undefined") {
+  try {
+    if (typeof sessionStorage === "undefined") return 0;
+    const parsed = Number(sessionStorage.getItem(serviceWakeWarmStorageKey));
+    return Number.isFinite(parsed) ? parsed : 0;
+  } catch {
     return 0;
   }
-
-  const parsed = Number(sessionStorage.getItem(serviceWakeWarmStorageKey));
-  return Number.isFinite(parsed) ? parsed : 0;
 }
 
 function writeWarmUntilToStorage(warmUntilMs: number) {
-  if (typeof sessionStorage === "undefined") {
-    return;
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      sessionStorage.setItem(serviceWakeWarmStorageKey, String(warmUntilMs));
+    }
+  } catch {
+    // This tab still retains the warm deadline in memory.
   }
-
-  sessionStorage.setItem(serviceWakeWarmStorageKey, String(warmUntilMs));
 }
 
 export function serviceWakeWarmUntil(nowMs: number, ttlMs = serviceWakeWarmTtlMs) {
@@ -67,13 +70,17 @@ export function startSharedServiceWakeProbe(runProbe: () => Promise<boolean>, no
     return undefined;
   }
 
-  sharedWakeProbe ??= runProbe()
+  sharedWakeProbe ??= Promise.resolve()
+    .then(runProbe)
     .then((ok) => {
       if (ok) {
         markServiceWakeWarm();
       }
       return ok;
     })
+    // The wake dialog is optional. A failed health probe must also settle its
+    // callers' finally chains instead of creating an unhandled rejection.
+    .catch(() => false)
     .finally(() => {
       sharedWakeProbe = undefined;
     });

@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
 import { createAccessStore } from "./access-store.js";
 
-test("legacy member balances, invitations, and usage are displayed in the current credit scale", async () => {
+test("legacy member balances, invitations, and usage are displayed in the current credit scale", async (t) => {
   const localDataDir = await mkdtemp(path.join(os.tmpdir(), "wwp-access-credit-scale-"));
+  t.after(() => rm(localDataDir, { recursive: true, force: true }));
   await mkdir(localDataDir, { recursive: true });
   await writeFile(
     path.join(localDataDir, "access-state.json"),
@@ -24,7 +25,7 @@ test("legacy member balances, invitations, and usage are displayed in the curren
           usage: [
             {
               id: "usage_legacy",
-              at: "2026-07-01T01:00:00.000Z",
+              at: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
               credits: 2,
               reason: "playback_stream",
               assetKey: "asset-1",
@@ -64,8 +65,9 @@ test("legacy member balances, invitations, and usage are displayed in the curren
     assert.equal(usage?.entries[0]?.credits, 20);
     assert.equal(invitations[0]?.credits?.remaining, 70);
   } finally {
-    process.env.CACHE_BACKEND = previousBackend;
-    process.env.WWPDW_LOCAL_DATA_DIR = previousLocalDataDir;
-    process.env.MEMBER_DEFAULT_CREDITS = previousDefaultCredits;
+    for (const [key, value] of Object.entries({CACHE_BACKEND: previousBackend, WWPDW_LOCAL_DATA_DIR: previousLocalDataDir, MEMBER_DEFAULT_CREDITS: previousDefaultCredits})) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
   }
 });

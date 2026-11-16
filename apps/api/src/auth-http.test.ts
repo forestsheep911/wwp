@@ -1,7 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type http from "node:http";
 
-import { allowedOrigins, clearSessionCookie, sessionCookie } from "./auth-http.js";
+import { allowedOrigins, clearSessionCookie, publicAuthRequestAllowed, readCookie, sessionCookie } from "./auth-http.js";
+
+test("session cookies decode once and ignore corrupt percent encodings", () => {
+  const read = (cookie?: string) => readCookie({ headers: { cookie } } as http.IncomingMessage);
+  assert.equal(read("other=1; wwpdw_session=abc%2Fdef%2520; more=2"), "abc/def%20");
+  assert.equal(read("wwpdw_session_extra=abc"), undefined);
+  assert.equal(read(), undefined);
+  assert.equal(read("wwpdw_session="), "");
+  for (const value of ["%", "%GG", "%E0%A4%A", "%FF"]) {
+    assert.equal(read(`wwpdw_session=${value}`), undefined);
+  }
+});
 
 test("only configured web origins are accepted for credentialed browser access", () => {
   const origins = allowedOrigins("https://family.example, https://second.example/");
@@ -36,4 +48,19 @@ test("development session cookie works on local HTTP origins", () => {
   } finally {
     process.env.NODE_ENV = prior;
   }
+});
+
+test("public authentication distinguishes configured browser origins from CLI and cross-site requests", () => {
+  const origins = allowedOrigins("https://web.example,http://localhost:43187,http://127.0.0.1:43187");
+  const allowed = (headers: http.IncomingHttpHeaders) => publicAuthRequestAllowed({ headers } as http.IncomingMessage, origins);
+  assert.equal(allowed({ origin: "https://web.example", "sec-fetch-site": "cross-site" }), true);
+  assert.equal(allowed({ origin: "http://localhost:43187", "sec-fetch-site": "same-origin" }), true);
+  assert.equal(allowed({ origin: "http://127.0.0.1:43187", "sec-fetch-site": "same-origin" }), true);
+  assert.equal(allowed({}), true);
+  assert.equal(allowed({ "sec-fetch-site": "same-origin" }), true);
+  for (const headers of [
+    { origin: "https://attacker.example", "sec-fetch-site": "same-origin" },
+    { origin: "null" }, { origin: "" }, { "sec-fetch-site": "cross-site" },
+    { "sec-fetch-site": "invalid" }, { "sec-fetch-site": "same-origin, cross-site" }
+  ]) assert.equal(allowed(headers), false);
 });

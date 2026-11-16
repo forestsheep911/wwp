@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { assetOwnedByJob, cacheJobAttemptKey, CacheJobOwnershipError, maySaveJobAttempt, ownedAssetUpdate, playedAssetUpdate, type CacheAssetOwner } from "./job-ownership.js";
 import {
   existsSync,
   mkdirSync
@@ -468,6 +469,7 @@ export class FilesystemCacheStore implements CacheStore {
         source: result.source,
         status: "queued",
         jobId: job.id,
+        attemptId: job.attemptId,
         lastRequestedAt: job.createdAt
       };
       state.jobs[job.id] = job;
@@ -501,6 +503,7 @@ export class FilesystemCacheStore implements CacheStore {
       const refreshedTrace = refreshedResult ? sourceTraceFromResult(refreshedResult) : undefined;
       const nextJob: CacheJob = {
         ...job,
+        attemptId: randomUUID(),
         title: refreshedResult?.title ?? job.title,
         source: refreshedResult?.source ?? job.source,
         sourceUrl: refreshedResult?.sourceUrl ?? job.sourceUrl,
@@ -523,6 +526,7 @@ export class FilesystemCacheStore implements CacheStore {
         source: nextJob.source,
         status: "queued",
         jobId: nextJob.id,
+        attemptId: nextJob.attemptId,
         lastRequestedAt: now
       };
       state.jobs[nextJob.id] = nextJob;
@@ -538,7 +542,6 @@ export class FilesystemCacheStore implements CacheStore {
       const assetKey = input.assetKey ?? job?.assetKey;
       const asset = assetKey ? state.assets[assetKey] : undefined;
       const jobId = input.jobId ?? asset?.jobId;
-      mediaPath = asset?.playbackUrl ? this.absolutePathFromUrl(asset.playbackUrl) : undefined;
       const output: DeleteCacheEntryResult = {
         assetKey,
         jobId,
@@ -548,6 +551,7 @@ export class FilesystemCacheStore implements CacheStore {
         errors: []
       };
       if (assetKey && asset && (!input.jobId || asset.jobId === input.jobId)) {
+        mediaPath = asset.playbackUrl ? this.absolutePathFromUrl(asset.playbackUrl) : undefined;
         delete state.assets[assetKey];
         output.deletedAsset = true;
       }
@@ -576,100 +580,142 @@ export class FilesystemCacheStore implements CacheStore {
     this.updateState((state) => { state.assets[asset.assetKey] = asset; });
   }
 
+  async saveJobForAttempt(job: CacheJob) {
+    return this.updateState((state) => {
+      if (!maySaveJobAttempt(state.jobs[job.id], job, state.assets[job.assetKey])) return false;
+      state.jobs[job.id] = job;
+      return true;
+    });
+  }
+
+  async updateAssetForJob(job: CacheAssetOwner, update: (asset: CacheAsset) => CacheAsset | undefined) {
+    return this.updateState((state) => {
+      const next = ownedAssetUpdate(state.assets[job.assetKey], job, update);
+      if (next) state.assets[job.assetKey] = next;
+      return next;
+    });
+  }
+
   async finalizeReadyAsset(job: CacheJob) {
+    if (!assetOwnedByJob(await this.getAsset(job.assetKey), job)) throw new CacheJobOwnershipError();
     const sourceUrl = job.resolve?.url ?? job.sourceUrl;
     if (!sourceUrl) throw new Error("Resolved media URL is missing.");
 
     const directoryName = assetDirectoryName(job.assetKey);
     const extension = mediaExtension(sourceUrl);
-    const relativePath = path.posix.join("media", directoryName, `cached${extension}`);
+    const attemptKey = cacheJobAttemptKey(job);
+    const materializationId = randomUUID();
+    const relativePath = path.posix.join("media", directoryName, attemptKey, materializationId, `cached${extension}`);
+    const playbackUrl = `${filesystemPrefix}${relativePath}`;
     const finalPath = path.join(this.root, ...relativePath.split("/"));
-    const partialPath = path.join(this.tempRoot, `${directoryName}${extension}.partial`);
+    const partialPath = path.join(this.tempRoot, `${directoryName}-${attemptKey}-${materializationId}${extension}.partial`);
     const identityPath = `${partialPath}.source.json`;
-    await mkdir(path.dirname(finalPath), { recursive: true });
-    await mkdir(this.tempRoot, { recursive: true });
-
-    const identity = sourceIdentity(sourceUrl);
-    let existingIdentity: string | undefined;
+    const cleanupOutput = () => this.discardUnreferencedMedia(job.assetKey, playbackUrl, [partialPath, identityPath, path.dirname(finalPath)]);
     try {
-      existingIdentity = JSON.parse(await readFile(identityPath, "utf8")).identity;
-    } catch {
-      existingIdentity = undefined;
-    }
-    if (existingIdentity !== identity) {
-      await rm(partialPath, { force: true });
-      await writeFile(identityPath, `${JSON.stringify({ identity })}\n`, "utf8");
-    }
+      await mkdir(path.dirname(finalPath), { recursive: true });
+      await mkdir(this.tempRoot, { recursive: true });
 
-    const download = await this.downloadToPartial(job, sourceUrl, partialPath);
-    await rm(finalPath, { force: true });
-    await rename(partialPath, finalPath);
-    await rm(identityPath, { force: true });
+      const identity = sourceIdentity(sourceUrl);
+      let existingIdentity: string | undefined;
+      try {
+        existingIdentity = JSON.parse(await readFile(identityPath, "utf8")).identity;
+      } catch {
+        existingIdentity = undefined;
+      }
+      if (existingIdentity !== identity) {
+        await rm(partialPath, { force: true });
+        await writeFile(identityPath, `${JSON.stringify({ identity })}\n`, "utf8");
+      }
 
-    job.status = "processing";
-    job.progress = Math.max(job.progress, 94);
-    job.message = "正在检查播放状态。";
-    job.updatedAt = new Date().toISOString();
-    await this.saveJob(job);
+      const download = await this.downloadWithResume(job, sourceUrl, partialPath);
+      await rename(partialPath, finalPath);
+      await rm(identityPath, { force: true });
 
-    const handle = await open(finalPath, "r");
-    const probeLength = Math.min(download.bytes, probeBytes());
-    const probe = Buffer.alloc(probeLength);
-    let fingerprint: string;
-    try {
-      await handle.read(probe, 0, probeLength, 0);
-      const fingerprintBytes = Math.min(download.bytes, 1024 * 1024);
-      const first = probe.subarray(0, Math.min(probe.length, fingerprintBytes));
-      const last = Buffer.alloc(fingerprintBytes);
-      await handle.read(last, 0, last.length, Math.max(0, download.bytes - last.length));
-      fingerprint = createHash("sha256")
-        .update(String(download.bytes))
-        .update(first)
-        .update(last)
-        .digest("hex");
-    } finally {
-      await handle.close();
-    }
-    const contentType = contentTypeFor(sourceUrl, download.contentType);
-    const durationSeconds = await probeDurationSeconds(finalPath);
-    if (this.hlsPlaybackEnabled) {
-      job.progress = Math.max(job.progress, 96);
-      job.message = "正在生成流畅播放分段。";
+      job.status = "processing";
+      job.progress = Math.max(job.progress, 94);
+      job.message = "正在检查播放状态。";
       job.updatedAt = new Date().toISOString();
-      await this.saveJob(job);
-      await this.hlsPlaybackBuilder(finalPath, path.join(path.dirname(finalPath), "hls"));
+      if (!await this.saveJobForAttempt(job)) {
+        throw new CacheJobOwnershipError();
+      }
+
+      const handle = await open(finalPath, "r");
+      const probeLength = Math.min(download.bytes, probeBytes());
+      const probe = Buffer.alloc(probeLength);
+      let fingerprint: string;
+      try {
+        await handle.read(probe, 0, probeLength, 0);
+        const fingerprintBytes = Math.min(download.bytes, 1024 * 1024);
+        const first = probe.subarray(0, Math.min(probe.length, fingerprintBytes));
+        const last = Buffer.alloc(fingerprintBytes);
+        await handle.read(last, 0, last.length, Math.max(0, download.bytes - last.length));
+        fingerprint = createHash("sha256")
+          .update(String(download.bytes))
+          .update(first)
+          .update(last)
+          .digest("hex");
+      } finally {
+        await handle.close();
+      }
+      const contentType = contentTypeFor(sourceUrl, download.contentType);
+      const durationSeconds = await probeDurationSeconds(finalPath);
+      if (this.hlsPlaybackEnabled) {
+        job.progress = Math.max(job.progress, 96);
+        job.message = "正在生成流畅播放分段。";
+        job.updatedAt = new Date().toISOString();
+        if (!await this.saveJobForAttempt(job)) {
+          throw new CacheJobOwnershipError();
+        }
+        await this.hlsPlaybackBuilder(finalPath, path.join(path.dirname(finalPath), "hls"));
+      }
+      const media: MediaDiagnostics = {
+        checkedAt: new Date().toISOString(),
+        contentType,
+        contentLength: download.bytes,
+        durationSeconds,
+        fingerprint,
+        blobName: relativePath,
+        rangeSupported: true,
+        sourceContentType: download.contentType,
+        sourceContentLength: download.expectedBytes,
+        sourceAcceptRanges: download.sourceAcceptRanges,
+        mp4: inspectMp4(probe, contentType, finalPath)
+      };
+      const cachedAt = new Date();
+      const asset: CacheAsset = {
+        assetKey: job.assetKey,
+        title: job.title,
+        source: job.source,
+        status: "ready",
+        jobId: job.id,
+        attemptId: job.attemptId,
+        playbackUrl,
+        expiresAt: addDays(cachedAt, cacheAssetIdleTtlDays()).toISOString(),
+        cachedAt: cachedAt.toISOString(),
+        lastRequestedAt: job.createdAt,
+        media
+      };
+      const published = await this.updateAssetForJob(job, (current) => current.status === "ready" ? current : ({
+        ...asset,
+        lastRequestedAt: current.lastRequestedAt,
+        requestedByMemberId: current.requestedByMemberId,
+        requestedByMemberName: current.requestedByMemberName
+      }));
+      if (!published) {
+        throw new CacheJobOwnershipError();
+      }
+      if (published.playbackUrl !== playbackUrl) await cleanupOutput();
+      return published;
+    } catch (error) {
+      // After an ambiguous storage failure, retain output if it was actually published.
+      await cleanupOutput().catch(() => undefined);
+      throw error;
     }
-    const media: MediaDiagnostics = {
-      checkedAt: new Date().toISOString(),
-      contentType,
-      contentLength: download.bytes,
-      durationSeconds,
-      fingerprint,
-      blobName: relativePath,
-      rangeSupported: true,
-      sourceContentType: download.contentType,
-      sourceContentLength: download.expectedBytes,
-      sourceAcceptRanges: download.sourceAcceptRanges,
-      mp4: inspectMp4(probe, contentType, finalPath)
-    };
-    const existingAsset = await this.getAsset(job.assetKey);
-    const cachedAt = new Date();
-    const asset: CacheAsset = {
-      assetKey: job.assetKey,
-      title: job.title,
-      source: job.source,
-      status: "ready",
-      jobId: job.id,
-      playbackUrl: `${filesystemPrefix}${relativePath}`,
-      expiresAt: addDays(cachedAt, cacheAssetIdleTtlDays()).toISOString(),
-      cachedAt: cachedAt.toISOString(),
-      lastRequestedAt: job.createdAt,
-      requestedByMemberId: existingAsset?.requestedByMemberId,
-      requestedByMemberName: existingAsset?.requestedByMemberName,
-      media
-    };
-    await this.saveAsset(asset);
-    return asset;
+  }
+
+  private async discardUnreferencedMedia(assetKey: string, playbackUrl: string, paths: string[]) {
+    if ((await this.getAsset(assetKey))?.playbackUrl === playbackUrl) return;
+    await Promise.all(paths.map((candidate) => rm(candidate, { recursive: true, force: true }).catch(() => undefined)));
   }
 
   async cacheMoviePosters(result: SearchResult, options: CacheMoviePostersOptions = {}) {
@@ -707,17 +753,16 @@ export class FilesystemCacheStore implements CacheStore {
         .catch(() => false)
       : false;
     const playedAt = new Date();
-    asset.lastPlayedAt = playedAt.toISOString();
-    asset.expiresAt = addDays(playedAt, cacheAssetIdleTtlDays()).toISOString();
-    await this.saveAsset(asset);
+    const updated = await this.updateAssetForJob({ id: asset.jobId, assetKey, attemptId: asset.attemptId }, (current) => playedAssetUpdate(current, asset, playedAt));
+    if (!updated) return undefined;
     return {
-      assetKey: asset.assetKey,
-      title: asset.title,
+      assetKey: updated.assetKey,
+      title: updated.title,
       playbackUrl: hlsReady
         ? `/api/hls/${encodeURIComponent(asset.assetKey)}/index.m3u8`
         : `/api/media/${encodeURIComponent(asset.assetKey)}.mp4`,
-      expiresAt: asset.expiresAt,
-      media: asset.media
+      expiresAt: updated.expiresAt!,
+      media: updated.media
     };
   }
 
@@ -836,6 +881,20 @@ export class FilesystemCacheStore implements CacheStore {
     return result;
   }
 
+  private async downloadWithResume(job: CacheJob, sourceUrl: string, partialPath: string) {
+    // Reuse staging only within this execution. Another worker never owns it.
+    const networkCodes = ["ECONNRESET", "ETIMEDOUT", "ECONNREFUSED", "UND_ERR_SOCKET", "UND_ERR_CONNECT_TIMEOUT", "CACHE_SOURCE_TRUNCATED"];
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await this.downloadToPartial(job, sourceUrl, partialPath);
+      } catch (error) {
+        const details = error as { code?: string; cause?: { code?: string } };
+        if (attempt >= 2 || (!(error instanceof TypeError) && !networkCodes.includes(details?.code ?? details?.cause?.code ?? ""))) throw error;
+        logWarn("cache.source.download_resume", { jobId: job.id, assetKey: job.assetKey, retry: attempt + 1, ...errorLogFields(error) });
+      }
+    }
+  }
+
   private async downloadToPartial(job: CacheJob, sourceUrl: string, partialPath: string) {
     let existingBytes = 0;
     try {
@@ -847,6 +906,7 @@ export class FilesystemCacheStore implements CacheStore {
     if (existingBytes > 0) headers.Range = `bytes=${existingBytes}-`;
     let response = await fetch(sourceUrl, { redirect: "follow", headers });
     if (response.status === 416 && existingBytes > 0) {
+      await response.body?.cancel().catch(() => undefined);
       await rm(partialPath, { force: true });
       existingBytes = 0;
       response = await fetch(sourceUrl, {
@@ -855,6 +915,7 @@ export class FilesystemCacheStore implements CacheStore {
       });
     }
     if (!response.ok || !response.body) {
+      await response.body?.cancel().catch(() => undefined);
       throw new Error(`Source download failed with HTTP ${response.status}.`);
     }
     const appending = existingBytes > 0 && response.status === 206;
@@ -862,14 +923,15 @@ export class FilesystemCacheStore implements CacheStore {
     const expectedBytes =
       parseContentRangeTotal(response.headers.get("content-range")) ??
       ((parseContentLength(response.headers.get("content-length")) ?? 0) + existingBytes || undefined);
-    await this.assertDownloadCapacity(expectedBytes, existingBytes);
-    const cachedBytesAtStart = this.cachedMediaBytes();
-    const file = await open(partialPath, appending ? "a" : "w");
     const reader = response.body.getReader();
+    let file: Awaited<ReturnType<typeof open>> | undefined;
     let bytes = existingBytes;
     let lastSavedAt = 0;
     let lastProgress = job.progress;
     try {
+      await this.assertDownloadCapacity(expectedBytes, existingBytes);
+      const cachedBytesAtStart = this.cachedMediaBytes();
+      file = await open(partialPath, appending ? "a" : "w");
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -891,15 +953,16 @@ export class FilesystemCacheStore implements CacheStore {
           job.updatedAt = new Date().toISOString();
           lastSavedAt = Date.now();
           lastProgress = job.progress;
-          await this.saveJob(job);
+          if (!await this.saveJobForAttempt(job)) throw new CacheJobOwnershipError();
         }
       }
     } finally {
-      await file.close();
+      await reader.cancel().catch(() => undefined);
+      await file?.close();
     }
     if (bytes <= 0) throw new Error("Source returned an empty media file.");
     if (expectedBytes && bytes !== expectedBytes) {
-      throw new Error(`Source download ended at ${bytes} bytes; expected ${expectedBytes}.`);
+      throw Object.assign(new Error(`Source download ended at ${bytes} bytes; expected ${expectedBytes}.`), { code: "CACHE_SOURCE_TRUNCATED" });
     }
     return {
       bytes,

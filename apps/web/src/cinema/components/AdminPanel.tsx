@@ -1,4 +1,5 @@
 import { commitNavigation, useLocationRoute } from "../navigation";
+import { routeFromLocation, sameRoute } from "../routing";
 import { useState, type FormEvent } from "react";
 import {
   Activity,
@@ -111,7 +112,7 @@ interface AdminPanelProps {
   onRefreshLoginAudit: () => void;
   onRefreshMovieRequests: () => void;
   onRefreshNotices: () => void;
-  onCreateNotice: (input: CreateMemberNoticeRequest) => void;
+  onCreateNotice: (input: CreateMemberNoticeRequest) => Promise<boolean>;
   onRetryCacheJob: (jobId: string) => void;
   onDeleteCacheJob: (jobId: string) => void;
   onDeleteCachedAsset: (assetKey: string) => void;
@@ -295,7 +296,7 @@ export function AdminPanel({
             onRevoke={onRevoke}
             onUpdateCredits={onUpdateCredits}
             onCreateResetInvitation={async (id) => {
-              if (await onCreateResetInvitation(id)) {
+              if (await onCreateResetInvitation(id) && sameRoute(routeFromLocation(), route)) {
                 setActiveAdminTab("invites");
               }
             }}
@@ -369,7 +370,7 @@ function AdminNoticesPanel({
   loading: boolean;
   memberCodes: ManagedMemberCode[];
   notices: MemberNoticeEntry[];
-  onCreateNotice: (input: CreateMemberNoticeRequest) => void;
+  onCreateNotice: (input: CreateMemberNoticeRequest) => Promise<boolean>;
   onRefresh: () => void;
 }) {
   const [audience, setAudience] = useState<"all" | "member">("all");
@@ -378,22 +379,24 @@ function AdminNoticesPanel({
   const [body, setBody] = useState("");
   const busy = actionLoading || loading;
 
-  function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const nextTitle = title.trim();
     const nextBody = body.trim();
-    if (!nextTitle || !nextBody) {
+    if (busy || !nextTitle || !nextBody) {
       return;
     }
 
-    onCreateNotice({
+    const accepted = await onCreateNotice({
       audience,
       targetMemberId: audience === "member" ? targetMemberId : undefined,
       title: nextTitle,
       body: nextBody
     });
-    setTitle("");
-    setBody("");
+    if (accepted) {
+      setTitle(current => current.trim() === nextTitle ? "" : current);
+      setBody(current => current.trim() === nextBody ? "" : current);
+    }
   }
 
   return (

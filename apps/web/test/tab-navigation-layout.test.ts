@@ -12,6 +12,7 @@ const librarySource = readFileSync(
   new URL("../src/cinema/components/LibraryTab.tsx", import.meta.url),
   "utf8",
 );
+const redesignStyles = readFileSync(new URL("../src/cinema/redesign.css", import.meta.url), "utf8");
 
 test("switching primary tabs returns the page to the top", () => {
   const navigateToTab = appSource.match(
@@ -32,7 +33,7 @@ test("desktop layout reserves a stable vertical scrollbar gutter", () => {
   );
 });
 
-test("the root page blocks vertical overscroll behind the fixed tablet sidebar", () => {
+test("the root page blocks vertical overscroll behind floating navigation", () => {
   assert.match(
     stylesSource,
     /html\s*\{[^}]*overscroll-behavior-y:\s*none/,
@@ -47,16 +48,12 @@ test("the account menu does not lock or reposition the document scroll", () => {
   assert.match(layoutSource, /<DropdownMenu modal=\{false\} open=\{open\}/);
 });
 
-test("desktop library navigation stays fixed and contains touch scrolling", () => {
-  assert.match(layoutSource, /className="min-w-0 overflow-x-clip"/);
-  assert.doesNotMatch(layoutSource, /className="min-w-0 overflow-hidden"/);
-  assert.match(librarySource, /data-desktop-library-sidebar/);
-  assert.match(
-    librarySource,
-    /className="[^"\n]*fixed[^"\n]*bottom-4[^"\n]*top-\[4\.75rem\][^"\n]*touch-none[^"\n]*overflow-y-auto[^"\n]*overscroll-contain[^"\n]*"/,
-  );
-  assert.doesNotMatch(librarySource, /lg:sticky/);
-  assert.match(librarySource, /addEventListener\("touchmove", handleTouchMove, \{ passive: false \}\)/);
-  assert.match(librarySource, /event\.preventDefault\(\)/);
-  assert.match(librarySource, /element\.scrollTop = Math\.max\(0, Math\.min\(maxScrollTop, element\.scrollTop \+ deltaY\)\)/);
+test("the library filter dialog contains keyboard and touch scrolling", () => {
+  assert.match(librarySource, /role="region" aria-label="筛选条件" tabIndex=\{0\}/);
+  const scrollStyles = redesignStyles.match(/\.library-filter-scroll\s*\{[^}]*\}/)?.[0];
+  assert.ok(scrollStyles);
+  assert.match(scrollStyles, /overflow-y: auto/);
+  assert.match(scrollStyles, /overscroll-behavior: contain/);
+  assert.match(scrollStyles, /scrollbar-gutter: stable/);
+  assert.match(redesignStyles, /\.library-filter-scroll:focus-visible/);
 });

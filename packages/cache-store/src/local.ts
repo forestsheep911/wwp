@@ -1,5 +1,9 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { CacheJobOwnershipError, maySaveJobAttempt, ownedAssetUpdate, playedAssetUpdate, type CacheAssetOwner } from "./job-ownership.js";
+import { withLocalStateLock } from "./local-state-lock.js";
 import { withMoviePosters, moviePosterCandidates, isCachedPoster } from "./poster-cache.js";
 import {
   type CacheAsset,
@@ -110,6 +114,7 @@ export class LocalCacheStore implements CacheStore {
         source: result.source,
         status: "queued",
         jobId: job.id,
+        attemptId: job.attemptId,
         lastRequestedAt: job.createdAt
       };
 
@@ -150,6 +155,7 @@ export class LocalCacheStore implements CacheStore {
       const refreshedTrace = refreshedResult ? sourceTraceFromResult(refreshedResult) : undefined;
       const nextJob: CacheJob = {
         ...job,
+        attemptId: randomUUID(),
         title: refreshedResult?.title ?? job.title,
         source: refreshedResult?.source ?? job.source,
         sourceUrl: refreshedResult?.sourceUrl ?? job.sourceUrl,
@@ -172,6 +178,7 @@ export class LocalCacheStore implements CacheStore {
         source: nextJob.source,
         status: "queued",
         jobId: nextJob.id,
+        attemptId: nextJob.attemptId,
         lastRequestedAt: now
       };
 
@@ -222,8 +229,23 @@ export class LocalCacheStore implements CacheStore {
     });
   }
 
+  async saveJobForAttempt(job: CacheJob) {
+    return this.updateState((state) => {
+      if (!maySaveJobAttempt(state.jobs[job.id], job, state.assets[job.assetKey])) return false;
+      state.jobs[job.id] = job;
+      return true;
+    });
+  }
+
+  async updateAssetForJob(job: CacheAssetOwner, update: (asset: CacheAsset) => CacheAsset | undefined) {
+    return this.updateState((state) => {
+      const next = ownedAssetUpdate(state.assets[job.assetKey], job, update);
+      if (next) state.assets[job.assetKey] = next;
+      return next;
+    });
+  }
+
   async finalizeReadyAsset(job: CacheJob) {
-    const existingAsset = await this.getAsset(job.assetKey);
     const cachedAt = new Date().toISOString();
     const asset: CacheAsset = {
       assetKey: job.assetKey,
@@ -231,12 +253,11 @@ export class LocalCacheStore implements CacheStore {
       source: job.source,
       status: "ready",
       jobId: job.id,
+      attemptId: job.attemptId,
       playbackUrl: `mock://cached-videos/${encodeURIComponent(job.assetKey)}`,
       expiresAt: addDays(new Date(cachedAt), cacheAssetIdleTtlDays()).toISOString(),
       cachedAt,
       lastRequestedAt: job.createdAt,
-      requestedByMemberId: existingAsset?.requestedByMemberId,
-      requestedByMemberName: existingAsset?.requestedByMemberName,
       media: {
         checkedAt: new Date().toISOString(),
         contentType: "application/x-wwpdw-mock",
@@ -250,8 +271,14 @@ export class LocalCacheStore implements CacheStore {
       }
     };
 
-    await this.saveAsset(asset);
-    return asset;
+    const published = await this.updateAssetForJob(job, (current) => current.status === "ready" ? current : ({
+      ...asset,
+      lastRequestedAt: current.lastRequestedAt,
+      requestedByMemberId: current.requestedByMemberId,
+      requestedByMemberName: current.requestedByMemberName
+    }));
+    if (!published) throw new CacheJobOwnershipError();
+    return published;
   }
 
   async cacheMoviePosters(result: SearchResult) {
@@ -269,16 +296,15 @@ export class LocalCacheStore implements CacheStore {
     }
 
     const playedAt = new Date();
-    asset.lastPlayedAt = playedAt.toISOString();
-    asset.expiresAt = addDays(playedAt, cacheAssetIdleTtlDays()).toISOString();
-    await this.saveAsset(asset);
+    const updated = await this.updateAssetForJob({ id: asset.jobId, assetKey, attemptId: asset.attemptId }, (current) => playedAssetUpdate(current, asset, playedAt));
+    if (!updated) return undefined;
 
     return {
-      assetKey: asset.assetKey,
-      title: asset.title,
-      playbackUrl: asset.playbackUrl,
-      expiresAt: asset.expiresAt,
-      media: asset.media
+      assetKey: updated.assetKey,
+      title: updated.title,
+      playbackUrl: updated.playbackUrl!,
+      expiresAt: updated.expiresAt!,
+      media: updated.media
     };
   }
 
@@ -333,15 +359,29 @@ export class LocalCacheStore implements CacheStore {
 
   private async writeState(state: LocalCacheState): Promise<void> {
     await mkdir(path.dirname(this.statePath), { recursive: true });
-    const tempPath = `${this.statePath}.${process.pid}.tmp`;
-    await writeFile(tempPath, `${JSON.stringify(state, null, 2)}\n`, "utf8");
-    await rename(tempPath, this.statePath);
+    const tempPath = `${this.statePath}.${process.pid}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(tempPath, `${JSON.stringify(state, null, 2)}\n`, "utf8");
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          await rename(tempPath, this.statePath);
+          break;
+        } catch (error) {
+          if (attempt >= 4 || !["EACCES", "EPERM", "EBUSY"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+          await delay(10 * (attempt + 1));
+        }
+      }
+    } finally {
+      await rm(tempPath, { force: true });
+    }
   }
 
   private async updateState<T>(mutator: (state: LocalCacheState) => T | Promise<T>) {
-    const state = await this.readState();
-    const result = await mutator(state);
-    await this.writeState(state);
-    return result;
+    return withLocalStateLock(this.statePath, async () => {
+      const state = await this.readState();
+      const result = await mutator(state);
+      await this.writeState(state);
+      return result;
+    });
   }
 }

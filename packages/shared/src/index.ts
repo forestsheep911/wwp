@@ -1,3 +1,4 @@
+export { isChildrenBrowseEligible } from "./children-browse.js";
 import type { PublicNavigationFields } from "./public-route.js";
 export * from "./member-collection.js";
 export * from "./douban-identity.js";
@@ -469,6 +470,7 @@ export interface CacheAsset {
   source: string;
   status: CacheStatus;
   jobId?: string;
+  attemptId?: string;
   playbackUrl?: string;
   expiresAt?: string;
   cachedAt?: string;
@@ -483,6 +485,7 @@ export interface CacheAsset {
 
 export interface CacheJob {
   id: string;
+  attemptId?: string;
   assetKey: string;
   title: string;
   source: string;
@@ -744,15 +747,19 @@ export interface CreditPolicyResponse {
 export const defaultCreditPolicy: CreditPolicyResponse = {
   billingEnabled: true,
   unitSymbol: "🍀",
-  cacheCredits: 2,
-  cacheCreditBytes: 2 * 1000 * 1000 * 1000,
-  domesticPlaybackCreditBytes: 200 * 1000 * 1000,
-  internationalPlaybackCreditBytes: 100 * 1000 * 1000,
+  cacheCredits: 0,
+  cacheCreditBytes: 0,
+  domesticPlaybackCreditBytes: 1_000_000_000,
+  internationalPlaybackCreditBytes: 1_000_000_000,
   playbackReplayFreeHours: 7 * 24
 };
 
 export function hasBillablePlaybackSize(contentLength: number | undefined): contentLength is number {
   return Boolean(contentLength && Number.isFinite(contentLength) && contentLength > 0);
+}
+
+export function creditHundredths(credits: number) {
+  return Math.round(credits * 100);
 }
 
 export function playbackCreditCost(
@@ -772,23 +779,15 @@ export function playbackCreditCost(
   const creditBytes = line === "domestic"
     ? policy.domesticPlaybackCreditBytes
     : policy.internationalPlaybackCreditBytes;
-  return Math.max(1, Math.ceil(contentLength / creditBytes));
+  return Math.round(contentLength / (creditBytes / 100)) / 100;
 }
 
 export function cacheCreditCost(
-  contentLength: number | undefined,
-  policy: Pick<CreditPolicyResponse, "cacheCredits" | "cacheCreditBytes"> &
+  _contentLength: number | undefined,
+  _policy: Pick<CreditPolicyResponse, "cacheCredits" | "cacheCreditBytes"> &
     Partial<Pick<CreditPolicyResponse, "billingEnabled">>
 ) {
-  if (policy.billingEnabled === false) {
-    return 0;
-  }
-
-  if (!hasBillablePlaybackSize(contentLength)) {
-    return policy.cacheCredits;
-  }
-
-  return Math.max(policy.cacheCredits, Math.ceil(contentLength / policy.cacheCreditBytes));
+  return 0;
 }
 
 export type MovieRequestStatus = "new" | "planned" | "fulfilled" | "dismissed";

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { directDownloadName, directDownloadUrl, directPlaybackUrl } from "../src/cinema/download.ts";
+import { directDownloadName, directDownloadUrl, directPlaybackUrl, isNotionPlaybackUrl } from "../src/cinema/download.ts";
 
 test("directDownloadName removes filename characters rejected by common platforms", () => {
   assert.equal(directDownloadName('Movie: Part / One?'), "Movie Part One.mp4");
@@ -61,4 +61,14 @@ test("directPlaybackUrl removes Notion signed page download hints", () => {
   assert.equal(url.searchParams.get("download"), null);
   assert.equal(url.searchParams.get("name"), "Movie.mp4");
   assert.equal(url.searchParams.get("id"), "abc");
+});
+
+
+test("free playback accepts HTTPS Notion media links without accepting page or lookalike hosts", () => {
+  assert.equal(isNotionPlaybackUrl("https://file.notion.so/f/f/space/file/movie.mp4"), true);
+  assert.equal(isNotionPlaybackUrl("https://www.notion.so/signed/movie.mp4"), true);
+  assert.equal(isNotionPlaybackUrl("https://prod-files-secure.s3.us-west-2.amazonaws.com/file.mp4"), true);
+  assert.equal(isNotionPlaybackUrl("https://wwpdw.notion.site/movie"), false);
+  assert.equal(isNotionPlaybackUrl("https://file.notion.so.example.org/movie.mp4"), false);
+  assert.equal(isNotionPlaybackUrl("http://file.notion.so/movie.mp4"), false);
 });

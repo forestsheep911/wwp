@@ -6,7 +6,8 @@ import {
   generateBlobSASQueryParameters
 } from "@azure/storage-blob";
 import { Readable } from "node:stream";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { assetOwnedByJob, cacheJobAttemptKey, CacheJobOwnershipError, maySaveJobAttempt, ownedAssetUpdate, playedAssetUpdate, type CacheAssetOwner } from "./job-ownership.js";
 import type { ReadableStream } from "node:stream/web";
 import type { BlockBlobClient, ContainerClient, UserDelegationKey } from "@azure/storage-blob";
 import { QueueClient, QueueServiceClient } from "@azure/storage-queue";
@@ -91,8 +92,18 @@ type PayloadEntity = {
   jobId?: string;
   status?: string;
   updatedAt?: string;
+  lastAttemptAt?: string;
   payload: string;
 };
+type ConditionalPayloadEntity = PayloadEntity & { etag?: string };
+interface CacheDeletionIntent {
+  version: 1;
+  asset: CacheAsset;
+  assetEtag: string;
+  job?: ConditionalPayloadEntity;
+  reason: "admin" | "cleanup";
+  createdAt: string;
+}
 
 function readAzureConfig(): AzureStoreConfig {
   return {
@@ -244,8 +255,8 @@ function contentTypeFor(sourceUrl?: string, responseContentType?: string | null)
   return "video/mp4";
 }
 
-function blobNameForAsset(assetKey: string, sourceUrl?: string) {
-  return `assets/${encodeRowKey(assetKey)}/cached${mediaExtension(sourceUrl)}`;
+function blobNameForAsset(job: CacheJob, sourceUrl?: string) {
+  return `assets/${encodeRowKey(job.assetKey)}/attempts/${cacheJobAttemptKey(job)}/${randomUUID()}/cached${mediaExtension(sourceUrl)}`;
 }
 
 function blobNameForPoster(assetKey: string, index: number, contentHash: string, sourceUrl?: string, contentType?: string | null) {
@@ -606,15 +617,15 @@ export class AzureCacheStore implements CacheStore {
     const existingJob = existingAsset?.jobId ? await this.getJob(existingAsset.jobId) : undefined;
 
     if (existingAsset && isFreshReady(existingAsset) && existingJob) {
-      existingAsset.lastRequestedAt = new Date().toISOString();
-      await this.saveAsset(existingAsset);
-      return { asset: existingAsset, job: existingJob };
+      const touched = await this.updateAssetForJob(existingJob, (current) => ({ ...current, lastRequestedAt: new Date().toISOString() }));
+      if (!touched) throw new CacheJobOwnershipError();
+      return { asset: touched, job: existingJob };
     }
 
     if (existingAsset && existingJob && !terminalStatuses.includes(existingJob.status)) {
-      existingAsset.lastRequestedAt = new Date().toISOString();
-      await this.saveAsset(existingAsset);
-      return { asset: existingAsset, job: existingJob };
+      const touched = await this.updateAssetForJob(existingJob, (current) => ({ ...current, lastRequestedAt: new Date().toISOString() }));
+      if (!touched) throw new CacheJobOwnershipError();
+      return { asset: touched, job: existingJob };
     }
 
     const job = createJob({
@@ -632,6 +643,7 @@ export class AzureCacheStore implements CacheStore {
       source: result.source,
       status: "queued",
       jobId: job.id,
+      attemptId: job.attemptId,
       lastRequestedAt: job.createdAt
     };
 
@@ -711,6 +723,7 @@ export class AzureCacheStore implements CacheStore {
     const refreshedTrace = refreshedResult ? sourceTraceFromResult(refreshedResult) : undefined;
     const nextJob: CacheJob = {
       ...job,
+      attemptId: randomUUID(),
       title: refreshedResult?.title ?? job.title,
       source: refreshedResult?.source ?? job.source,
       sourceUrl: refreshedResult?.sourceUrl ?? job.sourceUrl,
@@ -733,6 +746,7 @@ export class AzureCacheStore implements CacheStore {
       source: nextJob.source,
       status: "queued",
       jobId: nextJob.id,
+      attemptId: nextJob.attemptId,
       lastRequestedAt: now
     };
 
@@ -750,9 +764,11 @@ export class AzureCacheStore implements CacheStore {
 
   async deleteCacheEntry(input: DeleteCacheEntryInput): Promise<DeleteCacheEntryResult> {
     await this.ensureReady();
-    const job = input.jobId ? await this.getJob(input.jobId) : undefined;
+    const jobEntity = input.jobId ? await this.readDeletionEntity(this.jobTable, "job", input.jobId) : undefined;
+    const job = jobEntity ? deserialize<CacheJob>(jobEntity) : undefined;
     const assetKey = input.assetKey ?? job?.assetKey;
-    const asset = assetKey ? await this.getAsset(assetKey) : undefined;
+    const assetEntity = assetKey ? await this.readDeletionEntity(this.assetTable, "asset", encodeRowKey(assetKey)) : undefined;
+    const asset = assetEntity ? deserialize<CacheAsset>(assetEntity) : undefined;
     const jobId = input.jobId ?? asset?.jobId;
     const result: DeleteCacheEntryResult = {
       assetKey,
@@ -763,16 +779,15 @@ export class AzureCacheStore implements CacheStore {
       errors: []
     };
 
-    if (asset && (!input.jobId || asset.jobId === input.jobId)) {
-      const deletion = await this.deleteAssetAndLinkedJob(asset, encodeRowKey(asset.assetKey), "admin");
+    if (asset && assetEntity && (!input.jobId || (job && assetOwnedByJob(asset, job)))) {
+      const deletion = await this.deleteAssetAndLinkedJob(asset, assetEntity, "admin", jobEntity);
       result.deletedAsset = deletion.deletedAsset;
       result.deletedBlob = deletion.deletedBlob;
       result.deletedJob = deletion.deletedJob;
       result.errors.push(...deletion.errors);
-    }
-
-    if (jobId && !result.deletedJob) {
-      result.deletedJob = await this.deleteJobRecord(jobId, assetKey);
+    } else if (jobEntity) {
+      // Delete only the job originally selected, even if its id has since been retried.
+      result.deletedJob = await this.deleteJobRecord(jobEntity, assetKey);
     }
 
     return result;
@@ -810,16 +825,65 @@ export class AzureCacheStore implements CacheStore {
     );
   }
 
+  async saveJobForAttempt(job: CacheJob) {
+    await this.ensureReady();
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      try {
+        const entity = await this.jobTable.getEntity<PayloadEntity>("job", job.id);
+        const current = deserialize<CacheJob>(entity);
+        const publishedAsset = current?.status === "failed" && job.status === "ready"
+          ? await this.getAsset(job.assetKey, { fresh: true }) : undefined;
+        if (!maySaveJobAttempt(current, job, publishedAsset)) return false;
+        if (!entity.etag) throw new Error("Cache job storage did not return an ETag.");
+        await this.jobTable.updateEntity<PayloadEntity>({
+          partitionKey: "job", rowKey: job.id, jobId: job.id, assetKey: job.assetKey,
+          status: job.status, updatedAt: job.updatedAt, payload: serialize(job)
+        }, "Replace", { etag: entity.etag });
+        return true;
+      } catch (error) {
+        if (isNotFound(error)) return false;
+        if ((error as { statusCode?: number }).statusCode !== 412 || attempt === 7) throw error;
+      }
+    }
+    return false;
+  }
+
+  async updateAssetForJob(job: CacheAssetOwner, update: (asset: CacheAsset) => CacheAsset | undefined) {
+    await this.ensureReady();
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      try {
+        const rowKey = encodeRowKey(job.assetKey);
+        const entity = await this.assetTable.getEntity<PayloadEntity>("asset", rowKey);
+        const next = ownedAssetUpdate(deserialize<CacheAsset>(entity), job, update);
+        if (!next) return undefined;
+        if (!entity.etag) throw new Error("Cache asset storage did not return an ETag.");
+        await this.assetTable.updateEntity<PayloadEntity>({
+          partitionKey: "asset", rowKey, assetKey: job.assetKey, status: next.status,
+          updatedAt: new Date().toISOString(), payload: serialize(next)
+        }, "Replace", { etag: entity.etag });
+        this.cacheAssetLookup(job.assetKey, next);
+        return next;
+      } catch (error) {
+        this.assetLookupCache.delete(job.assetKey);
+        if (isNotFound(error)) return undefined;
+        if ((error as { statusCode?: number }).statusCode !== 412 || attempt === 7) throw error;
+      }
+    }
+    return undefined;
+  }
+
   async finalizeReadyAsset(job: CacheJob) {
     await this.ensureReady();
+    if (!assetOwnedByJob(await this.getAsset(job.assetKey, { fresh: true }), job)) throw new CacheJobOwnershipError();
     const startedAt = Date.now();
     const sourceUrl = job.resolve?.url ?? job.sourceUrl;
     if (!sourceUrl) {
       throw new Error("Resolved media URL is missing.");
     }
 
-    const blobName = blobNameForAsset(job.assetKey, sourceUrl);
+    const blobName = blobNameForAsset(job, sourceUrl);
     const blockBlob = this.containerClient.getBlockBlobClient(blobName);
+    const playbackUrl = `azure://${this.config.containerName}/${blobName}`;
     let media: MediaDiagnostics | undefined;
 
     logInfo("cache.blob.upload_start", {
@@ -862,7 +926,7 @@ export class AzureCacheStore implements CacheStore {
       job.progress = Math.max(job.progress, playbackCheckProgress);
       job.message = "正在检查播放状态。";
       job.updatedAt = new Date().toISOString();
-      await this.saveJob(job);
+      if (!await this.saveJobForAttempt(job)) throw new CacheJobOwnershipError();
 
       media = await this.inspectCachedBlob(blockBlob, {
         job,
@@ -889,6 +953,7 @@ export class AzureCacheStore implements CacheStore {
         durationMs: durationMs(startedAt)
       });
     } catch (error) {
+      await this.discardUnreferencedBlob(job.assetKey, playbackUrl, blockBlob).catch(() => undefined);
       logError("cache.blob.upload_failed", {
         jobId: job.id,
         assetKey: job.assetKey,
@@ -899,7 +964,6 @@ export class AzureCacheStore implements CacheStore {
       throw error;
     }
 
-    const existingAsset = await this.getAsset(job.assetKey);
     const cachedAt = new Date();
     const asset: CacheAsset = {
       assetKey: job.assetKey,
@@ -907,17 +971,35 @@ export class AzureCacheStore implements CacheStore {
       source: job.source,
       status: "ready",
       jobId: job.id,
-      playbackUrl: `azure://${this.config.containerName}/${blobName}`,
+      attemptId: job.attemptId,
+      playbackUrl,
       expiresAt: addDays(cachedAt, cacheAssetIdleTtlDays()).toISOString(),
       cachedAt: cachedAt.toISOString(),
       lastRequestedAt: job.createdAt,
-      requestedByMemberId: existingAsset?.requestedByMemberId,
-      requestedByMemberName: existingAsset?.requestedByMemberName,
       media
     };
 
-    await this.saveAsset(asset);
-    return asset;
+    try {
+      const published = await this.updateAssetForJob(job, (current) => current.status === "ready" ? current : ({
+        ...asset,
+        lastRequestedAt: current.lastRequestedAt,
+        requestedByMemberId: current.requestedByMemberId,
+        requestedByMemberName: current.requestedByMemberName
+      }));
+      if (!published) {
+        throw new CacheJobOwnershipError();
+      }
+      if (published.playbackUrl !== playbackUrl) await this.discardUnreferencedBlob(job.assetKey, playbackUrl, blockBlob);
+      return published;
+    } catch (error) {
+      await this.discardUnreferencedBlob(job.assetKey, playbackUrl, blockBlob).catch(() => undefined);
+      throw error;
+    }
+  }
+
+  private async discardUnreferencedBlob(assetKey: string, playbackUrl: string, blockBlob: BlockBlobClient) {
+    if ((await this.getAsset(assetKey, { fresh: true }))?.playbackUrl === playbackUrl) return;
+    await blockBlob.deleteIfExists({ deleteSnapshots: "include" });
   }
 
   async cacheMoviePosters(result: SearchResult, options: CacheMoviePostersOptions = {}) {
@@ -1186,7 +1268,7 @@ export class AzureCacheStore implements CacheStore {
       input.job.message = "正在建立可播放文件。";
       input.job.updatedAt = new Date().toISOString();
       lastSavedProgress = nextProgress;
-      await this.saveJob(input.job);
+      if (!await this.saveJobForAttempt(input.job)) throw new CacheJobOwnershipError();
     };
 
     const queueProgressSave = (force = false) => {
@@ -1194,13 +1276,15 @@ export class AzureCacheStore implements CacheStore {
       return progressSave;
     };
 
+    const uploadAbort = new AbortController();
     const progressTimer = setInterval(() => {
-      void queueProgressSave();
+      void queueProgressSave().catch((error) => uploadAbort.abort(error));
     }, 3000);
 
+    const sourceStream = Readable.fromWeb(input.body);
     try {
-      const sourceStream = Readable.fromWeb(input.body);
       await blockBlob.uploadStream(sourceStream, blockSize, 1, {
+        abortSignal: uploadAbort.signal,
         blobHTTPHeaders: {
           blobContentType: input.contentType
         },
@@ -1211,6 +1295,7 @@ export class AzureCacheStore implements CacheStore {
       });
     } finally {
       clearInterval(progressTimer);
+      sourceStream.destroy();
       await queueProgressSave(true);
     }
 
@@ -1250,17 +1335,16 @@ export class AzureCacheStore implements CacheStore {
     }
 
     const playedAt = new Date();
-    asset.lastPlayedAt = playedAt.toISOString();
-    asset.expiresAt = addDays(playedAt, cacheAssetIdleTtlDays()).toISOString();
-    await this.saveAsset(asset);
+    const updated = await this.updateAssetForJob({ id: asset.jobId, assetKey, attemptId: asset.attemptId }, (current) => playedAssetUpdate(current, asset, playedAt));
+    if (!updated) return undefined;
 
     const expiresOn = new Date(Date.now() + this.config.sasMinutes * 60 * 1000);
     return {
-      assetKey: asset.assetKey,
-      title: asset.title,
+      assetKey: updated.assetKey,
+      title: updated.title,
       playbackUrl: await this.createBlobReadUrl(blobName, expiresOn),
       expiresAt: expiresOn.toISOString(),
-      media: asset.media
+      media: updated.media
     };
   }
 
@@ -1275,6 +1359,23 @@ export class AzureCacheStore implements CacheStore {
       deletedBlobs: 0,
       errors: []
     };
+    // Bound recovery work independently of the normal expired-asset scan.
+    const pendingIntents: ConditionalPayloadEntity[] = [];
+    for await (const intent of this.assetTable.listEntities<PayloadEntity>({ queryOptions: { filter: "PartitionKey eq 'cleanup'" } })) {
+      pendingIntents.push(intent);
+    }
+    pendingIntents.sort((left, right) => (left.lastAttemptAt ?? "").localeCompare(right.lastAttemptAt ?? "") || left.rowKey.localeCompare(right.rowKey));
+    for (const intent of pendingIntents.slice(0, 8)) {
+      try {
+        const deletion = await this.finishDeletionIntent(intent);
+        result.deletedAssets += deletion.deletedAsset ? 1 : 0;
+        result.deletedJobs += deletion.deletedJob ? 1 : 0;
+        result.deletedBlobs += deletion.deletedBlob ? 1 : 0;
+        result.errors.push(...deletion.errors);
+      } catch (error) {
+        result.errors.push(`Could not resume cache deletion ${intent.rowKey}: ${error instanceof Error ? error.message : "unknown error"}`);
+      }
+    }
     const entities = this.assetTable.listEntities<PayloadEntity>({
       queryOptions: {
         filter: "PartitionKey eq 'asset'"
@@ -1307,7 +1408,7 @@ export class AzureCacheStore implements CacheStore {
         expiresAt: asset.expiresAt,
         idleReferenceAt: readyAssetIdleReference(asset)
       });
-      const deletion = await this.deleteAssetAndLinkedJob(asset, entity.rowKey, "cleanup");
+      const deletion = await this.deleteAssetAndLinkedJob(asset, entity, "cleanup");
       result.deletedAssets += deletion.deletedAsset ? 1 : 0;
       result.deletedJobs += deletion.deletedJob ? 1 : 0;
       result.deletedBlobs += deletion.deletedBlob ? 1 : 0;
@@ -1431,17 +1532,101 @@ export class AzureCacheStore implements CacheStore {
 
   private async deleteAssetAndLinkedJob(
     asset: CacheAsset,
-    rowKey: string,
-    reason: "admin" | "cleanup"
+    entity: ConditionalPayloadEntity,
+    reason: "admin" | "cleanup",
+    selectedJob?: ConditionalPayloadEntity
   ): Promise<DeleteCacheEntryResult> {
-    const result: DeleteCacheEntryResult = {
-      assetKey: asset.assetKey,
-      jobId: asset.jobId,
-      deletedAsset: false,
-      deletedJob: false,
-      deletedBlob: false,
-      errors: []
+    const jobEntity = selectedJob ?? (asset.jobId ? await this.readDeletionEntity(this.jobTable, "job", asset.jobId) : undefined);
+    const job = jobEntity ? deserialize<CacheJob>(jobEntity) : undefined;
+    if (!entity.etag) throw new Error("Cache asset deletion did not receive an ETag.");
+    const intent: CacheDeletionIntent = {
+      version: 1, asset, assetEtag: entity.etag,
+      job: job && assetOwnedByJob(asset, job) ? jobEntity : undefined,
+      reason, createdAt: new Date().toISOString()
     };
+    const intentEntity: ConditionalPayloadEntity = {
+      partitionKey: "cleanup", rowKey: randomUUID(), assetKey: asset.assetKey,
+      jobId: asset.jobId, updatedAt: intent.createdAt, payload: serialize(intent)
+    };
+    // The intent must be durable before removing the only normal reference to a blob.
+    const created = await this.assetTable.createEntity<PayloadEntity>(intentEntity);
+    intentEntity.etag = created.etag;
+    if (!intentEntity.etag) throw new Error("Cache deletion intent storage did not return an ETag.");
+    return this.finishDeletionIntent(intentEntity);
+  }
+
+  private async cancelDeletionIntent(entity: ConditionalPayloadEntity) {
+    if (!entity.etag) throw new Error("Cache deletion intent cancellation requires an ETag.");
+    try {
+      await this.assetTable.deleteEntity("cleanup", entity.rowKey, { etag: entity.etag });
+    } catch (error) {
+      if (!isNotFound(error) && (error as { statusCode?: number }).statusCode !== 412) throw error;
+    }
+  }
+
+  private async finishDeletionIntent(entity: ConditionalPayloadEntity): Promise<DeleteCacheEntryResult> {
+    const result: DeleteCacheEntryResult = {
+      assetKey: entity.assetKey, jobId: entity.jobId,
+      deletedAsset: false, deletedJob: false, deletedBlob: false, errors: []
+    };
+    if (!entity.etag) throw new Error("Cache deletion intent recovery requires an ETag.");
+    const previousAttempt = new Date(entity.lastAttemptAt ?? "").getTime();
+    const attemptedAt = new Date(Math.max(Date.now(), Number.isFinite(previousAttempt) ? previousAttempt + 1 : 0)).toISOString();
+    const claimed: ConditionalPayloadEntity = {
+      partitionKey: "cleanup", rowKey: entity.rowKey, assetKey: entity.assetKey,
+      jobId: entity.jobId, updatedAt: attemptedAt, lastAttemptAt: attemptedAt, payload: entity.payload
+    };
+    try {
+      const updated = await this.assetTable.updateEntity<PayloadEntity>(claimed, "Replace", { etag: entity.etag });
+      claimed.etag = updated.etag;
+      if (!claimed.etag) throw new Error("Cache deletion intent claim did not return an ETag.");
+    } catch (error) {
+      if (isNotFound(error) || (error as { statusCode?: number }).statusCode === 412) return result;
+      throw error;
+    }
+    // Even a malformed intent advances its attempt time before parse errors are
+    // reported, so poison records cannot permanently occupy the recovery budget.
+    const intent = deserialize<CacheDeletionIntent>(claimed);
+    if (intent.version !== 1 || typeof intent.asset?.assetKey !== "string" || typeof intent.assetEtag !== "string"
+      || (intent.reason !== "admin" && intent.reason !== "cleanup")) throw new Error("Invalid cache deletion intent.");
+    const { asset, reason } = intent;
+    result.assetKey = asset.assetKey;
+    result.jobId = asset.jobId;
+    const current = await this.readDeletionEntity(this.assetTable, "asset", encodeRowKey(asset.assetKey));
+    if (current && deserialize<CacheAsset>(current).playbackUrl === asset.playbackUrl) {
+      if (current.etag !== intent.assetEtag) {
+        await this.cancelDeletionIntent(claimed);
+        return result;
+      }
+      // This also resumes an admin deletion interrupted before its asset CAS,
+      // regardless of TTL. Concurrent processors may try the same ETag safely.
+      try {
+        await this.assetTable.deleteEntity("asset", encodeRowKey(asset.assetKey), { etag: intent.assetEtag });
+        result.deletedAsset = true;
+        logInfo("cache.delete.asset_deleted", { assetKey: asset.assetKey, jobId: asset.jobId, reason });
+      } catch (error) {
+        if ((error as { statusCode?: number }).statusCode === 412) {
+          // A committed delete followed by a new owner can also make the SDK's
+          // retry return 412. Retain the old output intent unless it is referenced.
+          const replacement = await this.readDeletionEntity(this.assetTable, "asset", encodeRowKey(asset.assetKey));
+          if (replacement && deserialize<CacheAsset>(replacement).playbackUrl === asset.playbackUrl) {
+            await this.cancelDeletionIntent(claimed);
+            return result;
+          }
+        } else if (!isNotFound(error)) {
+          // A timeout may have committed the delete. The durable intent stays.
+          result.errors.push(`Could not delete asset ${asset.assetKey}: ${error instanceof Error ? error.message : "unknown error"}`);
+          return result;
+        } else {
+          // SDK retries can turn a committed DELETE with a lost response into 404.
+          result.deletedAsset = true;
+        }
+      } finally {
+        this.assetLookupCache.delete(asset.assetKey);
+      }
+    }
+    const latest = await this.readDeletionEntity(this.assetTable, "asset", encodeRowKey(asset.assetKey));
+    if (latest && deserialize<CacheAsset>(latest).playbackUrl === asset.playbackUrl) return result;
     const blobName = asset.playbackUrl ? this.blobNameFromPlaybackUrl(asset.playbackUrl) : undefined;
     let blobDeleted = true;
 
@@ -1463,7 +1648,7 @@ export class AzureCacheStore implements CacheStore {
         if (isNotFound(error)) {
           blobDeleted = true;
         } else {
-          result.errors.push(`Could not delete blob for ${asset.assetKey}: ${error instanceof Error ? error.message : "unknown error"}`);
+          result.errors.push(`Could not delete blob ${blobName} for ${asset.assetKey}: ${error instanceof Error ? error.message : "unknown error"}`);
         }
       }
     }
@@ -1472,36 +1657,49 @@ export class AzureCacheStore implements CacheStore {
       return result;
     }
 
-    try {
-      await this.assetTable.deleteEntity("asset", rowKey);
-      this.assetLookupCache.delete(asset.assetKey);
-      result.deletedAsset = true;
-      logInfo("cache.delete.asset_deleted", {
-        assetKey: asset.assetKey,
-        jobId: asset.jobId,
-        reason
-      });
-    } catch (error) {
-      if (!isNotFound(error)) {
-        result.errors.push(`Could not delete asset ${asset.assetKey}: ${error instanceof Error ? error.message : "unknown error"}`);
+    if (intent.job) {
+      const job = deserialize<CacheJob>(intent.job);
+      if (intent.job.partitionKey !== "job" || intent.job.rowKey !== asset.jobId || !assetOwnedByJob(asset, job)) {
+        throw new Error("Cache deletion intent job does not match its asset owner.");
+      }
+      try {
+        let expected = intent.job;
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          result.deletedJob = await this.deleteJobRecord(expected, asset.assetKey, reason);
+          if (result.deletedJob) break;
+          const currentJob = await this.readDeletionEntity(this.jobTable, "job", expected.rowKey);
+          if (!currentJob || !assetOwnedByJob(asset, deserialize<CacheJob>(currentJob))) break;
+          if (attempt === 1) {
+            result.errors.push(`Cache job ${asset.jobId} changed during deletion; its intent is retained for retry.`);
+            return result;
+          }
+          // Progress metadata can change without changing ownership. Rebind only
+          // that exact attempt, then use its fresh ETag on the next bounded try.
+          expected = currentJob;
+        }
+      } catch (error) {
+        result.errors.push(`Could not delete job ${asset.jobId}: ${error instanceof Error ? error.message : "unknown error"}`);
+        return result;
       }
     }
-
-    if (!asset.jobId) {
-      return result;
-    }
-
-    try {
-      result.deletedJob = await this.deleteJobRecord(asset.jobId, asset.assetKey, reason);
-    } catch (error) {
-      result.errors.push(`Could not delete job ${asset.jobId}: ${error instanceof Error ? error.message : "unknown error"}`);
-    }
+    await this.cancelDeletionIntent(claimed);
     return result;
   }
 
-  private async deleteJobRecord(jobId: string, assetKey?: string, reason: "admin" | "cleanup" = "admin") {
+  private async readDeletionEntity(table: TableClient, partitionKey: string, rowKey: string): Promise<ConditionalPayloadEntity | undefined> {
     try {
-      await this.jobTable.deleteEntity("job", jobId);
+      return await table.getEntity<PayloadEntity>(partitionKey, rowKey);
+    } catch (error) {
+      if (isNotFound(error)) return undefined;
+      throw error;
+    }
+  }
+
+  private async deleteJobRecord(entity: ConditionalPayloadEntity, assetKey?: string, reason: "admin" | "cleanup" = "admin") {
+    const jobId = entity.rowKey;
+    if (!entity.etag) throw new Error("Cache job deletion did not receive an ETag.");
+    try {
+      await this.jobTable.deleteEntity("job", jobId, { etag: entity.etag });
       logInfo("cache.delete.job_deleted", {
         assetKey,
         jobId,
@@ -1509,7 +1707,7 @@ export class AzureCacheStore implements CacheStore {
       });
       return true;
     } catch (error) {
-      if (isNotFound(error)) {
+      if (isNotFound(error) || (error as { statusCode?: number }).statusCode === 412) {
         return false;
       }
 

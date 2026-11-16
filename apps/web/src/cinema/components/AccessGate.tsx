@@ -14,8 +14,10 @@ import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/ca
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
 import { copy } from "../i18n";
+import type { AppSkin } from "../appearance";
 import type { AppTheme } from "../types";
 import { useColdStartWakeDialog } from "../use-service-wake";
+import { AppearancePicker } from "./AppearancePicker";
 import { ServiceWakeDialog } from "./ServiceWakeDialog";
 
 type AccessMode = "login" | "register" | "reset";
@@ -53,11 +55,15 @@ function initialInviteState(): { mode: AccessMode; inviteCode: string } {
 
 export function AccessGate({
   theme,
+  skin,
   onToggleTheme,
+  onSkinChange,
   onUnlock
 }: {
   theme: AppTheme;
+  skin: AppSkin;
   onToggleTheme: () => void;
+  onSkinChange: (skin: AppSkin) => void;
   onUnlock: (auth: AuthCheckResponse, options?: { openProfile?: boolean }) => void;
 }) {
   const [initialInvite] = useState(initialInviteState);
@@ -169,17 +175,20 @@ export function AccessGate({
   return (
     <main className="relative grid min-h-[100dvh] place-items-end px-3 pb-0 pt-16 sm:place-items-center sm:px-5 sm:py-10">
       <ServiceWakeDialog open={coldStartWakeDialog.open && loading} onOpenChange={coldStartWakeDialog.setOpen} />
-      <Button
-        className="absolute right-5 top-5"
-        type="button"
-        variant="outline"
-        size="icon"
-        onClick={onToggleTheme}
-        title={themeToggleTitle}
-      >
-        {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-        <span className="sr-only">{themeToggleTitle}</span>
-      </Button>
+      <div className="absolute right-3 top-3 flex items-center gap-2 sm:right-5 sm:top-5">
+        <AppearancePicker skin={skin} onSkinChange={onSkinChange} />
+        <Button
+          className="min-h-11 min-w-11"
+          type="button"
+          variant="outline"
+          size="icon"
+          onClick={onToggleTheme}
+          title={themeToggleTitle}
+        >
+          {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+          <span className="sr-only">{themeToggleTitle}</span>
+        </Button>
+      </div>
       <Card className="w-full max-w-md rounded-t-3xl border-b-0 bg-slate-950/88 sm:rounded-lg sm:border-b">
         <CardHeader className="p-5 pb-4 sm:p-5">
           <img alt="" className="mb-4 h-14 w-14 rounded-xl" src="/wwp-icon-192.png" />

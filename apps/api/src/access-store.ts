@@ -1,8 +1,9 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { TableClient } from "@azure/data-tables";
 import { DefaultAzureCredential } from "@azure/identity";
+import { creditHundredths } from "@wwpdw/shared";
 import type {
   AdminLoginAuditEntry,
   MovieRequestEntry,
@@ -215,6 +216,11 @@ function positiveInt(value: unknown, fallback: number, options: { min?: number; 
   return Math.min(max, Math.max(min, Math.floor(raw)));
 }
 
+function boundedCredits(value: number, fallback: number) {
+  const credits = Number.isFinite(value) ? value : fallback;
+  return creditHundredths(Math.min(memberCreditMax, Math.max(0, credits))) / 100;
+}
+
 function defaultCredits() {
   return positiveInt(process.env.MEMBER_DEFAULT_CREDITS, 200, { min: 0, max: memberCreditMax });
 }
@@ -295,7 +301,7 @@ function prepareStoredCode(code: StoredMemberCode, now = new Date()) {
     code.creditBalance = Math.max(0, legacyLimit - legacyUsed);
   }
   migrateStoredCodeCreditScale(code);
-  code.creditBalance = positiveInt(code.creditBalance, defaultCredits(), { min: 0, max: memberCreditMax });
+  code.creditBalance = boundedCredits(code.creditBalance, defaultCredits());
   pruneUsage(code, now);
   return code;
 }
@@ -334,7 +340,7 @@ function creditUsageList(code: StoredMemberCode, limit: number): MemberCreditUsa
 }
 
 function memberCreditDenial(summary: MemberCreditSummary, credits: number): MemberCreditLimitReason | undefined {
-  if (summary.remaining < credits) {
+  if (creditHundredths(summary.remaining) < creditHundredths(credits)) {
     return "balance";
   }
 
@@ -566,13 +572,13 @@ function listMovieRequestEntries(requests: StoredMovieRequest[], input: ListMovi
 
 function setCreditsOnStoredCode(code: StoredMemberCode, credits: number) {
   prepareStoredCode(code);
-  code.creditBalance = positiveInt(credits, 0, { min: 0, max: memberCreditMax });
+  code.creditBalance = boundedCredits(credits, 0);
   return publicCode(code);
 }
 
 function chargeStoredCode(code: StoredMemberCode, input: ChargeMemberCreditsInput): MemberCreditChargeResult {
   const now = new Date();
-  const credits = positiveInt(input.credits, 1, { min: 1, max: memberCreditMax });
+  const credits = boundedCredits(input.credits, 1);
   prepareStoredCode(code, now);
   const summary = creditSummary(code, now);
   const denial = memberCreditDenial(summary, credits);
@@ -605,7 +611,7 @@ function chargeStoredCode(code: StoredMemberCode, input: ChargeMemberCreditsInpu
     windowExpiresAt: input.windowExpiresAt
   };
   code.usage = [usage, ...usageEvents(code)];
-  code.creditBalance = Math.max(0, (code.creditBalance ?? 0) - credits);
+  code.creditBalance = (creditHundredths(summary.remaining) - creditHundredths(credits)) / 100;
   pruneUsage(code, now);
 
   return {
@@ -624,9 +630,11 @@ function playbackWindowExpiresAt(event: StoredMemberCreditUsage, windowMs: numbe
   return new Date(chargedAt + windowMs).toISOString();
 }
 
+type MemberPlaybackLookup = Pick<ChargeMemberPlaybackInput, "assetKey" | "line" | "windowHours">;
+
 function recentPlaybackCharge(
   code: StoredMemberCode,
-  input: ChargeMemberPlaybackInput,
+  input: MemberPlaybackLookup,
   now = new Date()
 ) {
   prepareStoredCode(code, now);
@@ -642,6 +650,17 @@ function recentPlaybackCharge(
     .sort((left, right) => right.at.localeCompare(left.at))[0];
 }
 
+function playbackCreditState(code: StoredMemberCode, input: MemberPlaybackLookup) {
+  const previous = recentPlaybackCharge(code, input);
+  return {
+    credits: creditSummary(code),
+    replay: Boolean(previous),
+    windowExpiresAt: previous
+      ? previous.windowExpiresAt ?? playbackWindowExpiresAt(previous, input.windowHours * 60 * 60 * 1000)
+      : undefined
+  };
+}
+
 function chargeStoredPlayback(code: StoredMemberCode, input: ChargeMemberPlaybackInput): MemberPlaybackChargeResult {
   const now = new Date();
   const windowMs = input.windowHours * 60 * 60 * 1000;
@@ -653,6 +672,10 @@ function chargeStoredPlayback(code: StoredMemberCode, input: ChargeMemberPlaybac
       code: publicCode(code),
       windowExpiresAt: previous.windowExpiresAt ?? playbackWindowExpiresAt(previous, windowMs)
     };
+  }
+
+  if (input.credits === 0) {
+    return { ok: true, charged: false, code: publicCode(code) };
   }
 
   const windowExpiresAt = new Date(now.getTime() + windowMs).toISOString();
@@ -934,6 +957,7 @@ export interface AccessStore {
   listMemberCreditUsage(id: string, limit: number): Promise<MemberCreditUsageList | undefined>;
   chargeMemberCredits(id: string, input: ChargeMemberCreditsInput): Promise<MemberCreditChargeResult | undefined>;
   chargeMemberPlayback(id: string, input: ChargeMemberPlaybackInput): Promise<MemberPlaybackChargeResult | undefined>;
+  getMemberPlaybackCreditState(id: string, input: MemberPlaybackLookup): Promise<ReturnType<typeof playbackCreditState> | undefined>;
   createMovieRequest(input: CreateMovieRequestInput): Promise<MovieRequestEntry>;
   listMovieRequests(input: ListMovieRequestsInput): Promise<MovieRequestEntry[]>;
   updateMovieRequestStatus(id: string, status: MovieRequestStatus): Promise<MovieRequestEntry | undefined>;
@@ -949,7 +973,7 @@ export interface AccessStore {
   revokeMemberCode(id: string): Promise<MemberAccessCode | undefined>;
   deleteMemberCode(id: string): Promise<boolean>;
   getMemberIdentity(id: string): Promise<AccessIdentity | undefined>;
-  findMemberByCode(code: string): Promise<AccessIdentity | undefined>;
+  findMemberByCode(code: string, options?: { recordUsage?: boolean }): Promise<AccessIdentity | undefined>;
   getHealth(): Promise<Record<string, unknown>>;
 }
 
@@ -1235,6 +1259,12 @@ class LocalAccessStore implements AccessStore {
     });
   }
 
+  async getMemberPlaybackCreditState(id: string, input: MemberPlaybackLookup) {
+    const state = await this.readState();
+    const code = state.codes[id];
+    return code ? playbackCreditState(code, input) : undefined;
+  }
+
   async chargeMemberPlayback(id: string, input: ChargeMemberPlaybackInput) {
     return this.updateState((state) => {
       const code = state.codes[id];
@@ -1356,16 +1386,38 @@ class LocalAccessStore implements AccessStore {
     });
   }
 
+  private get loginAuditPath() { return path.join(path.dirname(this.statePath), "access-login-audit.json"); }
+  private async readLoginAudit() {
+    try { return (JSON.parse(await readFile(this.loginAuditPath, "utf8")) as { audit?: AdminLoginAuditEntry[] }).audit ?? []; }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
+  }
   async recordLoginAudit(entry: AdminLoginAuditEntry) {
-    await this.updateState((state) => {
-      state.audit = [entry, ...(state.audit ?? [])].slice(0, loginAuditRetention);
-    });
+    // Login telemetry must not replace a previously read member/password state.
+    await mkdir(path.dirname(this.loginAuditPath), { recursive: true });
+    const startedAt = Date.now();
+    let lock;
+    for (;;) {
+      try { lock = await open(`${this.loginAuditPath}.lock`, "wx", 0o600); break; }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        if (Date.now() - startedAt >= 5_000) throw new Error("Login audit storage is locked by another operation.");
+        await sleep(10);
+      }
+    }
+    try {
+      const audit = [entry, ...await this.readLoginAudit()].slice(0, loginAuditRetention);
+      await this.writeState({ codes: {}, audit }, this.loginAuditPath);
+    } finally {
+      try { await lock.close(); }
+      finally { await rm(`${this.loginAuditPath}.lock`, { force: true }); }
+    }
   }
 
   async listLoginAudit(limit: number) {
-    const state = await this.readState();
-    return (state.audit ?? [])
-      .slice()
+    const [state, current] = await Promise.all([this.readState(), this.readLoginAudit()]);
+    const seen = new Set<string>();
+    return [...current, ...(state.audit ?? [])]
+      .filter((entry) => { if (seen.has(entry.id)) return false; seen.add(entry.id); return true; })
       .sort((left, right) => right.at.localeCompare(left.at))
       .slice(0, limit);
   }
@@ -1393,7 +1445,7 @@ class LocalAccessStore implements AccessStore {
     };
   }
 
-  async findMemberByCode(code: string) {
+  async findMemberByCode(code: string, options: { recordUsage?: boolean } = {}) {
     const state = await this.readState();
     const codeHash = hashCode(code);
     const match = Object.values(state.codes).find((item) => item.codeHash === codeHash);
@@ -1401,8 +1453,10 @@ class LocalAccessStore implements AccessStore {
       return undefined;
     }
 
-    match.lastUsedAt = new Date().toISOString();
-    await this.writeState(state);
+    if (options.recordUsage !== false) {
+      match.lastUsedAt = new Date().toISOString();
+      await this.writeState(state);
+    }
     return {
       role: "member" as const,
       memberId: match.id,
@@ -1441,13 +1495,13 @@ class LocalAccessStore implements AccessStore {
     return Object.values(state.invitations ?? {}).find((item) => item.codeHash === codeHash);
   }
 
-  private async writeState(state: LocalAccessState) {
-    await mkdir(path.dirname(this.statePath), { recursive: true });
-    const tempPath = `${this.statePath}.${process.pid}.${randomUUID()}.tmp`;
+  private async writeState(state: LocalAccessState, statePath = this.statePath) {
+    await mkdir(path.dirname(statePath), { recursive: true });
+    const tempPath = `${statePath}.${process.pid}.${randomUUID()}.tmp`;
     await writeFile(tempPath, `${JSON.stringify(state, null, 2)}\n`, "utf8");
     for (let attempt = 0; attempt < 5; attempt += 1) {
       try {
-        await rename(tempPath, this.statePath);
+        await rename(tempPath, statePath);
         return;
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
@@ -1792,16 +1846,38 @@ class AzureAccessStore implements AccessStore {
     return result;
   }
 
+  async getMemberPlaybackCreditState(id: string, input: MemberPlaybackLookup) {
+    await this.ensureReady();
+    const code = await this.getStored(id);
+    return code ? playbackCreditState(code, input) : undefined;
+  }
+
   async chargeMemberPlayback(id: string, input: ChargeMemberPlaybackInput) {
     await this.ensureReady();
-    const stored = await this.getStored(id);
-    if (!stored) {
-      return undefined;
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        const entity = await this.table.getEntity<PayloadEntity>("member", id);
+        const code = deserialize<StoredMemberCode>(entity);
+        const result = chargeStoredPlayback(code, input);
+        if (result.ok && result.charged) {
+          await this.table.updateEntity<PayloadEntity>({
+            partitionKey: "member",
+            rowKey: id,
+            codeHash: code.codeHash,
+            status: statusFor(code),
+            payload: serialize(code)
+          }, "Replace", { etag: entity.etag });
+        }
+        return result;
+      } catch (error) {
+        if (isNotFound(error)) {
+          return undefined;
+        }
+        if (!(typeof error === "object" && error && "statusCode" in error && error.statusCode === 412) || attempt >= 4) {
+          throw error;
+        }
+      }
     }
-
-    const result = chargeStoredPlayback(stored, input);
-    await this.save(stored);
-    return result;
   }
 
   async createMovieRequest(input: CreateMovieRequestInput) {
@@ -2000,7 +2076,7 @@ class AzureAccessStore implements AccessStore {
     };
   }
 
-  async findMemberByCode(code: string) {
+  async findMemberByCode(code: string, options: { recordUsage?: boolean } = {}) {
     await this.ensureReady();
     const codeHash = hashCode(code);
     const entities = this.table.listEntities<PayloadEntity>({
@@ -2015,8 +2091,10 @@ class AzureAccessStore implements AccessStore {
         return undefined;
       }
 
-      stored.lastUsedAt = new Date().toISOString();
-      await this.save(stored);
+      if (options.recordUsage !== false) {
+        stored.lastUsedAt = new Date().toISOString();
+        await this.save(stored);
+      }
       return {
         role: "member" as const,
         memberId: stored.id,

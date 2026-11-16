@@ -12,7 +12,11 @@ async function readInput(request: http.IncomingMessage) {
     if (length > 22 * 1024 * 1024) throw new Error("文件不能超过 20 MB。");
     chunks.push(buffer);
   }
-  return JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+  const value: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("请求参数必须是 JSON 对象。");
+  }
+  return value as Record<string, unknown>;
 }
 export async function handleMemberCollection(
   request: http.IncomingMessage, response: http.ServerResponse, pathname: string,

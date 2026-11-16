@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { CacheJob, SearchResult } from "@wwpdw/shared";
 
 type SourceTraceMetadata = {
@@ -28,6 +29,7 @@ export function createJob(input: {
 
   return {
     id: `job_${Date.now()}_${suffix}`,
+    attemptId: randomUUID(),
     assetKey: input.assetKey,
     title: input.title,
     source: input.source,

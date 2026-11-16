@@ -28,6 +28,14 @@ export function browseResponseIsCurrent(current: BrowseRequest, response: Browse
   return current.id === response.id && current.key === response.key;
 }
 
+export function invalidateBrowseRequests(state: BrowseRequestState): BrowseRequestState {
+  return {
+    active: { id: state.active.id + 1, key: "" },
+    loadingInitial: false,
+    loadingMore: false
+  };
+}
+
 export function startBrowseRequest(
   state: BrowseRequestState,
   options: { append: boolean; hasMore: boolean; key: string }

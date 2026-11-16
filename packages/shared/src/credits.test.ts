@@ -5,29 +5,27 @@ import {
   cacheCreditCost,
   defaultCreditPolicy,
   hasBillablePlaybackSize,
-  playbackCreditCost
+  playbackCreditCost,
+  type PlaybackLine
 } from "./index.js";
 
-test("playbackCreditCost prices domestic and international lines separately", () => {
-  assert.equal(defaultCreditPolicy.domesticPlaybackCreditBytes, 200 * 1000 * 1000);
-  assert.equal(defaultCreditPolicy.internationalPlaybackCreditBytes, 100 * 1000 * 1000);
+test("both lines price playback at one credit per decimal GB", () => {
+  assert.equal(defaultCreditPolicy.domesticPlaybackCreditBytes, 1_000_000_000);
+  assert.equal(defaultCreditPolicy.internationalPlaybackCreditBytes, 1_000_000_000);
   assert.equal(defaultCreditPolicy.playbackReplayFreeHours, 7 * 24);
-  assert.equal(playbackCreditCost(1, defaultCreditPolicy, "domestic"), 1);
-  assert.equal(playbackCreditCost(200 * 1000 * 1000, defaultCreditPolicy, "domestic"), 1);
-  assert.equal(playbackCreditCost(200 * 1000 * 1000 + 1, defaultCreditPolicy, "domestic"), 2);
-  assert.equal(playbackCreditCost(1_000_000_000, defaultCreditPolicy, "domestic"), 5);
-  assert.equal(playbackCreditCost(1_000_000_000, defaultCreditPolicy, "international"), 10);
-  assert.equal(playbackCreditCost(1_000_000_001, defaultCreditPolicy, "international"), 11);
+  for (const line of ["domestic", "international"] satisfies PlaybackLine[]) {
+    assert.equal(playbackCreditCost(1, defaultCreditPolicy, line), 0);
+    assert.equal(playbackCreditCost(1_000_000_000, defaultCreditPolicy, line), 1);
+    assert.equal(playbackCreditCost(4_130_000_000, defaultCreditPolicy, line), 4.13);
+    assert.equal(playbackCreditCost(4_134_999_999, defaultCreditPolicy, line), 4.13);
+    assert.equal(playbackCreditCost(4_135_000_000, defaultCreditPolicy, line), 4.14);
+  }
 });
 
-test("cacheCreditCost has a two-credit floor and grows per started 2 GB", () => {
-  assert.equal(defaultCreditPolicy.cacheCredits, 2);
-  assert.equal(defaultCreditPolicy.cacheCreditBytes, 2 * 1000 * 1000 * 1000);
-  assert.equal(cacheCreditCost(undefined, defaultCreditPolicy), 2);
-  assert.equal(cacheCreditCost(1, defaultCreditPolicy), 2);
-  assert.equal(cacheCreditCost(4_000_000_000, defaultCreditPolicy), 2);
-  assert.equal(cacheCreditCost(4_000_000_001, defaultCreditPolicy), 3);
-  assert.equal(cacheCreditCost(10_000_000_000, defaultCreditPolicy), 5);
+test("preparation is free at every size", () => {
+  assert.equal(defaultCreditPolicy.cacheCredits, 0);
+  assert.equal(cacheCreditCost(undefined, defaultCreditPolicy), 0);
+  assert.equal(cacheCreditCost(10_000_000_000, defaultCreditPolicy), 0);
 });
 
 test("playbackCreditCost refuses missing or invalid sizes", () => {
@@ -53,5 +51,5 @@ test("playbackCreditCost is zero when billing is disabled", () => {
 });
 
 test("playbackCreditCost defaults to the international line", () => {
-  assert.equal(playbackCreditCost(200 * 1000 * 1000, defaultCreditPolicy), 2);
+  assert.equal(playbackCreditCost(200 * 1000 * 1000, defaultCreditPolicy), 0.2);
 });

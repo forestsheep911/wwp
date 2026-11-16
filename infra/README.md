@@ -120,7 +120,7 @@ The index stores metadata and source page ids. Cache requests still refresh the
 selected Notion page before queueing work so temporary Notion file URLs are not
 trusted beyond the search interaction.
 
-Member passes use a simple 🍀 balance to control cache and playback cost and do not expire by date. New cache jobs spend the greater of `MEMBER_CACHE_CREDIT_COST` and `ceil(contentLength / MEMBER_CACHE_CREDIT_BYTES)`; cache hits and already-running jobs are free. Domestic playback spends 1🍀 per started `MEMBER_DOMESTIC_PLAYBACK_CREDIT_BYTES`, while international playback uses `MEMBER_PLAYBACK_CREDIT_BYTES`. The same member can replay the same asset on the same line for `MEMBER_PLAYBACK_REPLAY_FREE_HOURS` without another playback charge. New passes start with `MEMBER_DEFAULT_CREDITS` unless the admin enters a different balance.
+Member passes use a simple 🍀 balance for paid playback and do not expire by date. Preparing a file is free. Both paid lines charge 1 🍀 per decimal GB, rounded to two decimal places. The same member can replay the same asset on the same line for `MEMBER_PLAYBACK_REPLAY_FREE_HOURS` without another charge. New passes start with `MEMBER_DEFAULT_CREDITS` unless the admin enters a different balance.
 
 The Admin tab has a dedicated ready cached-video list, can retry failed cache jobs, and can delete failed/ready/stuck cache entries. Retry first refreshes the Notion media URL by the stored source page id when possible, then re-queues the same job. Deleting a ready entry removes the Blob plus the matching Table asset/job records.
 

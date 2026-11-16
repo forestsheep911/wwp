@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -36,35 +36,59 @@ test("playback replay is free only on the same line", async () => {
   try {
     const store = createAccessStore();
     const domestic = await store.chargeMemberPlayback("member_line_test", {
-      credits: 5,
+      credits: 4.13,
       assetKey: "asset-1",
       title: "Asset 1",
       line: "domestic",
       windowHours: 168
     });
-    const domesticReplay = await store.chargeMemberPlayback("member_line_test", {
-      credits: 5,
+    const restarted = createAccessStore();
+    const domesticQuote = await restarted.getMemberPlaybackCreditState("member_line_test", {
+      assetKey: "asset-1",
+      line: "domestic",
+      windowHours: 168
+    });
+    assert.equal(domestic?.ok && domestic.charged && domestic.charge.credits, 4.13);
+    assert.equal(domesticQuote?.credits.remaining, 95.87);
+    assert.equal(domesticQuote?.replay, true);
+    assert.equal(domesticQuote?.windowExpiresAt, domestic?.ok && domestic.windowExpiresAt);
+
+    const domesticReplay = await restarted.chargeMemberPlayback("member_line_test", {
+      credits: 4.13,
       assetKey: "asset-1",
       title: "Asset 1",
       line: "domestic",
       windowHours: 168
     });
     const international = await store.chargeMemberPlayback("member_line_test", {
-      credits: 10,
+      credits: 1,
       assetKey: "asset-1",
       title: "Asset 1",
       line: "international",
       windowHours: 168
     });
-    const usage = await store.listMemberCreditUsage("member_line_test", 10);
+    const insufficient = await restarted.chargeMemberPlayback("member_line_test", {
+      credits: 94.88,
+      assetKey: "asset-2",
+      title: "Asset 2",
+      line: "international",
+      windowHours: 168
+    });
+    assert.equal(insufficient?.ok, false);
+    assert.equal(insufficient && !insufficient.ok && insufficient.reason, "balance");
+
+    const usage = await createAccessStore().listMemberCreditUsage("member_line_test", 10);
 
     assert.equal(domestic?.ok && domestic.charged, true);
     assert.equal(domesticReplay?.ok && domesticReplay.charged, false);
     assert.equal(international?.ok && international.charged, true);
-    assert.equal(usage?.code.credits.remaining, 85);
+    assert.equal(usage?.code.credits.remaining, 94.87);
     assert.deepEqual(usage?.entries.map((entry) => entry.line), ["international", "domestic"]);
   } finally {
-    process.env.CACHE_BACKEND = previousBackend;
-    process.env.WWPDW_LOCAL_DATA_DIR = previousLocalDataDir;
+    if (previousBackend === undefined) delete process.env.CACHE_BACKEND;
+    else process.env.CACHE_BACKEND = previousBackend;
+    if (previousLocalDataDir === undefined) delete process.env.WWPDW_LOCAL_DATA_DIR;
+    else process.env.WWPDW_LOCAL_DATA_DIR = previousLocalDataDir;
+    await rm(localDataDir, { recursive: true, force: true });
   }
 });

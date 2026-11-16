@@ -13,21 +13,27 @@ import { PosterImage } from "./PosterImage";
 export function PersonDetail({
   person,
   works,
+  worksLoading = false,
+  worksError = "",
   loading,
   error,
   backLabel = "返回片库",
   onBack,
   onOpenWork,
-  onRetry
+  onRetry,
+  onRetryWorks
 }: {
   person?: PublicPersonDetail;
   works: SearchResult[];
+  worksLoading?: boolean;
+  worksError?: string;
   loading: boolean;
   error: string;
   backLabel?: string;
   onBack: () => void;
   onOpenWork: (work: SearchResult) => void;
   onRetry: () => void;
+  onRetryWorks?: () => void;
 }) {
   if (loading) {
     return <div className="grid min-h-72 place-items-center rounded-xl border border-slate-800 bg-slate-950/70"><Loader2 className="h-7 w-7 animate-spin text-emerald-300" aria-label="正在加载人物资料" /></div>;
@@ -104,16 +110,19 @@ export function PersonDetail({
       </header>
 
       <RelationshipExplorer key={person.personId} seed={{ person }} />
-      <section className="grid gap-3" aria-label="WWP 收录作品">
+      <section className="grid gap-3" aria-label="WWP 收录作品" aria-busy={worksLoading}>
         <div className="flex items-baseline justify-between gap-3 border-b border-slate-800 pb-2">
           <h2 className="text-sm font-semibold tracking-wide text-slate-200">WWP 收录作品</h2>
           <span className="text-xs text-slate-600">{filmography.length} 部</span>
         </div>
+        {worksLoading ? <p role="status" className="flex items-center gap-2 text-sm text-slate-400"><Loader2 className="h-4 w-4 animate-spin" />正在加载作品列表</p> : null}
+        {worksError ? <div role="alert" className="grid gap-2 rounded-lg border border-rose-400/30 bg-rose-400/10 p-3 text-sm text-rose-200"><p className="break-words">作品列表暂时无法加载。{worksError}</p><Button className="w-fit" variant="outline" disabled={worksLoading} onClick={onRetryWorks ?? onRetry}>重试作品列表</Button></div> : null}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
           {filmography.map((work) => {
             const result = resultByWorkId.get(work.workId);
+            const href = entityPath("work", result?.assetKey ?? work.workId);
             return (
-              <a href={result ? entityPath("work", result.assetKey) : undefined} className="group overflow-hidden rounded-xl border border-slate-800 bg-slate-900/70 text-left transition hover:-translate-y-0.5 hover:border-emerald-300/50 hover:shadow-xl hover:shadow-black/20 disabled:cursor-default disabled:hover:translate-y-0" aria-disabled={!result} key={work.workId} onClick={event => { if (result) followInternalLink(event, () => onOpenWork(result)); else event.preventDefault(); }}>
+              <a href={href} className="group overflow-hidden rounded-xl border border-slate-800 bg-slate-900/70 text-left transition hover:-translate-y-0.5 hover:border-emerald-300/50 hover:shadow-xl hover:shadow-black/20 disabled:cursor-default disabled:hover:translate-y-0" aria-disabled={!result && !href} key={work.workId} onClick={event => { if (result) followInternalLink(event, () => onOpenWork(result)); else if (!href) event.preventDefault(); }}>
                 <div className="aspect-[2/3] bg-slate-950">{result ? <PosterImage alt={result.title} className="h-full w-full object-cover" result={result} /> : <div className="grid h-full place-items-center"><Film className="h-8 w-8 text-slate-700" /></div>}</div>
                 <div className="grid gap-2 p-3">
                   <p className="line-clamp-2 text-sm font-semibold text-slate-100">{work.title ?? work.workId}</p>

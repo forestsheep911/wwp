@@ -1,4 +1,4 @@
-import { CheckCircle2, Download, Globe2, Loader2, MapPin, Play, Sparkles } from "lucide-react";
+import { CheckCircle2, Download, ExternalLink, Globe2, Loader2, MapPin, Play } from "lucide-react";
 import type { CacheAssetLookupResponse, PlaybackLine } from "@wwpdw/shared";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
@@ -17,24 +17,36 @@ const lineDetails: Record<PlaybackLine, {
   accent: string;
 }> = {
   domestic: {
-    label: "国内线路",
+    label: "收费国内线路",
     description: "通常更适合中国大陆网络",
     icon: MapPin,
     accent: "border-emerald-300/45 bg-emerald-300/[0.07] hover:bg-emerald-300/[0.12]"
   },
   international: {
-    label: "国际线路",
+    label: "收费国际线路",
     description: "通常更适合境外及跨境网络",
     icon: Globe2,
     accent: "border-sky-300/40 bg-sky-300/[0.06] hover:bg-sky-300/[0.11]"
   }
 };
 
+export type PlaybackLinePrice = { credits: number; estimated?: boolean };
+
+const optionClass = "cinema-line-option rounded-xl border text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 disabled:opacity-55";
+
+function priceLabel(price?: PlaybackLinePrice) {
+  if (!price) return "暂无法报价";
+  return `${price.estimated ? "约 " : ""}${price.credits.toLocaleString("zh-CN", { maximumFractionDigits: 2 })} 代币`;
+}
+
 export interface PlaybackLineChoice {
   assetKey: string;
   title: string;
   canPrepare: boolean;
   canDownload: boolean;
+  canFreePlay: boolean;
+  openingFreePlayback?: boolean;
+  prices?: Partial<Record<PlaybackLine, PlaybackLinePrice>>;
   loading: boolean;
   error?: string;
   availability?: Partial<Record<PlaybackLine, CacheAssetLookupResponse>>;
@@ -45,27 +57,29 @@ export function PlaybackLineDialog({
   preferredLine,
   onClose,
   onDownload,
+  onFreePlayback,
   onSelect
 }: {
   choice?: PlaybackLineChoice;
   preferredLine: PlaybackLine;
   onClose: () => void;
   onDownload: () => void;
+  onFreePlayback: () => void;
   onSelect: (line: PlaybackLine) => void;
 }) {
   return (
     <Dialog open={Boolean(choice)} onOpenChange={(open) => {
       if (!open) onClose();
     }}>
-      <DialogContent className="sm:w-[min(94vw,760px)]">
+      <DialogContent className="cinema-line-dialog sm:w-[min(94vw,560px)]">
         <DialogHeader>
           <div className="mb-1 flex items-center gap-2 text-emerald-300">
             <Play className="h-4 w-4 fill-current" />
             <span className="text-xs font-black tracking-[0.18em]">播放与下载</span>
           </div>
-          <DialogTitle>选择使用方式</DialogTitle>
+          <DialogTitle>选择播放或下载方式</DialogTitle>
           <DialogDescription>
-            选择一条在线播放线路，或免费下载原始媒体文件。
+            付费线路按 1 G = 1 代币计费，准备文件免费。
           </DialogDescription>
         </DialogHeader>
 
@@ -73,80 +87,69 @@ export function PlaybackLineDialog({
           <p className="line-clamp-2 text-sm font-semibold leading-5 text-slate-100">{choice?.title}</p>
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="cinema-line-options grid gap-3">
+          <button
+            className={`${optionClass} border-emerald-300/45 bg-emerald-300/10 hover:bg-emerald-300/20`}
+            disabled={!choice?.canFreePlay || choice.openingFreePlayback}
+            type="button"
+            onClick={onFreePlayback}
+          >
+            <span className="cinema-line-icon text-emerald-300">
+              {choice?.openingFreePlayback ? <Loader2 className="h-5 w-5 animate-spin" /> : <Play className="h-5 w-5" />}
+            </span>
+            <span className="grid min-w-0 gap-1">
+              <span className="flex flex-wrap items-center justify-between gap-2">
+                <strong className="text-base font-semibold text-slate-100">免费在线播放</strong>
+                <ExternalLink className="h-4 w-4 text-emerald-300" aria-hidden="true" />
+              </span>
+              <span className="text-xs text-slate-400">
+                {choice?.openingFreePlayback ? "正在获取播放地址…" : choice?.canFreePlay ? "通过 Notion 在新标签页打开" : "此规格暂无 Notion 播放地址"}
+              </span>
+            </span>
+          </button>
           {(["domestic", "international"] as const).map((line) => {
             const detail = lineDetails[line];
             const Icon = detail.icon;
             const status = choice?.availability?.[line];
             const playable = Boolean(status?.playable);
-            const enabled = !choice?.loading && (playable || Boolean(choice?.canPrepare));
+            const enabled = !choice?.loading && !choice?.openingFreePlayback && (playable || Boolean(choice?.canPrepare));
             const isPreferred = preferredLine === line;
             return (
-              <button
-                className={`group relative grid min-h-44 content-between gap-4 rounded-xl border p-4 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 disabled:cursor-wait disabled:border-slate-800 disabled:bg-slate-950/50 disabled:opacity-55 ${detail.accent}`}
-                disabled={!enabled}
-                key={line}
-                type="button"
-                onClick={() => onSelect(line)}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <span className="grid h-10 w-10 place-items-center rounded-full border border-white/10 bg-slate-950/80">
-                    <Icon className={`h-5 w-5 ${line === "domestic" ? "text-emerald-300" : "text-sky-300"}`} />
+              <button className={`${optionClass} ${detail.accent}`} disabled={!enabled} key={line} type="button" onClick={() => onSelect(line)}>
+                <span className="cinema-line-icon">
+                  <Icon className={`h-5 w-5 ${line === "domestic" ? "text-emerald-300" : "text-sky-300"}`} />
+                </span>
+                <span className="grid min-w-0 gap-1">
+                  <span className="flex flex-wrap items-center justify-between gap-2">
+                    <strong className="text-base font-semibold text-slate-100">{detail.label}</strong>
+                    <Badge variant="warning">{choice?.loading ? "正在报价…" : priceLabel(choice?.prices?.[line])}</Badge>
                   </span>
-                  {isPreferred ? (
-                    <Badge variant="muted">
-                      <Sparkles className="h-3 w-3" />
-                      上次使用
-                    </Badge>
-                  ) : null}
-                </div>
-                <div>
-                  <p className="font-black text-slate-50">{detail.label}</p>
-                  <p className="mt-1 text-xs leading-5 text-slate-400">{detail.description}</p>
-                </div>
-                <div className={`flex items-center gap-1.5 text-xs font-bold ${
-                  choice?.loading
-                    ? "text-slate-400"
-                    : playable
-                      ? "text-emerald-200"
-                      : choice?.canPrepare
-                        ? "text-amber-200"
-                        : "text-slate-500"
-                }`}>
-                  {choice?.loading
-                    ? <Loader2 className="h-4 w-4 animate-spin" />
-                    : playable
-                      ? <CheckCircle2 className="h-4 w-4" />
-                      : <Play className="h-4 w-4" />}
-                  {choice?.loading
-                    ? "正在检查"
-                    : playable
-                      ? "已准备，直接播放"
-                      : choice?.canPrepare
-                        ? "尚未准备，选择后开始准备"
-                        : "这条线路尚未准备"}
-                </div>
+                  <span className="text-xs text-slate-400">{detail.description}</span>
+                  <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                    <span className={`flex items-center gap-1.5 ${playable ? "text-emerald-200" : "text-amber-200"}`}>
+                      {choice?.loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : playable ? <CheckCircle2 className="h-3.5 w-3.5" /> : null}
+                      {choice?.loading ? "正在检查" : playable ? "已准备" : choice?.canPrepare ? "可免费准备" : "当前线路暂无可用资源"}
+                    </span>
+                    {isPreferred && <span className="text-slate-400">· 上次使用</span>}
+                  </span>
+                </span>
               </button>
             );
           })}
-
           <button
-            className="group relative grid min-h-44 content-between gap-4 rounded-xl border border-amber-300/40 bg-amber-300/[0.06] p-4 text-left transition-all hover:bg-amber-300/[0.11] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 disabled:cursor-not-allowed disabled:border-slate-800 disabled:bg-slate-950/50 disabled:opacity-55"
-            disabled={!choice?.canDownload}
+            className={`${optionClass} border-slate-700 bg-slate-900/55 hover:bg-slate-800`}
+            disabled={!choice?.canDownload || choice.openingFreePlayback}
             type="button"
             onClick={onDownload}
           >
-            <span className="grid h-10 w-10 place-items-center rounded-full border border-white/10 bg-slate-950/80">
-              <Download className="h-5 w-5 text-amber-200" />
+            <span className="cinema-line-icon text-slate-300"><Download className="h-5 w-5" /></span>
+            <span className="grid min-w-0 gap-1">
+              <span className="flex flex-wrap items-center justify-between gap-2">
+                <strong className="text-base font-semibold text-slate-100">下载原始文件</strong>
+                <Badge variant="muted">免费</Badge>
+              </span>
+              <span className="text-xs text-slate-400">保存所选规格的原始文件</span>
             </span>
-            <div>
-              <p className="font-black text-slate-50">免费下载</p>
-              <p className="mt-1 text-xs leading-5 text-slate-400">获取这个规格的原始媒体文件</p>
-            </div>
-            <div className="flex items-center gap-1.5 text-xs font-bold text-amber-200">
-              <Download className="h-4 w-4" />
-              获取下载地址
-            </div>
           </button>
         </div>
 
@@ -157,7 +160,7 @@ export function PlaybackLineDialog({
         ) : null}
 
         <div className="flex flex-col-reverse gap-2 border-t border-slate-800 pt-3 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-xs leading-5 text-slate-500">系统会记住上次使用的播放线路，仅作为下次的醒目标记。</p>
+          <p className="text-xs leading-5 text-slate-500">价格以播放确认时的报价为准。</p>
           <Button className="w-full sm:w-auto" type="button" variant="outline" onClick={onClose}>
             取消
           </Button>

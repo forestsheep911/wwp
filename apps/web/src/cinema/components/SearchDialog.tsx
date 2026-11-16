@@ -35,6 +35,7 @@ interface SearchDialogProps {
   onOpenChange: (open: boolean) => void;
   onQueryChange: (value: string) => void;
   onSearch: (event?: FormEvent<HTMLFormElement>) => void;
+  onRetry?: () => void;
   onSelectResult: (result: ResultWithCache) => void;
   onSelectPerson: (personId: string) => void;
 }
@@ -63,6 +64,7 @@ export function SearchDialog({
   onOpenChange,
   onQueryChange,
   onSearch,
+  onRetry,
   onSelectResult,
   onSelectPerson
 }: SearchDialogProps) {
@@ -111,8 +113,8 @@ export function SearchDialog({
           <DialogDescription>{copy.search.description}</DialogDescription>
         </DialogHeader>
         <form action="/" method="get" role="search" className="grid h-full min-h-0 grid-rows-[auto_auto_auto_minmax(0,1fr)]" onSubmit={submit}>
-          <div className="flex items-center gap-2 border-b border-slate-800 bg-slate-950/95 px-2 pt-[env(safe-area-inset-top)] sm:gap-3 sm:px-4 sm:pt-0 sm:pr-14">
-            <DialogClose type="button" className="grid h-12 w-12 shrink-0 place-items-center rounded-xl text-slate-300 active:bg-slate-800 sm:hidden">
+          <div className="cinema-search-input-row flex items-center gap-2 border-b border-slate-800 bg-slate-950/95 px-2 pt-[env(safe-area-inset-top)] sm:gap-3 sm:px-4 sm:pt-0 sm:pr-14">
+            <DialogClose type="button" className="grid h-12 w-12 shrink-0 place-items-center rounded-xl text-slate-300 active:bg-slate-800">
               <ArrowLeft className="h-5 w-5" />
               <span className="sr-only">返回</span>
             </DialogClose>
@@ -142,22 +144,24 @@ export function SearchDialog({
                 event.currentTarget.form?.requestSubmit();
               }}
             />
+            {query ? <Button variant="ghost" className="min-h-11 shrink-0 px-3" type="button" aria-label="清空搜索" onClick={() => { onQueryChange(""); inputRef.current?.focus(); }}>清空</Button> : null}
             <Button className="min-h-11 shrink-0 px-4" type="submit" disabled={!query.trim() || loading}>
               <span className="grid h-5 w-5 shrink-0 place-items-center">{loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}</span>
               搜索
             </Button>
           </div>
 
-          <div className="flex items-center justify-between px-4 py-1 text-xs text-slate-400"><span>{submittedQuery ? `搜索结果：${submittedQuery}` : "输入关键词并搜索"}{submittedQuery && query.trim() !== submittedQuery ? "（输入尚未提交）" : ""}</span><button type="button" disabled={!submittedQuery} onClick={async () => { if (!submittedQuery) return; try { const url = new URL("/search", location.origin); url.searchParams.set("q", submittedQuery); if (scope !== "all") url.searchParams.set("scope", scope); await navigator.clipboard.writeText(url.href); setCopyMessage("已复制"); } catch { setCopyMessage("复制失败，请重试"); } }}>{copyMessage || "复制搜索链接"}</button></div>
-          <div className="scrollbar-none flex min-h-13 items-center gap-2 overflow-x-auto border-b border-slate-900 bg-slate-950 px-3 py-2 sm:px-4">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 px-1 py-1 text-xs text-slate-400"><span>{submittedQuery ? `搜索结果：${submittedQuery}` : "输入关键词并搜索"}{submittedQuery && query.trim() !== submittedQuery ? "（输入尚未提交）" : ""}</span><button className="min-h-11 px-2" type="button" disabled={!submittedQuery} onClick={async () => { if (!submittedQuery) return; try { const url = new URL("/search", location.origin); url.searchParams.set("q", submittedQuery); if (scope !== "all") url.searchParams.set("scope", scope); await navigator.clipboard.writeText(url.href); setCopyMessage("已复制"); } catch { setCopyMessage("复制失败，请重试"); } }}>{copyMessage || "复制搜索链接"}</button></div>
+          <div className="cinema-search-scopes scrollbar-none flex min-h-13 items-center gap-2 overflow-x-auto border-b border-slate-900 bg-slate-950 px-3 py-2 sm:px-4">
             {searchScopes.map((option) => (
               <button
-                className={`min-h-9 flex-none rounded-full border px-3.5 text-sm font-semibold transition ${
+                className={`min-h-11 flex-none rounded-lg border px-3.5 text-sm font-semibold transition ${
                   scope === option.id
                     ? "border-emerald-300/40 bg-emerald-300 text-slate-950"
                     : "border-slate-800 bg-slate-900 text-slate-400 active:bg-slate-800"
                 }`}
                 key={option.id}
+                aria-pressed={scope === option.id}
                 type="button"
                 onClick={() => setScope(option.id)}
               >
@@ -166,7 +170,7 @@ export function SearchDialog({
             ))}
           </div>
 
-          <div className="grid min-h-0 bg-slate-950 lg:min-h-[420px] lg:grid-cols-[minmax(0,1fr)_360px]">
+          <div className="cinema-search-results grid min-h-0">
             <section className="flex min-h-0 flex-col border-slate-800 lg:border-r">
               <div className="flex h-12 items-center justify-between gap-3 border-b border-slate-900 px-4">
                 <p className="truncate text-sm font-semibold text-slate-400">
@@ -180,8 +184,8 @@ export function SearchDialog({
 
               <div ref={scrollRef} onScroll={event => writeSession("search-scroll", event.currentTarget.scrollTop)} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] sm:h-full sm:max-h-none sm:min-h-0 sm:pb-2 sm:[scrollbar-gutter:stable]">
                 {error ? (
-                  <div className="m-2 rounded-md border border-rose-400/30 bg-rose-400/10 px-4 py-3 text-sm font-semibold text-rose-200">
-                    {error} <button type="button" onClick={() => onSearch()}>重试搜索</button>
+                  <div role="alert" className="m-2 break-words rounded-md border border-rose-400/30 bg-rose-400/10 px-4 py-3 text-sm font-semibold text-rose-200">
+                    {error} <button type="button" disabled={loading} onClick={onRetry ?? (() => onSearch())}>重试搜索</button>
                   </div>
                 ) : null}
                 {!hasQuery ? (
@@ -189,7 +193,7 @@ export function SearchDialog({
                 ) : loading && visibleResults.length === 0 && people.length === 0 ? (
                   <SearchLoadingRows />
                 ) : visibleResults.length === 0 && (scope !== "all" || people.length === 0) ? (
-                  <SearchEmptyState query={normalizedQuery} />
+                  error ? null : <SearchEmptyState query={normalizedQuery} />
                 ) : (
                   <div className="grid gap-3">
                     {scope === "all" && people.length > 0 ? (
@@ -223,20 +227,7 @@ export function SearchDialog({
               </div>
             </section>
 
-            <aside className="hidden min-h-0 bg-slate-950/80 lg:block">
-              {activeResult ? (
-                <SearchPreview result={activeResult} />
-              ) : (
-                <div className="grid h-full min-h-[420px] place-items-center px-6 text-center">
-                  <div className="grid gap-3">
-                    <div className="mx-auto grid h-12 w-12 place-items-center rounded-md border border-slate-800 bg-slate-900 text-slate-500">
-                      <Film className="h-5 w-5" />
-                    </div>
-                    <p className="text-sm font-semibold text-slate-400">{copy.search.chooseResult}</p>
-                  </div>
-                </div>
-              )}
-            </aside>
+
           </div>
         </form>
       </SearchSurface>
@@ -303,8 +294,8 @@ function SearchResultRow({
   const variantCount = result.variants?.length ?? 0;
 
   return (
-    <a href={entityPath("work", result.assetKey)}
-      className={`grid min-h-20 w-full grid-cols-[52px_minmax(0,1fr)] gap-3 rounded-xl px-3 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 sm:grid-cols-[44px_minmax(0,1fr)] sm:rounded-md sm:py-2.5 ${
+    <a href={entityPath("work", result.assetKey)} aria-label={`${result.title}，查看详情`}
+      className={`cinema-search-result w-full text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
         active ? "bg-slate-800/80 text-slate-50" : "text-slate-300 hover:bg-slate-900"
       }`}
       onClick={event => followInternalLink(event, onSelect)}
@@ -417,7 +408,7 @@ function MiniPoster({ result }: { result: SearchResult }) {
 function Poster({ result }: { result: SearchResult }) {
   return (
     <div className="relative aspect-[16/10] overflow-hidden bg-slate-900">
-      <div className="absolute inset-0 grid place-items-center bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950 text-5xl font-black text-emerald-100">
+      <div className="poster-placeholder absolute inset-0 grid place-items-center text-5xl font-black">
         {titleInitial(result.title)}
       </div>
       <PosterImage
@@ -433,6 +424,9 @@ function Poster({ result }: { result: SearchResult }) {
 }
 
 function SearchSurface({ standalone, children, className }: { standalone: boolean; children: ReactNode; className: string; hideCloseButton?: boolean }) {
-  return standalone ? <section aria-label="搜索" className="h-[calc(100dvh-10rem)] min-h-[480px] overflow-hidden rounded-lg border border-slate-800">{children}</section>
-    : <DialogContent hideCloseButton className={className}>{children}</DialogContent>;
+  if (standalone) return <section className="cinema-search" aria-label="搜索">
+    <div className="cinema-search-title"><h1>搜索影片与人物</h1><p>输入片名、导演或演员。</p></div>
+    <div className="cinema-search-form-surface">{children}</div>
+  </section>;
+  return <DialogContent className={`cinema-search ${className}`} hideCloseButton>{children}</DialogContent>;
 }

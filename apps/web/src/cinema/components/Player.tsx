@@ -8,6 +8,7 @@ import { Button } from "../../components/ui/button";
 import { reportPlaybackDiagnostic } from "../../api";
 import { formatLongDate } from "../format";
 import { copy } from "../i18n";
+import { observeAppearanceColors, readAppearanceColors } from "../use-appearance-colors";
 import { MediaDiagnosticsView } from "./MediaDiagnosticsView";
 import {
   fatalPlaybackFailure,
@@ -120,7 +121,7 @@ function ArtPlayerView({
           });
         }
       },
-      theme: "#34d399",
+      theme: readAppearanceColors().accent400,
       volume: 0.8,
       autoplay: false,
       autoSize: true,
@@ -142,6 +143,9 @@ function ArtPlayerView({
       }
     });
     artRef.current = art;
+    const stopAppearanceUpdates = observeAppearanceColors((colors) => {
+      art.theme = colors.accent400;
+    });
 
     const lastReportedAt = new Map<string, number>();
     const reportVideoState = (event: Event) => {
@@ -217,6 +221,7 @@ function ArtPlayerView({
     }, 60_000);
 
     return () => {
+      stopAppearanceUpdates();
       saveProgress(); window.removeEventListener("pagehide", saveProgress);
       window.clearInterval(renewTimer);
       diagnosticEvents.forEach((eventName) => art.video.removeEventListener(eventName, reportVideoState));

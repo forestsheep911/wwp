@@ -40,12 +40,12 @@ export function RatingRadar({ ratings }: { ratings: CompositeRatingValue[] }) {
           </g>
         ))}
         {axes.map((axis, index) => { const p = point(index, 100); return <line key={axis.source} x1="180" y1="150" x2={p.x} y2={p.y} stroke="currentColor" className="text-slate-700" />; })}
-        {complete && <polygon points={values.map((value, index) => { const p = point(index, value.normalized!); return `${p.x},${p.y}`; }).join(" ")} fill="rgb(52 211 153 / 0.16)" stroke="#6ee7b7" strokeWidth="2" strokeLinejoin="round" />}
+        {complete && <polygon points={values.map((value, index) => { const p = point(index, value.normalized!); return `${p.x},${p.y}`; }).join(" ")} fill="color-mix(in srgb, var(--color-emerald-400) 16%, transparent)" stroke="var(--color-emerald-300)" strokeWidth="2" strokeLinejoin="round" />}
         {values.map((value, index) => {
           const label = point(index, 123);
           const p = value.normalized === undefined ? undefined : point(index, value.normalized);
           return <g key={value.source}>
-            {p && <circle cx={p.x} cy={p.y} r="4" fill="#6ee7b7" stroke="#0f172a" strokeWidth="2"><title>{value.label}：{value.raw}（归一化 {Math.round(value.normalized!)}）</title></circle>}
+            {p && <circle cx={p.x} cy={p.y} r="4" fill="var(--color-emerald-300)" stroke="var(--page-background, var(--skin-page-background))" strokeWidth="2"><title>{value.label}：{value.raw}（归一化 {Math.round(value.normalized!)}）</title></circle>}
             <text x={label.x} y={label.y - 3} textAnchor="middle" fill="currentColor" className="text-slate-300" fontSize="11">{value.label}</text>
             <text x={label.x} y={label.y + 13} textAnchor="middle" fill="currentColor" className={p ? "text-emerald-300" : "text-slate-500"} fontSize="12">{p ? value.raw : "暂无"}</text>
           </g>;

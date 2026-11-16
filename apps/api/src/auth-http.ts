@@ -12,6 +12,18 @@ export function requestOrigin(request: http.IncomingMessage) {
   return typeof raw === "string" ? raw.replace(/\/$/, "") : undefined;
 }
 
+export function publicAuthRequestAllowed(request: http.IncomingMessage, origins = allowedOrigins()) {
+  // Origin is browser-controlled. Never infer its trust from Host or forwarded headers.
+  if (request.headers.origin !== undefined) {
+    const origin = requestOrigin(request);
+    return Boolean(origin && origin !== "null" && origins.has(origin));
+  }
+  // Keep non-browser CLI authentication working while rejecting an explicitly
+  // cross-site browser request whose Origin is absent.
+  const site = request.headers["sec-fetch-site"];
+  return site === undefined || site === "same-origin" || site === "same-site" || site === "none";
+}
+
 export function applyCors(request: http.IncomingMessage, response: http.ServerResponse) {
   const origin = requestOrigin(request);
   if (!origin || !allowedOrigins().has(origin)) return false;
@@ -26,7 +38,13 @@ export function applyCors(request: http.IncomingMessage, response: http.ServerRe
 
 export function readCookie(request: http.IncomingMessage, name = sessionCookieName) {
   const item = (request.headers.cookie ?? "").split(";").map((part) => part.trim()).find((part) => part.startsWith(`${name}=`));
-  return item ? decodeURIComponent(item.slice(name.length + 1)) : undefined;
+  if (!item) return undefined;
+  try {
+    return decodeURIComponent(item.slice(name.length + 1));
+  } catch {
+    // A corrupt browser cookie is an absent session, not a server failure.
+    return undefined;
+  }
 }
 
 export function sessionCookie(value: string, expiresAt: string) {

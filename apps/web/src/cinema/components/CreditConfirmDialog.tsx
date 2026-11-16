@@ -75,7 +75,7 @@ function explanation(preview: CreditPreviewResponse, policy: CreditPolicyRespons
     if (preview.freeReason === "admin") {
       return copy.credit.explanations.adminCache;
     }
-    return copy.credit.explanations.cacheCharge(credits);
+    return copy.credit.explanations.cacheFree;
   }
 
   if (preview.freeReason === "playback_replay") {
@@ -89,7 +89,6 @@ function explanation(preview: CreditPreviewResponse, policy: CreditPolicyRespons
   }
   return copy.credit.explanations.playbackCharge(
     credits,
-    preview.line ?? "international",
     formatReplayWindow(policy.playbackReplayFreeHours)
   );
 }

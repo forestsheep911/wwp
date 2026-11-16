@@ -1,3 +1,4 @@
+export { CacheJobOwnershipError, assetOwnedByJob } from "./job-ownership.js";
 export { createCollectionDocumentStore, LocalCollectionDocumentStore, CollectionConflict } from "./member-collection-store.js";
 export type { CollectionDocumentStore } from "./member-collection-store.js";
 export { AzurePublicIdentityStorage, PublicIdentityConflict } from "./public-identity-storage.js";

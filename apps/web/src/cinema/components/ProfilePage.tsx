@@ -19,6 +19,8 @@ import {
   Sun
 } from "lucide-react";
 import type { AppTheme } from "../types";
+import type { AppSkin } from "../appearance";
+import { SkinChoices } from "./AppearancePicker";
 
 interface ProfilePageProps {
   accountLabel: string;
@@ -28,6 +30,7 @@ interface ProfilePageProps {
   noticeUnreadCount: number;
   showAdmin: boolean;
   theme: AppTheme;
+  skin: AppSkin;
   onLock: () => void;
   onOpenAdmin: () => void;
   onOpenCached: () => void;
@@ -42,6 +45,7 @@ interface ProfilePageProps {
   onOpenSpending: () => void;
   onOpenTasks: () => void;
   onToggleTheme: () => void;
+  onSkinChange: (skin: AppSkin) => void;
 }
 
 export function ProfilePage({
@@ -52,6 +56,7 @@ export function ProfilePage({
   noticeUnreadCount,
   showAdmin,
   theme,
+  skin,
   onLock,
   onOpenAdmin,
   onOpenCached,
@@ -65,7 +70,8 @@ export function ProfilePage({
   onOpenProfile,
   onOpenSpending,
   onOpenTasks,
-  onToggleTheme
+  onToggleTheme,
+  onSkinChange
 }: ProfilePageProps) {
   return (
     <section className="mx-auto grid max-w-2xl gap-5 pb-3" aria-labelledby="profile-page-title">
@@ -124,6 +130,13 @@ export function ProfilePage({
           detail="只影响当前设备"
           onClick={onToggleTheme}
         />
+      </ProfileSection>
+
+      <ProfileSection title="影院皮肤">
+        <div className="grid min-w-0 gap-3 p-3 sm:p-4">
+          <p className="text-xs leading-5 text-slate-400">换一套喜欢的配色，深浅外观可单独切换。</p>
+          <SkinChoices skin={skin} onSkinChange={onSkinChange} />
+        </div>
       </ProfileSection>
 
       <button

@@ -15,6 +15,15 @@ export function readJsonStorage<T>(key: string, fallback: T): T {
   }
 }
 
-export function writeJsonStorage<T>(key: string, value: T) {
-  localStorage.setItem(key, JSON.stringify(value));
+// Browser preferences and caches are optional; callers retain their in-memory
+// state when persistence is blocked, full or cannot serialize the supplied value.
+export function writeJsonStorage<T>(key: string, value: T): boolean {
+  try {
+    const serialized = JSON.stringify(value);
+    if (serialized === undefined) return false;
+    localStorage.setItem(key, serialized);
+    return true;
+  } catch {
+    return false;
+  }
 }

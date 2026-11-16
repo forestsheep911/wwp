@@ -5,8 +5,8 @@ import test from "node:test";
 const appSource = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
 const apiSource = readFileSync(new URL("../src/api.ts", import.meta.url), "utf8");
 
-test("playback admission carries the selected playback line", () => {
-  assert.match(appSource, /requestPlaybackAdmission\(assetKey, undefined, line\)/);
+test("playback admission carries the selected line and the current ownership ticket", () => {
+  assert.match(appSource, /requestPlaybackAdmission\(assetKey, owner\.ticketId\(token\), line\)/);
   assert.match(apiSource, /if \(line\) params\.set\("line", line\)/);
 });
 
@@ -18,8 +18,13 @@ test("an admission failure exits the non-dismissible player-opening screen", () 
   assert.ok(executeOpenPlayer);
   assert.match(
     executeOpenPlayer,
-    /catch \(playbackError\) \{\s*setPlaybackOpening\(false\);\s*handleRequestError/,
+    /catch \(playbackError\) \{\s*if \(!owner\.isCurrent\(token\)\) return;\s*resetPlayback\(false\);\s*handleRequestError/,
   );
+  const resetPlayback = appSource.match(/function resetPlayback\([\s\S]*?\n  function closePlayer/)?.[0];
+  assert.ok(resetPlayback);
+  assert.match(resetPlayback, /playbackOwnershipRef\.current\.invalidate\(\)/);
+  assert.match(resetPlayback, /setPlaybackOpening\(false\)/);
+  assert.match(resetPlayback, /setPlaybackQueue\(undefined\)/);
 });
 
 test("domestic playback does not require a service worker before opening", () => {

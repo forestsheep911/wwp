@@ -11,7 +11,21 @@ function isNotionFileUrl(url: URL) {
 }
 
 function isNotionSignedUrl(url: URL) {
-  return /(^|\.)notion\.site$/i.test(url.hostname) && url.pathname.startsWith("/signed/");
+  return /(^|\.)notion\.(site|so)$/i.test(url.hostname) && url.pathname.startsWith("/signed/");
+}
+
+export function isNotionPlaybackUrl(value: string) {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password && (
+      isNotionFileUrl(url) ||
+      isNotionSignedUrl(url) ||
+      url.hostname === "secure.notion-static.com" ||
+      /^prod-files-secure\.s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/i.test(url.hostname)
+    );
+  } catch {
+    return false;
+  }
 }
 
 function isGenericDownloadName(value: string | null) {

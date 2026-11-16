@@ -10,6 +10,7 @@ export { defaultCreditPolicy, playbackCreditCost } from "@wwpdw/shared";
 
 export type ResultWithCache = SearchResult & { cache?: CacheAsset };
 export type AppTab =
+  | "home"
   | "library"
   | "people"
   | "statistics"
@@ -23,7 +24,7 @@ export type AppTab =
   | "admin"
   | "tasks"
   | "forum";
-export type BrowseChannel = "recommended" | "movie" | "tv" | "animation";
+export type BrowseChannel = "recommended" | "movie" | "tv" | "animation" | "children";
 export type BrowseViewId =
   | "lucky"
   | "recent"

@@ -1,4 +1,4 @@
-import type { SearchResult } from "@wwpdw/shared";
+import { isChildrenBrowseEligible, type SearchResult } from "@wwpdw/shared";
 import type { BrowseChannel } from "./types";
 
 function normalizedMetadataText(result: SearchResult) {
@@ -59,6 +59,8 @@ export function resultMatchesBrowseChannel(result: SearchResult, channel: Browse
   if (channel === "recommended") {
     return true;
   }
+
+  if (channel === "children") return isChildrenBrowseEligible(result);
 
   const text = normalizedMetadataText(result);
   if (channel === "animation") {
