@@ -1,5 +1,12 @@
 # WWP Project Instructions
 
+## Production web source
+
+- `main` is the canonical source for the production UI, shared runtime dependencies, and BFF. Commit and merge production changes from feature worktrees into `main` before deploying. A feature worktree or an ignored release directory must not be the only copy of deployed source.
+- Before changing the production UI, identify the last successful deployment's source and assets. Preserve its build and BFF, and confirm that an unmodified rebuild reproduces the production asset bytes before applying a patch. A successful upload and agreement with a newly built local bundle alone do not establish that the correct UI was deployed.
+- Build production web assets with an explicitly empty `VITE_API_BASE_URL`, as the deployment script does. Verify the intended commit, the public JS/CSS bytes, and the BFF version after publishing. Preserve unrelated worktree changes and exclude them from commits and release artifacts.
+- The 2026-11-17 integration brings the deployed compact UI, Pencil compatibility, and the API baseline dependencies into `main`. Historical recovery evidence remains in `.audit/pencil-ui-recovery/`; normal builds must not require that directory or the adjacent feature worktree.
+
 ## Windows and macOS compatibility
 
 - Consider both Windows and macOS for every workflow, script, tool choice, and change. Identify platform-specific dependencies and provide equivalent behavior on both platforms when applicable.

@@ -55,6 +55,19 @@ Azure control flow lives in `infra/lib/native-operations.mjs`. When changing an
 operation, update both implementations and their tests. Unsupported parameter
 expressions stop instead of being evaluated or guessed.
 
+## Choose the production source
+
+Deploy the committed web, shared-package, and BFF sources from `main`. Merge
+changes from feature worktrees before publishing. Record the commit and the
+generated asset hashes, then verify those assets on the public site. Ignored
+release folders can retain rollback artifacts, but must not supply dependencies
+that are missing from Git.
+
+Before a UI change, reproduce the current production assets from the intended
+baseline with `VITE_API_BASE_URL='' npm run build --workspace @wwpdw/web`. This
+check prevents a successful deployment from replacing a newer UI with an older
+checkout. Keep unrelated local edits out of release commits.
+
 The frontend builds with an empty `VITE_API_BASE_URL`, rejects cross-origin
 API URLs in every JS chunk, deploys frontend and BFF together, and removes legacy
 Function settings only after a successful deploy. It then compares the public
