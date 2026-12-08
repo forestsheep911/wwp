@@ -310,9 +310,9 @@ export function resetPassword(token: string, password: string) {
   }, { recoverCsrf: false, publicAuth: true });
 }
 
-export function issueVipCode(type: import("@wwpdw/shared").VipType) {
-  return request<{ code: string; expiresAt: string }>(apiUrl("/api/admin/vip-codes"), {
-    method: "POST", body: JSON.stringify({ type })
+export function issueVipCode(type: import("@wwpdw/shared").VipType, durationDays: number) {
+  return request<{ code: string; type: import("@wwpdw/shared").VipType; durationDays: number; expiresAt: string }>(apiUrl("/api/admin/vip-codes"), {
+    method: "POST", body: JSON.stringify({ type, durationDays })
   });
 }
 

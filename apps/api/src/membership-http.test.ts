@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -95,9 +95,11 @@ test("email members browse, redeem independently scoped VIPs, and recover access
       return { cookie, csrf: payload.csrfToken, auth: payload.auth };
     }
     async function issue(type: string) {
-      const response = await request("/admin/vip-codes", { type }, admin);
+      const response = await request("/admin/vip-codes", { type, durationDays: 30 }, admin);
       assert.equal(response.status, 201);
-      return (await response.json()).code as string;
+      const issued = await response.json();
+      assert.equal(issued.durationDays, 30);
+      return issued.code as string;
     }
 
     const admin = await sessionFrom(await request("/auth/login", { passcode: adminKey }), 200);
@@ -107,6 +109,9 @@ test("email members browse, redeem independently scoped VIPs, and recover access
     assert.equal((await request("/auth/email-register", { ...credentials, email: "Viewer@EXAMPLE.TEST" })).status, 409);
     assert.equal((await request("/auth/register", {})).status, 410);
     assert.equal((await request("/admin/vip-codes", { type: "bl" }, viewer)).status, 403);
+    for (const durationDays of [undefined, 0, 1.5, 3651, "30"]) {
+      assert.equal((await request("/admin/vip-codes", { type: "cinema", durationDays }, admin)).status, 400);
+    }
     const search = await request("/search?q=Membership%20fixture%20film", undefined, viewer);
     assert.equal(search.status, 200);
     const browse = await search.json();
@@ -122,7 +127,15 @@ test("email members browse, redeem independently scoped VIPs, and recover access
     const cinema = await issue("cinema");
     const normalRedeem = await request("/member/redeem-vip", { code: cinema }, viewer);
     assert.equal(normalRedeem.status, 200);
-    assert.deepEqual((await normalRedeem.json()).member.contentScopes, []);
+    const normalMember = (await normalRedeem.json()).member;
+    assert.deepEqual(normalMember.contentScopes, []);
+    const renewal = await issue("cinema");
+    const renewed = await request("/member/redeem-vip", { code: renewal }, viewer);
+    assert.equal(renewed.status, 200);
+    const renewedExpiry = (await renewed.json()).member.vipExpiresAt.cinema;
+    assert.equal(Date.parse(renewedExpiry) - Date.parse(normalMember.vipExpiresAt.cinema), 30 * 86_400_000);
+    const replay = await request("/member/redeem-vip", { code: renewal }, viewer);
+    assert.equal((await replay.json()).member.vipExpiresAt.cinema, renewedExpiry);
     const unlocked = await request("/search?q=Membership%20fixture%20film", undefined, viewer);
     assert.equal((await unlocked.json()).results[0].sourceUrl, film.sourceUrl);
     const download = await request("/direct-download", {
@@ -169,6 +182,23 @@ test("email members browse, redeem independently scoped VIPs, and recover access
     const resumed = await sessionFrom(await request("/auth/email-login", { email: credentials.email, password: newPassword }), 200);
     assert.equal(resumed.auth.member.canPlay, true);
     assert.equal(resumed.auth.member.id, viewer.auth.member.id);
+    const statePath = path.join(dir, "access-state.json");
+    const stored = JSON.parse(await readFile(statePath, "utf8"));
+    const scopedAccount = stored.membership[`account:${winner.auth.member.id}`].value;
+    scopedAccount.vipExpiresAt.bl = "2000-01-01T00:00:00.000Z";
+    await writeFile(statePath, JSON.stringify(stored));
+    const activeSession = winner === viewer ? resumed : winner;
+    const afterBlExpiry = await request("/auth/check", undefined, activeSession);
+    assert.deepEqual((await afterBlExpiry.json()).member.contentScopes, ["extras", "adult"]);
+    assert.equal((await request("/playback/fixture-bl-video", {}, activeSession)).status, 403);
+    const viewerAccount = stored.membership[`account:${viewer.auth.member.id}`].value;
+    for (const type of Object.keys(viewerAccount.vipExpiresAt)) {
+      viewerAccount.vipExpiresAt[type] = "2000-01-01T00:00:00.000Z";
+    }
+    await writeFile(statePath, JSON.stringify(stored));
+    const expired = await request("/auth/check", undefined, resumed);
+    assert.equal((await expired.json()).member.canPlay, false);
+    assert.equal((await request("/direct-download", { assetKey: film.assetKey }, resumed)).status, 403);
     assert.equal((await request(`/admin/member-codes/${viewer.auth.member.id}/delete`, {}, admin)).status, 200);
     const recreated = await sessionFrom(await request("/auth/email-register", credentials), 201);
     assert.notEqual(recreated.auth.member.id, viewer.auth.member.id);

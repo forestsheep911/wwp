@@ -79,7 +79,7 @@ import {
 import { createCacheStore, createPersonCatalogStore, createSearchIndexStore, createTspdtBrowseStore, emptyPersonCatalogState, isFreshReady } from "@wwpdw/cache-store";
 import { createAccessStore, type AccessIdentity, type MemberCreditUsageList } from "./access-store.js";
 import { Membership, normalizedEmail, passwordResetMailer, validPassword } from "./membership.js";
-import { VIP_TYPES } from "@wwpdw/shared";
+import { VIP_MAX_DURATION_DAYS, VIP_TYPES } from "@wwpdw/shared";
 import { AiSummaryConfigError, AiSummaryTimeoutError, summarizeMovie } from "./ai-summary.js";
 import { isDirectMediaDownloadUrl } from "./direct-download.js";
 import { stableBrowseTie } from "./browse-order.js";
@@ -635,7 +635,8 @@ function authPayload(identity: AccessIdentity): AuthCheckResponse {
         contentScopes: identity.contentScopes ?? [],
         emailAccount: identity.emailAccount,
         canPlay: identity.canPlay,
-        vipTypes: identity.vipTypes
+        vipTypes: identity.vipTypes,
+        vipExpiresAt: identity.vipExpiresAt
       }
       : undefined
   };
@@ -5230,13 +5231,17 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
 
     if (request.method === "POST" && pathname === "/api/admin/vip-codes") {
       if (!requireAdmin(identity, response, context)) return;
-      const { type } = await readBody<{ type?: unknown }>(request);
+      const { type, durationDays } = await readBody<{ type?: unknown; durationDays?: unknown }>(request);
       const plan = VIP_TYPES.find((item) => item.id === type);
       if (!plan) {
         sendJson(response, 400, { error: "请选择有效的 VIP 类型。" });
         return;
       }
-      sendJson(response, 201, await membership.issue(plan.id), { "Cache-Control": "no-store" });
+      if (typeof durationDays !== "number" || !Number.isInteger(durationDays) || durationDays < 1 || durationDays > VIP_MAX_DURATION_DAYS) {
+        sendJson(response, 400, { error: `会员时长须为 1 至 ${VIP_MAX_DURATION_DAYS} 天的整数。` });
+        return;
+      }
+      sendJson(response, 201, await membership.issue(plan.id, durationDays), { "Cache-Control": "no-store" });
       return;
     }
 
@@ -5831,8 +5836,13 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
       const encodedAssetKey = mediaMatch[1].endsWith(".mp4")
         ? mediaMatch[1].slice(0, -4)
         : mediaMatch[1];
+      const assetKey = decodeURIComponent(encodedAssetKey);
+      if (identity?.emailAccount && !await canIdentityAccessAssetKey(assetKey, identity)) {
+        sendJson(response, 403, { error: "当前账号没有播放该内容的权限。" });
+        return;
+      }
       await handleLocalMedia(
-        decodeURIComponent(encodedAssetKey),
+        assetKey,
         url.searchParams.get("grant"),
         url.searchParams.get("admission"),
         request,
@@ -5844,8 +5854,13 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
 
     const hlsMatch = pathname.match(/^\/api\/hls\/([^/]+)\/([^/]+)$/);
     if ((request.method === "GET" || request.method === "HEAD") && hlsMatch) {
+      const assetKey = decodeURIComponent(hlsMatch[1]);
+      if (identity?.emailAccount && !await canIdentityAccessAssetKey(assetKey, identity)) {
+        sendJson(response, 403, { error: "当前账号没有播放该内容的权限。" });
+        return;
+      }
       await handleLocalHls(
-        decodeURIComponent(hlsMatch[1]),
+        assetKey,
         decodeURIComponent(hlsMatch[2]),
         url.searchParams.get("grant"),
         url.searchParams.get("admission"),

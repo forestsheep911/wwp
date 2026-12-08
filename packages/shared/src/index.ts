@@ -957,6 +957,7 @@ export interface AuthCheckResponse {
     emailAccount?: boolean;
     canPlay?: boolean;
     vipTypes?: import("./content-access.js").VipType[];
+    vipExpiresAt?: import("./content-access.js").VipExpirations;
   };
 }
 

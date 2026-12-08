@@ -6,7 +6,9 @@ these historical defaults are descriptive and may differ from the cloud values.
 See [cloud configuration](cloud-configuration.md) for labels, priorities and commands.
 
 Email registrations start with browse access. In the admin panel, use
-**兑换码与重置** to issue a single-use VIP code, valid for redemption for 30 days.
+**兑换码与重置** to issue a single-use code with a VIP type and membership
+duration in days. A code can be redeemed within 30 days. Membership starts at
+redemption, or extends the current expiration when the same type is still active.
 Any VIP type includes standard film and series access. Short drama, BL, and
 adult grants are cumulative and map to the catalog's existing access groups.
 Existing passcode accounts continue to use their assigned permissions.

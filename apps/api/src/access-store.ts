@@ -836,6 +836,7 @@ export interface AccessIdentity {
   canPlay?: boolean;
   passwordVersion?: string;
   vipTypes?: import("@wwpdw/shared").VipType[];
+  vipExpiresAt?: import("@wwpdw/shared").VipExpirations;
 }
 
 export interface MembershipRecord<T> {

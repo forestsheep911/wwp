@@ -10,6 +10,8 @@ export const VIP_TYPES = [
 ] as const;
 
 export type VipType = (typeof VIP_TYPES)[number]["id"];
+export type VipExpirations = Partial<Record<VipType, string>>;
+export const VIP_MAX_DURATION_DAYS = 3650;
 
 export interface PredefinedContentScope {
   id: string;

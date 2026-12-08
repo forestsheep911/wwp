@@ -1,23 +1,26 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
-import { normalizeAccessScopes, VIP_TYPES, type VipType } from "@wwpdw/shared";
+import { normalizeAccessScopes, VIP_TYPES, type VipExpirations, type VipType } from "@wwpdw/shared";
 import { membershipAccountKey, type AccessIdentity, type AccessStore } from "./access-store.js";
 
 const derivePassword = promisify(scrypt);
 const resetLifetimeMs = 30 * 60_000;
-const codeLifetimeMs = 30 * 24 * 60 * 60_000;
+const dayMs = 24 * 60 * 60_000;
+const codeLifetimeMs = 30 * dayMs;
 
 interface EmailAccount {
   email: string;
   passwordHash: string;
   passwordVersion: string;
-  vipTypes: VipType[];
+  vipTypes?: VipType[];
+  vipExpiresAt?: VipExpirations;
   reset?: { hash: string; expiresAt: number };
 }
 
 interface VipCode {
   type: VipType;
   expiresAt: number;
+  durationDays?: number;
   redeemedBy?: string;
 }
 
@@ -50,11 +53,11 @@ async function matchesPassword(password: string, stored?: string) {
 const emailKey = (email: string) => `email:${hash(email)}`;
 
 export class Membership {
-  constructor(private readonly store: AccessStore) {}
+  constructor(private readonly store: AccessStore, private readonly now = Date.now) {}
 
   async register(email: string, name: string, password: string) {
     const id = randomUUID();
-    const account: EmailAccount = { email, passwordHash: await passwordHash(password), passwordVersion: randomUUID(), vipTypes: [] };
+    const account: EmailAccount = { email, passwordHash: await passwordHash(password), passwordVersion: randomUUID() };
     const created = await this.store.createEmailMember(id, name, emailKey(email), account);
     return created ? this.identity(id) : undefined;
   }
@@ -72,25 +75,27 @@ export class Membership {
     if (!member?.emailAccount) return member;
     const account = await this.store.readMembership<EmailAccount>(membershipAccountKey(id));
     if (!account) return undefined;
-    const { vipTypes, passwordVersion } = account.value;
-    const scopes = VIP_TYPES.filter(({ id: type }) => vipTypes.includes(type)).flatMap(({ scopes }) => [...scopes]);
+    const { passwordVersion, vipTypes: permanent = [], vipExpiresAt = {} } = account.value;
+    const now = this.now();
+    const active = VIP_TYPES.filter(({ id }) => permanent.includes(id) || Date.parse(vipExpiresAt[id] ?? "") > now);
     return {
       ...member,
       passwordVersion,
-      vipTypes,
-      canPlay: vipTypes.length > 0,
-      contentScopes: normalizeAccessScopes(scopes)
+      vipTypes: active.map(({ id }) => id),
+      vipExpiresAt,
+      canPlay: active.length > 0,
+      contentScopes: normalizeAccessScopes(active.flatMap(({ scopes }) => [...scopes]))
     };
   }
 
-  async issue(type: VipType) {
+  async issue(type: VipType, durationDays: number) {
     const code = randomBytes(16).toString("hex").toUpperCase();
-    const expiresAt = Date.now() + codeLifetimeMs;
-    const value: VipCode = { type, expiresAt };
+    const expiresAt = this.now() + codeLifetimeMs;
+    const value: VipCode = { type, expiresAt, durationDays };
     if (!await this.store.writeMembership([{ key: `vip:${hash(code)}`, value }])) {
       throw new Error("VIP code could not be issued");
     }
-    return { code, type, expiresAt: new Date(expiresAt).toISOString() };
+    return { code, type, durationDays, expiresAt: new Date(expiresAt).toISOString() };
   }
 
   async redeem(id: string, code: string) {
@@ -101,10 +106,24 @@ export class Membership {
       const offer = await this.store.readMembership<VipCode>(codeKey);
       if (!account || !offer) return false;
       if (offer.value.redeemedBy === id) return true;
-      if (offer.value.redeemedBy || offer.value.expiresAt <= Date.now()) return false;
-      if (account.value.vipTypes.includes(offer.value.type)) return false;
+      const { type, durationDays, expiresAt, redeemedBy } = offer.value;
+      const now = this.now();
+      if (redeemedBy || expiresAt <= now) return false;
+      const permanent = account.value.vipTypes ?? [];
+      if (permanent.includes(type)) return false;
+      const value = { ...account.value };
+      if (durationDays === undefined) {
+        value.vipTypes = [...permanent, type];
+        if (value.vipExpiresAt) delete value.vipExpiresAt[type];
+      } else {
+        const currentExpiry = Date.parse(value.vipExpiresAt?.[type] ?? "") || 0;
+        value.vipExpiresAt = {
+          ...value.vipExpiresAt,
+          [type]: new Date(Math.max(now, currentExpiry) + durationDays * dayMs).toISOString()
+        };
+      }
       const updated = await this.store.writeMembership([
-        { key, version: account.version, value: { ...account.value, vipTypes: [...account.value.vipTypes, offer.value.type] } },
+        { key, version: account.version, value },
         { key: codeKey, version: offer.version, value: { ...offer.value, redeemedBy: id } }
       ]);
       if (updated) return true;
