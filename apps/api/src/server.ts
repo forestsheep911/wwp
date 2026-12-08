@@ -14,8 +14,13 @@ import http from "node:http";
 import path from "node:path";
 import { URL } from "node:url";
 import {
+  canAccessExtrasSection,
+  canAccessResult,
   durationMs,
   isChildrenBrowseEligible,
+  isExtrasResult,
+  normalizeAccessScopes,
+  PREDEFINED_CONTENT_SCOPES,
   errorLogFields,
   logError,
   logInfo,
@@ -63,6 +68,7 @@ import {
   type RegisterMemberRequest,
   type ResetMemberPasscodeRequest,
   type SearchResult,
+  type UpdateMemberContentScopesRequest,
   type SetMemberCreditsRequest,
   type UpdateMovieRequestStatusRequest,
   type UpdateMemberProfileRequest,
@@ -161,7 +167,7 @@ if (searchIndexEnabled) {
     logWarn("api.browse.warmup_failed", errorLogFields(error));
   });
 }
-type BrowseChannel = "recommended" | "movie" | "tv" | "animation" | "children";
+type BrowseChannel = "recommended" | "movie" | "tv" | "animation" | "children" | "extras";
 type BrowseViewId =
   | "lucky"
   | "recent"
@@ -265,6 +271,8 @@ let publicIdentities: PublicIdentity[] = [];
 let publicIdentityJson = "";
 let publicIdentityGzip: Buffer | undefined;
 const publicIdentityLookup = new Map<string, PublicIdentity>();
+const publicIdentityResultByKey = new Map<string, SearchResult>();
+let discoveredAccessGroups: string[] = PREDEFINED_CONTENT_SCOPES.map((entry) => entry.id);
 let publicIdentityRefresh: Promise<PublicIdentity[]> | undefined;
 let publicIdentityUpdatedAt = 0;
 async function refreshPublicIdentities() {
@@ -274,6 +282,20 @@ async function refreshPublicIdentities() {
     const [results, people] = await Promise.all([searchIndex.listAllResults(), readWebsitePersonCatalog()]);
     const entries = await publicIdentityStore.sync(publicIdentityCandidates(results, people));
     publicIdentities = entries; publicIdentityLookup.clear();
+    publicIdentityResultByKey.clear();
+    const groupSet = new Set<string>(PREDEFINED_CONTENT_SCOPES.map((entry) => entry.id));
+    for (const result of results) {
+      publicIdentityResultByKey.set(result.assetKey, result);
+      const workId = result.metadata?.work?.workId ?? result.metadata?.workId;
+      if (workId) publicIdentityResultByKey.set(workId, result);
+      for (const variant of result.variants ?? []) {
+        publicIdentityResultByKey.set(variant.assetKey, result);
+      }
+      for (const group of normalizeAccessScopes(result.metadata?.accessGroups)) {
+        groupSet.add(group);
+      }
+    }
+    discoveredAccessGroups = [...groupSet];
     for (const entry of entries) for (const key of [entry.key, entry.id, ...entry.aliases]) publicIdentityLookup.set(`${entry.kind}:${key}`, entry);
     publicIdentityJson = JSON.stringify({ entries, peopleEnabled: websitePeopleEnabled }); publicIdentityGzip = gzipSync(publicIdentityJson);
     publicIdentityUpdatedAt = Date.now(); return entries;
@@ -282,6 +304,36 @@ async function refreshPublicIdentities() {
 }
 function publicIdentity(kind: PublicIdentity["kind"], key: string) {
   return publicIdentityLookup.get(`${kind}:${key}`);
+}
+async function findAuthoritativeResultForKey(assetKey: string): Promise<SearchResult | undefined> {
+  if (publicIdentityResultByKey.size === 0 && searchIndexEnabled) {
+    try {
+      await refreshPublicIdentities();
+    } catch {
+      // Fall through to recentResults if index refresh fails.
+    }
+  }
+  return publicIdentityResultByKey.get(assetKey) ?? recentResults.get(assetKey);
+}
+async function canIdentityAccessAssetKey(
+  assetKey: string,
+  identity: AccessIdentity | undefined,
+  fallbackResult?: SearchResult
+): Promise<boolean> {
+  if (!identity) return false;
+  if (identity.role === "admin") return true;
+  const authoritative = await findAuthoritativeResultForKey(assetKey);
+  if (authoritative && !canAccessResult(authoritative, identity)) return false;
+  if (fallbackResult && !canAccessResult(fallbackResult, identity)) return false;
+  return true;
+}
+function publicIdentitiesForIdentity(identity: AccessIdentity | undefined): PublicIdentity[] {
+  if (!identity || identity.role === "admin") return publicIdentities;
+  return publicIdentities.filter((entry) => {
+    if (entry.kind === "person") return true;
+    const owner = publicIdentityResultByKey.get(entry.key);
+    return !owner || canAccessResult(owner, identity);
+  });
 }
 function publicPayload(value: unknown): unknown {
   if (!value || typeof value !== "object") return value;
@@ -559,7 +611,8 @@ function authPayload(identity: AccessIdentity): AuthCheckResponse {
       ? {
         id: identity.memberId,
         name: identity.memberName,
-        credits: identity.credits
+        credits: identity.credits,
+        contentScopes: identity.contentScopes ?? []
       }
       : undefined
   };
@@ -1499,11 +1552,28 @@ async function cacheAssetsForLines(assetKeys: string[], line?: PlaybackLine) {
   })) as Record<string, CacheAsset>;
 }
 
-async function handleSearch(url: URL, response: http.ServerResponse, context: RequestContext) {
+async function handleSearch(
+  url: URL,
+  response: http.ServerResponse,
+  context: RequestContext,
+  identity: AccessIdentity
+) {
   const startedAt = Date.now();
   const query = url.searchParams.get("q")?.trim() ?? "";
   if (!searchIndexEnabled) throw new Error("Website search index is disabled.");
-  const searchResults = searchFilms(await searchIndex.listAllResults(), query);
+  const includeExtrasParam = url.searchParams.get("includeExtras") === "true";
+  const sectionParam = url.searchParams.get("section");
+  const extrasAllowed = canAccessExtrasSection(identity);
+  const requestedSection: "library" | "extras" | "all" =
+    sectionParam === "extras"
+      ? "extras"
+      : (includeExtrasParam || sectionParam === "all") && extrasAllowed
+        ? "all"
+        : "library";
+  const rawResults = requestedSection === "extras" && !extrasAllowed
+    ? []
+    : searchFilms(await searchIndex.listAllResults(), query, 100, { section: requestedSection });
+  const searchResults = rawResults.filter((result) => canAccessResult(result, identity));
   rememberResults(searchResults);
   const line = optionalPlaybackLine(url.searchParams.get("line"));
   const results = await enrichResultsWithCache(searchResults, line);
@@ -1511,6 +1581,7 @@ async function handleSearch(url: URL, response: http.ServerResponse, context: Re
   logInfo("api.search", {
     requestId: context.requestId,
     query,
+    section: requestedSection,
     resultCount: results.length,
     variantCount: results.reduce((count, item) => count + (item.variants?.length ?? 0), 0),
     searchCache: "index_only_films",
@@ -1521,11 +1592,16 @@ async function handleSearch(url: URL, response: http.ServerResponse, context: Re
   sendJson(response, 200, { results });
 }
 
-async function handleLibraryAsset(assetKey: string, response: http.ServerResponse, context: RequestContext) {
+async function handleLibraryAsset(
+  assetKey: string,
+  response: http.ServerResponse,
+  context: RequestContext,
+  identity: AccessIdentity
+) {
   const startedAt = Date.now();
   const searchLoad = await loadSearchResults(assetKey);
   const result = findSearchResultByAssetKey(searchLoad.results, assetKey);
-  if (!result) {
+  if (!result || !canAccessResult(result, identity)) {
     sendJson(response, 404, { error: "片目不存在或已不再公开。" });
     return;
   }
@@ -1553,6 +1629,10 @@ async function handleMovieSummary(
   const body = await readBody<MovieSummaryRequest>(request);
   if ((body.mode !== "spoiler_free" && body.mode !== "spoiler") || !body.result?.assetKey) {
     sendJson(response, 400, { error: "Movie summary requires a mode and result." });
+    return;
+  }
+  if (!(await canIdentityAccessAssetKey(body.result.assetKey, identity, body.result))) {
+    sendJson(response, 403, { error: "当前账号没有查看该内容的权限。" });
     return;
   }
 
@@ -1689,7 +1769,10 @@ function resultMatchesBrowseChannel(result: SearchResult, channel: BrowseChannel
 }
 
 function filterBrowseResults(results: SearchResult[], channel: BrowseChannel) {
-  const visible = publicLibraryResults(results);
+  if (channel === "extras") {
+    return publicLibraryResults(results, { section: "extras" });
+  }
+  const visible = publicLibraryResults(results, { section: "library" });
   return channel === "recommended" ? visible : visible.filter((result) => resultMatchesBrowseChannel(result, channel));
 }
 
@@ -1870,12 +1953,21 @@ function sortBrowseResults(results: SearchResult[], view: BrowseViewId) {
   return ranked.sort(byUpdated);
 }
 
-async function handleBrowseAssets(url: URL, response: http.ServerResponse, context: RequestContext) {
+async function handleBrowseAssets(
+  url: URL,
+  response: http.ServerResponse,
+  context: RequestContext,
+  identity: AccessIdentity
+) {
   const startedAt = Date.now();
   const mode = url.searchParams.get("mode") === "random" ? "random" : "paged";
   const requestedOffset = requestOffset(url);
   const requestedRevision = url.searchParams.get("revision")?.trim() || undefined;
   const channel = requestBrowseChannel(url);
+  if (channel === "extras" && !canAccessExtrasSection(identity)) {
+    sendJson(response, 403, { error: "当前账号未开通周边分区访问权限。" });
+    return;
+  }
   const view = requestBrowseView(url);
   const line = optionalPlaybackLine(url.searchParams.get("line"));
   const requestedPersonId = url.searchParams.get("person")?.trim();
@@ -1900,7 +1992,8 @@ async function handleBrowseAssets(url: URL, response: http.ServerResponse, conte
       channel,
       view,
       mode,
-      line
+      line,
+      identity
     });
     if (served) {
       return;
@@ -1950,12 +2043,13 @@ async function handleBrowseAssets(url: URL, response: http.ServerResponse, conte
       browseSnapshotCache.set(snapshotKey, sortedResults);
     }
   }
+  const accessibleResults = sortedResults.filter((result) => canAccessResult(result, identity));
   const identityFilteredResults = personWorkIds
-    ? sortedResults.filter((result) => {
+    ? accessibleResults.filter((result) => {
       const workId = result.metadata?.work?.workId ?? result.metadata?.workId;
       return Boolean(workId && personWorkIds.has(workId));
     })
-    : sortedResults;
+    : accessibleResults;
   const catalogRevision = browseCatalogRevision(identityFilteredResults);
   const pagination = mode === "paged"
     ? resolveBrowseOffset({ requestedOffset, requestedRevision, currentRevision: catalogRevision })
@@ -2023,9 +2117,10 @@ async function loadSiteStatistics(forceRefresh = false) {
   if (pendingSiteStatistics) return pendingSiteStatistics;
 
   pendingSiteStatistics = (async () => {
-    const results = searchIndexEnabled
+    const rawResults = searchIndexEnabled
       ? await searchIndex.search("", 1_000_000)
       : await searchSource.search("");
+    const results = rawResults.filter((result) => !isExtrasResult(result));
     const [indexStats, cachedAssets, domesticJobs, peopleState] = await Promise.all([
       searchIndexEnabled ? searchIndex.getStats() : Promise.resolve(undefined),
       store.listCachedAssets(100_000),
@@ -2078,6 +2173,7 @@ async function serveStaticTspdtBrowse(
     view: BrowseViewId;
     mode: "paged" | "random";
     line?: PlaybackLine;
+    identity: AccessIdentity;
   }
 ) {
   try {
@@ -2086,7 +2182,8 @@ async function serveStaticTspdtBrowse(
       return false;
     }
 
-    const publicResults = publicLibraryResults(state.entries.map((entry) => entry.result));
+    const publicResults = publicLibraryResults(state.entries.map((entry) => entry.result))
+      .filter((result) => canAccessResult(result, options.identity));
     const catalogRevision = `tspdt:${state.generatedAt}:${publicResults.length}`;
     const pagination = resolveBrowseOffset({
       requestedOffset: options.offset,
@@ -2225,6 +2322,10 @@ async function handleCreditPreview(
     sendJson(response, 400, { error: "Credit preview requires an action and assetKey." });
     return;
   }
+  if (!(await canIdentityAccessAssetKey(assetKey, identity, body.result))) {
+    sendJson(response, 403, { error: "当前账号没有查看该内容的权限。" });
+    return;
+  }
 
   if (body.action === "cache") {
     const candidate = body.result?.assetKey === assetKey
@@ -2355,6 +2456,10 @@ async function handleEnsureCache(
       durationMs: durationMs(startedAt)
     });
     sendJson(response, 404, { error: "Asset was not found." });
+    return;
+  }
+  if (!(await canIdentityAccessAssetKey(body.assetKey, identity, candidate))) {
+    sendJson(response, 403, { error: "当前账号没有准备或播放该内容的权限。" });
     return;
   }
 
@@ -2559,6 +2664,10 @@ async function handleDirectDownload(
     sendJson(response, 404, { error: "Asset was not found." });
     return;
   }
+  if (!(await canIdentityAccessAssetKey(body.assetKey, identity, candidate))) {
+    sendJson(response, 403, { error: "当前账号没有下载该内容的权限。" });
+    return;
+  }
 
   const refreshed = await refreshResultSource(candidate, context, {
     logPrefix: "api.direct_download",
@@ -2631,13 +2740,22 @@ function requestOffset(url: URL) {
 
 function requestBrowseChannel(url: URL): BrowseChannel {
   const value = url.searchParams.get("channel");
-  return value === "movie" || value === "tv" || value === "animation" || value === "children" ? value : "recommended";
+  return value === "movie" || value === "tv" || value === "animation" || value === "children" || value === "extras" ? value : "recommended";
 }
 
-async function handleStatus(jobId: string, response: http.ServerResponse, context: RequestContext) {
+async function handleStatus(
+  jobId: string,
+  response: http.ServerResponse,
+  context: RequestContext,
+  identity: AccessIdentity
+) {
   const startedAt = Date.now();
   const ossJob = await ossPreparationStore.get(jobId);
   if (ossJob) {
+    if (!(await canIdentityAccessAssetKey(ossJob.assetKey, identity))) {
+      sendJson(response, 403, { error: "当前账号没有查看该任务的权限。" });
+      return;
+    }
     const synced = await syncOssPreparationJob(ossJob);
     const publicJob = ossJobToCacheJob(synced);
     const asset = ossJobToCacheAsset(synced);
@@ -2662,6 +2780,10 @@ async function handleStatus(jobId: string, response: http.ServerResponse, contex
       durationMs: durationMs(startedAt)
     });
     sendJson(response, 404, { error: "Job was not found." });
+    return;
+  }
+  if (!(await canIdentityAccessAssetKey(job.assetKey, identity))) {
+    sendJson(response, 403, { error: "当前账号没有查看该任务的权限。" });
     return;
   }
 
@@ -2694,6 +2816,10 @@ async function handlePlayback(
   identity: AccessIdentity
 ) {
   const startedAt = Date.now();
+  if (!(await canIdentityAccessAssetKey(assetKey, identity))) {
+    sendJson(response, 403, { error: "当前账号没有播放该内容的权限。" });
+    return;
+  }
   if (
     playbackRequiresLocalAdmission(line, localPlaybackAdmissionEnabled)
     && !playbackAdmissionQueue.admitted(admissionTicketId ?? undefined, context.session!.id, assetKey)
@@ -2979,8 +3105,13 @@ async function handlePlaybackAdmission(
   ticketId: string | null,
   line: PlaybackLine,
   response: http.ServerResponse,
-  context: RequestContext
+  context: RequestContext,
+  identity: AccessIdentity
 ) {
+  if (!(await canIdentityAccessAssetKey(assetKey, identity))) {
+    sendJson(response, 403, { error: "当前账号没有播放该内容的权限。" });
+    return;
+  }
   if (!playbackRequiresLocalAdmission(line, localPlaybackAdmissionEnabled)) {
     sendJson(response, 200, {
       assetKey,
@@ -3365,7 +3496,12 @@ async function handleAssetLookup(
   sendJson(response, 200, payload);
 }
 
-async function handleListCachedAssets(url: URL, response: http.ServerResponse, context: RequestContext) {
+async function handleListCachedAssets(
+  url: URL,
+  response: http.ServerResponse,
+  context: RequestContext,
+  identity: AccessIdentity
+) {
   const startedAt = Date.now();
   const limit = requestLimit(url, 50, 200);
   const line = optionalPlaybackLine(url.searchParams.get("line"));
@@ -3389,17 +3525,23 @@ async function handleListCachedAssets(url: URL, response: http.ServerResponse, c
   for (const asset of internationalAssets) {
     byAssetKey.set(asset.assetKey, { ...byAssetKey.get(asset.assetKey), international: asset });
   }
-  const assets = Array.from(byAssetKey.values(), ({ domestic, international }) => (
+  const allAssets = Array.from(byAssetKey.values(), ({ domestic, international }) => (
     preparedAssetForLines(domestic, international)
   ))
     .filter((asset): asset is CacheAsset => Boolean(asset))
     .sort((left, right) => (
       new Date(right.lastPlayedAt ?? right.cachedAt ?? right.lastRequestedAt).getTime()
       - new Date(left.lastPlayedAt ?? left.cachedAt ?? left.lastRequestedAt).getTime()
-    ))
-    .slice(0, limit);
+    ));
+  const permittedAssets: CacheAsset[] = [];
+  for (const asset of allAssets) {
+    if (identity.role === "admin" || await canIdentityAccessAssetKey(asset.assetKey, identity)) {
+      permittedAssets.push(asset);
+      if (permittedAssets.length >= limit) break;
+    }
+  }
   const payload: CachedAssetsResponse = {
-    items: assets.map((asset) => ({ asset }))
+    items: permittedAssets.map((asset) => ({ asset }))
   };
 
   logInfo("api.cached_assets.list", {
@@ -3415,13 +3557,20 @@ async function handleListCachedAssets(url: URL, response: http.ServerResponse, c
 
 async function handleListMemberCodes(response: http.ServerResponse, context: RequestContext) {
   const startedAt = Date.now();
+  if (searchIndexEnabled) {
+    try {
+      await refreshPublicIdentities();
+    } catch {
+      // Keep previously discovered groups if index refresh fails.
+    }
+  }
   const codes = await accessStore.listMemberCodes();
   logInfo("api.admin.member_codes.list", {
     requestId: context.requestId,
     count: codes.length,
     durationMs: durationMs(startedAt)
   });
-  sendJson(response, 200, { codes });
+  sendJson(response, 200, { codes, availableAccessGroups: discoveredAccessGroups });
 }
 
 async function handleListMemberInvitations(response: http.ServerResponse, context: RequestContext) {
@@ -4148,6 +4297,40 @@ async function handleSetMemberCredits(
     memberCodeId: code.id,
     name: code.name,
     remainingCredits: code.credits.remaining,
+    durationMs: durationMs(startedAt)
+  });
+  sendJson(response, 200, { code });
+}
+
+async function handleSetMemberContentScopes(
+  codeId: string,
+  request: http.IncomingMessage,
+  response: http.ServerResponse,
+  context: RequestContext
+) {
+  const startedAt = Date.now();
+  const body = await readBody<UpdateMemberContentScopesRequest>(request);
+  if (!Array.isArray(body.contentScopes) || body.contentScopes.some((item) => typeof item !== "string")) {
+    sendJson(response, 400, { error: "contentScopes must be an array of strings." });
+    return;
+  }
+  const normalized = normalizeAccessScopes(body.contentScopes);
+  const code = await accessStore.setMemberContentScopes(codeId, normalized);
+  if (!code) {
+    logWarn("api.admin.member_codes.scopes_set_not_found", {
+      requestId: context.requestId,
+      memberCodeId: codeId,
+      durationMs: durationMs(startedAt)
+    });
+    sendJson(response, 404, { error: "Member code was not found." });
+    return;
+  }
+
+  logInfo("api.admin.member_codes.scopes_set", {
+    requestId: context.requestId,
+    memberCodeId: code.id,
+    name: code.name,
+    contentScopes: code.contentScopes ?? [],
     durationMs: durationMs(startedAt)
   });
   sendJson(response, 200, { code });
@@ -5318,6 +5501,16 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
       return;
     }
 
+    const setMemberScopesMatch = pathname.match(/^\/api\/admin\/member-codes\/([^/]+)\/scopes$/);
+    if (setMemberScopesMatch && !requireAdmin(identity, response, context)) {
+      return;
+    }
+
+    if (request.method === "POST" && setMemberScopesMatch) {
+      await handleSetMemberContentScopes(decodeURIComponent(setMemberScopesMatch[1]), request, response, context);
+      return;
+    }
+
     const memberCreditUsageMatch = pathname.match(/^\/api\/admin\/member-codes\/([^/]+)\/credit-usage$/);
     if (memberCreditUsageMatch && !requireAdmin(identity, response, context)) {
       return;
@@ -5361,17 +5554,25 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
     if (request.method === "GET" && pathname === "/api/public-routes") {
       await refreshPublicIdentities();
       const gzip = /\bgzip\b/.test(request.headers["accept-encoding"] ?? "");
-      response.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "private, max-age=60", "Vary": "Accept-Encoding", ...(gzip ? { "Content-Encoding": "gzip" } : {}) });
-      response.end(gzip ? publicIdentityGzip : publicIdentityJson); return;
+      if (identity?.role === "admin") {
+        response.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "private, max-age=60", "Vary": "Accept-Encoding", ...(gzip ? { "Content-Encoding": "gzip" } : {}) });
+        response.end(gzip ? publicIdentityGzip : publicIdentityJson);
+      } else {
+        const filteredJson = JSON.stringify({ entries: publicIdentitiesForIdentity(identity), peopleEnabled: websitePeopleEnabled });
+        response.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "private, no-store", "Vary": "Cookie, Accept-Encoding", ...(gzip ? { "Content-Encoding": "gzip" } : {}) });
+        response.end(gzip ? gzipSync(filteredJson) : filteredJson);
+      }
+      return;
     }
     if (request.method === "GET" && /^\/api\/(search|browse-assets|people|library-assets|public-resolve)(\/|$)/.test(pathname)) await refreshPublicIdentities();
     const resolvePublicMatch = pathname.match(/^\/api\/public-resolve\/(work|person|video)\/([^/]+)$/);
     if (request.method === "GET" && resolvePublicMatch) {
       const entry = publicIdentity(resolvePublicMatch[1] as PublicIdentity["kind"], decodeURIComponent(resolvePublicMatch[2]));
-      sendJson(response, entry ? 200 : 404, entry ?? { error: "内容不存在或已不再公开。" }); return;
+      const allowed = entry && (entry.kind === "person" || await canIdentityAccessAssetKey(entry.key, identity));
+      sendJson(response, allowed ? 200 : 404, allowed ? entry : { error: "内容不存在或已不再公开。" }); return;
     }
     if (request.method === "GET" && pathname === "/api/search") {
-      await handleSearch(url, response, context);
+      await handleSearch(url, response, context, identity!);
       return;
     }
 
@@ -5379,7 +5580,7 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
     if (request.method === "GET" && libraryAssetMatch) {
       const requestedKey = decodeURIComponent(libraryAssetMatch[1]);
       if (/^w_[a-zA-Z0-9]+$/.test(requestedKey) && !publicIdentity("work", requestedKey)) { sendJson(response, 404, { error: "片目不存在或已不再公开。" }); return; }
-      await handleLibraryAsset(publicIdentity("work", requestedKey)?.key ?? requestedKey, response, context);
+      await handleLibraryAsset(publicIdentity("work", requestedKey)?.key ?? requestedKey, response, context, identity!);
       return;
     }
 
@@ -5420,7 +5621,7 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
     }
 
     if (request.method === "GET" && pathname === "/api/browse-assets") {
-      await handleBrowseAssets(url, response, context);
+      await handleBrowseAssets(url, response, context, identity!);
       return;
     }
 
@@ -5444,7 +5645,7 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
     }
 
     if (request.method === "GET" && pathname === "/api/cached-assets") {
-      await handleListCachedAssets(url, response, context);
+      await handleListCachedAssets(url, response, context, identity!);
       return;
     }
 
@@ -5480,7 +5681,7 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
 
     const statusMatch = pathname.match(/^\/api\/cache\/([^/]+)$/);
     if (request.method === "GET" && statusMatch) {
-      await handleStatus(decodeURIComponent(statusMatch[1]), response, context);
+      await handleStatus(decodeURIComponent(statusMatch[1]), response, context, identity!);
       return;
     }
 
@@ -5491,7 +5692,8 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
         url.searchParams.get("ticket"),
         requestPlaybackLine(url.searchParams.get("line")),
         response,
-        context
+        context,
+        identity!
       );
       return;
     }

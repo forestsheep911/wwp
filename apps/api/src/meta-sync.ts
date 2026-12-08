@@ -2,6 +2,7 @@ import "./env.js";
 import {
   durationMs,
   errorLogFields,
+  isExtrasResult,
   logError,
   logInfo,
   logWarn
@@ -25,6 +26,7 @@ import { tspdtImdbIds } from "../../web/src/cinema/tspdt-id-map";
 
 interface SyncOptions {
   mode: SearchIndexSyncMode;
+  section: "all" | "library" | "extras";
   limit?: number;
   delayMs: number;
   pageSize: number;
@@ -91,10 +93,15 @@ function syncOptions(): SyncOptions {
   if (!["full", "incremental", "ondemand"].includes(mode)) {
     throw new Error(`Unsupported META_SYNC_MODE: ${mode}`);
   }
+  const section = (args.get("section") ?? process.env.META_SYNC_SECTION ?? "all") as "all" | "library" | "extras";
+  if (!["all", "library", "extras"].includes(section)) {
+    throw new Error(`Unsupported META_SYNC_SECTION: ${section}`);
+  }
 
   const limitValue = Number(args.get("limit") ?? process.env.SEARCH_INDEX_SYNC_LIMIT ?? 0);
   return {
     mode,
+    section,
     limit: Number.isFinite(limitValue) && limitValue > 0 ? Math.floor(limitValue) : undefined,
     delayMs: Math.max(0, Math.floor(Number(args.get("delay-ms") ?? numberOption("SEARCH_INDEX_SYNC_DELAY_MS", 1500)))),
     pageSize: Math.min(
@@ -254,7 +261,8 @@ export async function runMetaSync() {
       limit,
       delayMs: options.delayMs,
       pageSize: options.pageSize,
-      concurrency: options.concurrency
+      concurrency: options.concurrency,
+      section: options.section
     })) {
       run.scanned += 1;
       run.lastSourceUpdatedAt = [run.lastSourceUpdatedAt, item.lastEditedTime]
@@ -326,7 +334,7 @@ export async function runMetaSync() {
 
     await publishPendingLocalResults();
 
-    if (options.mode === "full" && options.deleteMissingOnFull) {
+    if (options.mode === "full" && options.deleteMissingOnFull && options.section === "all" && !options.limit) {
       run.deleted = await searchIndex.deleteEntriesNotIn(seenAssetKeys);
     }
 
@@ -370,7 +378,7 @@ async function refreshTspdtBrowseIndexSafely(runId: string) {
   const startedAt = Date.now();
   const limit = Math.max(1, Math.floor(numberOption("TSPDT_BROWSE_SYNC_LIMIT", 100_000)));
   try {
-    const results = await searchIndex.search("", limit);
+    const results = (await searchIndex.search("", limit)).filter((result) => !isExtrasResult(result));
     const { state: catalog, summary: catalogSummary } = buildMovieCatalogFromResults(results, {
       sourceKind: "search-index",
       sourcePath: searchIndex.description

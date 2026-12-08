@@ -27,6 +27,7 @@ interface CinemaHistoryState {
 export const routeTabs: AppTab[] = [
   "home",
   "library",
+  "extras",
   "people",
   "statistics",
   "cached",

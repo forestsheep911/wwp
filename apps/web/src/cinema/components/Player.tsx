@@ -2,7 +2,7 @@ import { readSession, writeSession } from "../session-state";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Artplayer from "artplayer";
 import type Hls from "hls.js";
-import { Play, TriangleAlert } from "lucide-react";
+import { ChevronLeft, ChevronRight, ListVideo, Monitor, Play, Repeat, Smartphone, TriangleAlert } from "lucide-react";
 import type { PlaybackResponse } from "@wwpdw/shared";
 import { Button } from "../../components/ui/button";
 import { reportPlaybackDiagnostic } from "../../api";
@@ -23,11 +23,21 @@ function expiresInMs(expiresAt: string) {
 
 function ArtPlayerView({
   playback,
+  portrait = false,
+  initialSeekSeconds,
+  seekRequest,
+  highlights,
+  onTimeUpdate,
   onRenewPlayback,
   onFatalPlaybackError,
   onPlaybackEnded
 }: {
   playback: PlaybackResponse;
+  portrait?: boolean;
+  initialSeekSeconds?: number;
+  seekRequest?: { seconds: number; nonce: number };
+  highlights?: Array<{ time: number; text: string }>;
+  onTimeUpdate?: (seconds: number) => void;
   onRenewPlayback: () => Promise<PlaybackResponse | undefined>;
   onFatalPlaybackError: (failure: FatalPlaybackFailure) => void;
   onPlaybackEnded: () => void;
@@ -37,6 +47,8 @@ function ArtPlayerView({
   const playbackRef = useRef(playback);
   const onRenewPlaybackRef = useRef(onRenewPlayback);
   const onPlaybackEndedRef = useRef(onPlaybackEnded);
+  const onTimeUpdateRef = useRef(onTimeUpdate);
+  const initialSeekRef = useRef(initialSeekSeconds);
   const renewPromiseRef = useRef<Promise<PlaybackResponse | undefined> | undefined>(undefined);
 
   useEffect(() => {
@@ -50,6 +62,14 @@ function ArtPlayerView({
   useEffect(() => {
     onPlaybackEndedRef.current = onPlaybackEnded;
   }, [onPlaybackEnded]);
+
+  useEffect(() => {
+    onTimeUpdateRef.current = onTimeUpdate;
+  }, [onTimeUpdate]);
+
+  useEffect(() => {
+    initialSeekRef.current = initialSeekSeconds;
+  }, [initialSeekSeconds]);
 
   const renewPlayback = useCallback(async (force = false) => {
     const current = playbackRef.current;
@@ -125,7 +145,8 @@ function ArtPlayerView({
       volume: 0.8,
       autoplay: false,
       autoSize: true,
-      autoPlayback: true,
+      autoPlayback: initialSeekRef.current === undefined,
+      highlight: highlights?.length ? highlights : undefined,
       hotkey: true,
       mutex: true,
       setting: true,
@@ -207,9 +228,31 @@ function ArtPlayerView({
     art.on("video:error", handlePlaybackFailure);
     const progressKey = `playback:${playback.assetKey}`;
     let lastProgressSave = 0;
+    let lastTimeNotify = 0;
     const saveProgress = () => { if (Number.isFinite(art.currentTime)) writeSession(progressKey, art.currentTime); };
-    art.on("video:loadedmetadata", () => { const seconds = readSession(progressKey, 0); if (seconds > 0 && seconds < art.duration - 5) art.currentTime = seconds; });
-    art.on("video:timeupdate", () => { if (Date.now() - lastProgressSave > 2000) { saveProgress(); lastProgressSave = Date.now(); } });
+    art.on("video:loadedmetadata", () => {
+      const requestedStart = initialSeekRef.current;
+      if (requestedStart !== undefined && Number.isFinite(requestedStart) && requestedStart >= 0) {
+        art.currentTime = Math.min(requestedStart, Math.max(0, (art.duration || requestedStart) - 0.5));
+        onTimeUpdateRef.current?.(art.currentTime);
+        void art.play().catch(() => undefined);
+        return;
+      }
+      const seconds = readSession(progressKey, 0);
+      if (seconds > 0 && seconds < art.duration - 5) art.currentTime = seconds;
+      onTimeUpdateRef.current?.(art.currentTime);
+    });
+    art.on("video:timeupdate", () => {
+      const now = Date.now();
+      if (now - lastProgressSave > 2000) {
+        saveProgress();
+        lastProgressSave = now;
+      }
+      if (now - lastTimeNotify > 350) {
+        lastTimeNotify = now;
+        onTimeUpdateRef.current?.(art.currentTime);
+      }
+    });
     window.addEventListener("pagehide", saveProgress);
     art.on("video:ended", () => { writeSession(progressKey, 0); onPlaybackEndedRef.current(); });
     art.on("document:visibilitychange", renewWhenVisible);
@@ -248,22 +291,116 @@ function ArtPlayerView({
     });
   }, [playback.playbackUrl]);
 
-  return <div ref={containerRef} className="aspect-video w-full bg-black" />;
+  useEffect(() => {
+    const art = artRef.current;
+    if (!art || !seekRequest) return;
+    if (Number.isFinite(seekRequest.seconds) && seekRequest.seconds >= 0) {
+      art.currentTime = seekRequest.seconds;
+      onTimeUpdateRef.current?.(seekRequest.seconds);
+      void art.play().catch(() => undefined);
+    }
+  }, [seekRequest]);
+
+  return (
+    <div
+      ref={containerRef}
+      className={portrait ? "mx-auto aspect-[9/16] h-[min(80dvh,760px)] w-full max-w-[440px] bg-black" : "aspect-video w-full bg-black"}
+    />
+  );
+}
+
+export interface PlayerEpisodeItem {
+  id: string;
+  assetKey: string;
+  label: string;
+  episodeNumber?: number;
+  startSeconds?: number;
+  endSeconds?: number;
+  isChapter?: boolean;
+  ready?: boolean;
 }
 
 export function Player({
   playback,
+  orientation,
+  initialSeekSeconds,
+  playlist,
+  autoPlayNext = true,
+  onToggleAutoPlayNext,
+  onSelectEpisode,
   onClose,
   onPlaybackEnded,
   onRenewPlayback
 }: {
   playback: PlaybackResponse;
+  orientation?: "portrait" | "landscape";
+  initialSeekSeconds?: number;
+  playlist?: PlayerEpisodeItem[];
+  autoPlayNext?: boolean;
+  onToggleAutoPlayNext?: (enabled: boolean) => void;
+  onSelectEpisode?: (episode: PlayerEpisodeItem) => void;
   onClose: () => void;
   onPlaybackEnded: () => void;
   onRenewPlayback: () => Promise<PlaybackResponse | undefined>;
 }) {
   const isMock = playback.playbackUrl.startsWith("mock://");
   const [runtimeFailure, setRuntimeFailure] = useState<FatalPlaybackFailure>();
+  const [episodesExpanded, setEpisodesExpanded] = useState(false);
+  const [portraitOverride, setPortraitOverride] = useState<boolean | undefined>(undefined);
+  const [currentTimeSeconds, setCurrentTimeSeconds] = useState<number>(initialSeekSeconds ?? 0);
+  const [seekRequest, setSeekRequest] = useState<{ seconds: number; nonce: number } | undefined>(undefined);
+
+  useEffect(() => {
+    setPortraitOverride(undefined);
+    setCurrentTimeSeconds(initialSeekSeconds ?? 0);
+    setSeekRequest(undefined);
+  }, [playback.assetKey, initialSeekSeconds]);
+
+  const isPortrait = portraitOverride ?? (orientation === "portrait");
+  const episodes = playlist && playlist.length > 1 ? playlist : undefined;
+  const activeSegmentHighlights = episodes
+    ? episodes
+      .filter((item) => item.assetKey === playback.assetKey && item.isChapter && item.startSeconds !== undefined)
+      .map((item) => ({
+        time: item.startSeconds!,
+        text: item.episodeNumber !== undefined ? `第 ${item.episodeNumber} 集` : item.label
+      }))
+    : undefined;
+
+  const currentEpisodeIndex = (() => {
+    if (!episodes) return -1;
+    const sameSegmentChapters = episodes
+      .map((item, idx) => ({ item, idx }))
+      .filter(({ item }) => item.assetKey === playback.assetKey && item.isChapter && item.startSeconds !== undefined);
+    if (sameSegmentChapters.length > 0) {
+      let matched = sameSegmentChapters[0].idx;
+      for (const entry of sameSegmentChapters) {
+        if (currentTimeSeconds + 0.35 >= entry.item.startSeconds!) {
+          matched = entry.idx;
+        } else {
+          break;
+        }
+      }
+      return matched;
+    }
+    return episodes.findIndex((item) => item.assetKey === playback.assetKey);
+  })();
+
+  const currentEpisode = episodes && currentEpisodeIndex >= 0 ? episodes[currentEpisodeIndex] : undefined;
+  const previousEpisode = episodes && currentEpisodeIndex > 0 ? episodes[currentEpisodeIndex - 1] : undefined;
+  const nextEpisode = episodes && currentEpisodeIndex >= 0 && currentEpisodeIndex < episodes.length - 1
+    ? episodes[currentEpisodeIndex + 1]
+    : undefined;
+
+  function triggerEpisode(target: PlayerEpisodeItem) {
+    if (target.assetKey === playback.assetKey && target.startSeconds !== undefined) {
+      setCurrentTimeSeconds(target.startSeconds);
+      setSeekRequest((prev) => ({ seconds: target.startSeconds!, nonce: (prev?.nonce ?? 0) + 1 }));
+      return;
+    }
+    onSelectEpisode?.(target);
+  }
+
   const playbackBlocked = Boolean(runtimeFailure);
   const blockedTitle = runtimeFailure === "decode"
       ? copy.player.decodeFailedTitle
@@ -281,12 +418,27 @@ export function Player({
       <div className="mx-auto grid max-w-6xl gap-4 sm:gap-5">
         <div className="grid gap-3 px-3 pt-4 sm:flex sm:items-center sm:justify-between sm:px-0 sm:pt-0">
           <div className="min-w-0">
-            <p className="text-xs font-semibold text-emerald-300">{copy.player.nowPlaying}</p>
+            <p className="text-xs font-semibold text-emerald-300">
+              {copy.player.nowPlaying}
+              {currentEpisode?.episodeNumber !== undefined ? ` · 第 ${currentEpisode.episodeNumber} 集` : ""}
+            </p>
             <h1 className="mt-1 line-clamp-3 text-xl font-semibold text-slate-50 sm:text-2xl">{playback.title}</h1>
           </div>
-          <Button className="w-full sm:w-auto" type="button" variant="outline" onClick={onClose}>
-            {copy.player.back}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setPortraitOverride(!isPortrait)}
+              title={isPortrait ? "切换为横屏画幅" : "切换为竖屏画幅"}
+            >
+              {isPortrait ? <Monitor className="h-4 w-4" /> : <Smartphone className="h-4 w-4" />}
+              {isPortrait ? "切横屏" : "切竖屏"}
+            </Button>
+            <Button className="w-full sm:w-auto" type="button" variant="outline" onClick={onClose}>
+              {copy.player.back}
+            </Button>
+          </div>
         </div>
         <div className="overflow-hidden border-y border-slate-800 bg-black shadow-2xl sm:rounded-lg sm:border">
           {playbackBlocked ? (
@@ -312,6 +464,11 @@ export function Player({
           ) : (
             <ArtPlayerView
               playback={playback}
+              portrait={isPortrait}
+              initialSeekSeconds={initialSeekSeconds}
+              seekRequest={seekRequest}
+              highlights={activeSegmentHighlights}
+              onTimeUpdate={setCurrentTimeSeconds}
               onRenewPlayback={onRenewPlayback}
               onFatalPlaybackError={setRuntimeFailure}
               onPlaybackEnded={onPlaybackEnded}
@@ -319,6 +476,91 @@ export function Player({
           )}
         </div>
         <div className="px-3 sm:px-0">
+          {episodes && onSelectEpisode ? (
+            <div className="mb-4 grid gap-3 rounded-xl border border-slate-800 bg-slate-950/85 p-3 sm:p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+                  <ListVideo className="h-4 w-4 text-emerald-300" />
+                  <span>
+                    选集{currentEpisodeIndex >= 0 ? ` · 第 ${currentEpisodeIndex + 1} / ${episodes.length} 集` : ` · 共 ${episodes.length} 集`}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={!previousEpisode}
+                    onClick={() => previousEpisode && triggerEpisode(previousEpisode)}
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                    上一集
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={!nextEpisode}
+                    onClick={() => nextEpisode && triggerEpisode(nextEpisode)}
+                  >
+                    下一集
+                    <ChevronRight className="h-4 w-4" />
+                  </Button>
+                  {onToggleAutoPlayNext ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={autoPlayNext ? "default" : "outline"}
+                      aria-pressed={autoPlayNext}
+                      onClick={() => onToggleAutoPlayNext(!autoPlayNext)}
+                    >
+                      <Repeat className="h-4 w-4" />
+                      {autoPlayNext ? "自动连播：开" : "自动连播：关"}
+                    </Button>
+                  ) : null}
+                  {episodes.length > 16 ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setEpisodesExpanded((current) => !current)}
+                    >
+                      {episodesExpanded ? "收起选集" : `展开全部 (${episodes.length})`}
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+              <div className={`grid grid-cols-3 gap-1.5 sm:grid-cols-6 md:grid-cols-8 ${episodesExpanded ? "max-h-72 overflow-y-auto pr-1" : "max-h-32 overflow-y-auto pr-1"}`}>
+                {episodes.map((episode, index) => {
+                  const active = index === currentEpisodeIndex;
+                  const shortLabel = episode.episodeNumber !== undefined
+                    ? `第 ${episode.episodeNumber} 集`
+                    : episode.label.length <= 12
+                      ? episode.label
+                      : `第 ${index + 1} 集`;
+                  return (
+                    <button
+                      key={episode.id}
+                      type="button"
+                      title={episode.label}
+                      aria-current={active ? "true" : undefined}
+                      onClick={() => !active && triggerEpisode(episode)}
+                      className={`flex min-h-9 items-center justify-center gap-1 rounded-lg border px-2 text-xs font-medium transition ${
+                        active
+                          ? "border-emerald-300/60 bg-emerald-300 text-slate-950 font-semibold"
+                          : "border-slate-800 bg-slate-900/90 text-slate-300 hover:border-slate-600 hover:text-slate-50"
+                      }`}
+                    >
+                      <span className="truncate">{shortLabel}</span>
+                      {episode.ready && !active ? (
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" aria-label="已准备好" />
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
           <MediaDiagnosticsView media={playback.media} />
         </div>
         <p className="px-3 pb-4 text-xs text-slate-500 sm:px-0 sm:pb-0">{copy.player.expiresAt(formatLongDate(playback.expiresAt))}</p>

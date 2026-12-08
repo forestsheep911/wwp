@@ -3,7 +3,7 @@ import { mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { TableClient } from "@azure/data-tables";
 import { DefaultAzureCredential } from "@azure/identity";
-import { creditHundredths } from "@wwpdw/shared";
+import { creditHundredths, normalizeAccessScopes } from "@wwpdw/shared";
 import type {
   AdminLoginAuditEntry,
   MovieRequestEntry,
@@ -54,6 +54,7 @@ interface StoredMemberCode {
   creditLimit?: number;
   creditsUsed?: number;
   usage?: StoredMemberCreditUsage[];
+  contentScopes?: string[];
   revokedAt?: string;
   lastUsedAt?: string;
 }
@@ -576,6 +577,12 @@ function setCreditsOnStoredCode(code: StoredMemberCode, credits: number) {
   return publicCode(code);
 }
 
+function setContentScopesOnStoredCode(code: StoredMemberCode, scopes: readonly string[]) {
+  const normalized = normalizeAccessScopes(scopes);
+  code.contentScopes = normalized.length > 0 ? normalized : undefined;
+  return publicCode(code);
+}
+
 function chargeStoredCode(code: StoredMemberCode, input: ChargeMemberCreditsInput): MemberCreditChargeResult {
   const now = new Date();
   const credits = boundedCredits(input.credits, 1);
@@ -746,7 +753,8 @@ function publicCode(code: StoredMemberCode): MemberAccessCode {
     expiresAt: code.expiresAt,
     status: statusFor(code),
     lastUsedAt: code.lastUsedAt,
-    credits: creditSummary(code)
+    credits: creditSummary(code),
+    contentScopes: normalizeAccessScopes(code.contentScopes)
   };
 }
 
@@ -819,6 +827,7 @@ export interface AccessIdentity {
   memberId?: string;
   memberName?: string;
   credits?: MemberCreditSummary;
+  contentScopes?: string[];
 }
 
 export type MemberCreditChargeResult =
@@ -951,6 +960,7 @@ export interface AccessStore {
   resetMemberPasscode(input: ResetMemberPasscodeRequest): Promise<MemberResetPasscodeResult>;
   listMemberCodes(): Promise<MemberAccessCode[]>;
   setMemberCredits(id: string, credits: number): Promise<MemberAccessCode | undefined>;
+  setMemberContentScopes(id: string, scopes: string[]): Promise<MemberAccessCode | undefined>;
   adjustMemberCredits(delta: number): Promise<MemberCreditAdjustmentResult>;
   changeMemberPasscode(id: string, currentPasscode: string, newPasscode: string): Promise<MemberPasscodeUpdateResult>;
   updateMemberProfile(id: string, input: UpdateMemberProfileRequest): Promise<MemberPasscodeUpdateResult>;
@@ -1146,6 +1156,17 @@ class LocalAccessStore implements AccessStore {
       }
 
       return setCreditsOnStoredCode(code, credits);
+    });
+  }
+
+  async setMemberContentScopes(id: string, scopes: string[]) {
+    return this.updateState((state) => {
+      const code = state.codes[id];
+      if (!code) {
+        return undefined;
+      }
+
+      return setContentScopesOnStoredCode(code, scopes);
     });
   }
 
@@ -1441,7 +1462,8 @@ class LocalAccessStore implements AccessStore {
       role: "member" as const,
       memberId: match.id,
       memberName: match.name,
-      credits: creditSummary(match)
+      credits: creditSummary(match),
+      contentScopes: normalizeAccessScopes(match.contentScopes)
     };
   }
 
@@ -1461,7 +1483,8 @@ class LocalAccessStore implements AccessStore {
       role: "member" as const,
       memberId: match.id,
       memberName: match.name,
-      credits: creditSummary(match)
+      credits: creditSummary(match),
+      contentScopes: normalizeAccessScopes(match.contentScopes)
     };
   }
 
@@ -1718,6 +1741,18 @@ class AzureAccessStore implements AccessStore {
     }
 
     const code = setCreditsOnStoredCode(stored, credits);
+    await this.save(stored);
+    return code;
+  }
+
+  async setMemberContentScopes(id: string, scopes: string[]) {
+    await this.ensureReady();
+    const stored = await this.getStored(id);
+    if (!stored) {
+      return undefined;
+    }
+
+    const code = setContentScopesOnStoredCode(stored, scopes);
     await this.save(stored);
     return code;
   }
@@ -2072,7 +2107,8 @@ class AzureAccessStore implements AccessStore {
       role: "member" as const,
       memberId: stored.id,
       memberName: stored.name,
-      credits: creditSummary(stored)
+      credits: creditSummary(stored),
+      contentScopes: normalizeAccessScopes(stored.contentScopes)
     };
   }
 
@@ -2099,7 +2135,8 @@ class AzureAccessStore implements AccessStore {
         role: "member" as const,
         memberId: stored.id,
         memberName: stored.name,
-        credits: creditSummary(stored)
+        credits: creditSummary(stored),
+        contentScopes: normalizeAccessScopes(stored.contentScopes)
       };
     }
 

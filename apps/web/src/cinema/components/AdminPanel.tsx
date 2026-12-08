@@ -23,14 +23,18 @@ import {
   UserPlus,
   Users
 } from "lucide-react";
-import type {
-  AdminCacheJobEntry,
-  AdminLoginAuditEntry,
-  CacheAsset,
-  CreateMemberNoticeRequest,
-  MemberNoticeEntry,
-  MovieRequestEntry,
-  MovieRequestStatus
+import {
+  contentScopeDisplayLabel,
+  normalizeAccessScope,
+  normalizeAccessScopes,
+  PREDEFINED_CONTENT_SCOPES,
+  type AdminCacheJobEntry,
+  type AdminLoginAuditEntry,
+  type CacheAsset,
+  type CreateMemberNoticeRequest,
+  type MemberNoticeEntry,
+  type MovieRequestEntry,
+  type MovieRequestStatus
 } from "@wwpdw/shared";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
@@ -97,6 +101,7 @@ interface AdminPanelProps {
   memberBulkCredits: number;
   memberCreditEdits: Record<string, number>;
   memberCodes: ManagedMemberCode[];
+  availableAccessGroups?: string[];
   memberInvitations: ManagedMemberInvitation[];
   setAdminKeyInput: (value: string) => void;
   setMemberCredits: (value: number) => void;
@@ -117,6 +122,7 @@ interface AdminPanelProps {
   onDeleteCacheJob: (jobId: string) => void;
   onDeleteCachedAsset: (assetKey: string) => void;
   onUpdateCredits: (id: string) => void;
+  onUpdateContentScopes?: (id: string, scopes: string[]) => Promise<boolean> | void;
   onCreateResetInvitation: (id: string) => Promise<boolean>;
   onUpdateMovieRequestStatus: (id: string, status: MovieRequestStatus) => void;
   onViewCreditUsage: (id: string) => void;
@@ -142,6 +148,7 @@ export function AdminPanel({
   memberBulkCredits,
   memberCreditEdits,
   memberCodes,
+  availableAccessGroups = [],
   memberInvitations,
   setAdminKeyInput,
   setMemberCredits,
@@ -162,6 +169,7 @@ export function AdminPanel({
   onDeleteCacheJob,
   onDeleteCachedAsset,
   onUpdateCredits,
+  onUpdateContentScopes,
   onCreateResetInvitation,
   onUpdateMovieRequestStatus,
   onViewCreditUsage,
@@ -289,12 +297,14 @@ export function AdminPanel({
           <AdminMembersPanel
             adminLoading={adminLoading}
             memberCodes={memberCodes}
+            availableAccessGroups={availableAccessGroups}
             memberBulkCredits={memberBulkCredits}
             memberCreditEdits={memberCreditEdits}
             onAdjustCredits={onAdjustCredits}
             onDelete={onDelete}
             onRevoke={onRevoke}
             onUpdateCredits={onUpdateCredits}
+            onUpdateContentScopes={onUpdateContentScopes}
             onCreateResetInvitation={async (id) => {
               if (await onCreateResetInvitation(id) && sameRoute(routeFromLocation(), route)) {
                 setActiveAdminTab("invites");
@@ -683,12 +693,14 @@ function AdminLoginAuditPanel({
 function AdminMembersPanel({
   adminLoading,
   memberCodes,
+  availableAccessGroups,
   memberBulkCredits,
   memberCreditEdits,
   onAdjustCredits,
   onDelete,
   onRevoke,
   onUpdateCredits,
+  onUpdateContentScopes,
   onCreateResetInvitation,
   onViewCreditUsage,
   setMemberBulkCredits,
@@ -696,12 +708,14 @@ function AdminMembersPanel({
 }: {
   adminLoading: boolean;
   memberCodes: ManagedMemberCode[];
+  availableAccessGroups: string[];
   memberBulkCredits: number;
   memberCreditEdits: Record<string, number>;
   onAdjustCredits: (delta: number) => void;
   onDelete: (id: string) => void;
   onRevoke: (id: string) => void;
   onUpdateCredits: (id: string) => void;
+  onUpdateContentScopes?: (id: string, scopes: string[]) => Promise<boolean> | void;
   onCreateResetInvitation: (id: string) => Promise<void>;
   onViewCreditUsage: (id: string) => void;
   setMemberBulkCredits: (value: number) => void;
@@ -709,6 +723,51 @@ function AdminMembersPanel({
 }) {
   const activeMemberCount = memberCodes.filter((code) => code.status === "active").length;
   const bulkAmount = Number.isFinite(memberBulkCredits) ? Math.max(0, Math.floor(memberBulkCredits)) : 0;
+  const [scopeDrafts, setScopeDrafts] = useState<Record<string, string[]>>({});
+  const [customScopeInputs, setCustomScopeInputs] = useState<Record<string, string>>({});
+  const allScopeChoices = Array.from(new Set([
+    ...PREDEFINED_CONTENT_SCOPES.map((item) => item.id),
+    ...normalizeAccessScopes(availableAccessGroups),
+    ...memberCodes.flatMap((code) => normalizeAccessScopes(code.contentScopes))
+  ]));
+
+  function draftFor(code: ManagedMemberCode) {
+    return scopeDrafts[code.id] ?? normalizeAccessScopes(code.contentScopes);
+  }
+
+  function scopesChanged(code: ManagedMemberCode) {
+    const saved = normalizeAccessScopes(code.contentScopes).slice().sort().join("\0");
+    const draft = normalizeAccessScopes(draftFor(code)).slice().sort().join("\0");
+    return saved !== draft;
+  }
+
+  function toggleScope(code: ManagedMemberCode, scope: string) {
+    const current = draftFor(code);
+    const next = current.includes(scope)
+      ? current.filter((item) => item !== scope)
+      : normalizeAccessScopes([...current, scope]);
+    setScopeDrafts((prev) => ({ ...prev, [code.id]: next }));
+  }
+
+  function addCustomScope(code: ManagedMemberCode) {
+    const normalized = normalizeAccessScope(customScopeInputs[code.id]);
+    if (!normalized) return;
+    const current = draftFor(code);
+    setScopeDrafts((prev) => ({ ...prev, [code.id]: normalizeAccessScopes([...current, normalized]) }));
+    setCustomScopeInputs((prev) => ({ ...prev, [code.id]: "" }));
+  }
+
+  async function saveScopes(code: ManagedMemberCode) {
+    if (!onUpdateContentScopes) return;
+    const ok = await onUpdateContentScopes(code.id, draftFor(code));
+    if (ok !== false) {
+      setScopeDrafts((prev) => {
+        const next = { ...prev };
+        delete next[code.id];
+        return next;
+      });
+    }
+  }
 
   return (
     <div className="grid gap-4">
@@ -781,6 +840,71 @@ function AdminMembersPanel({
                       <p className="mt-1 font-semibold text-emerald-200">{creditsLabel(code)}</p>
                     </div>
                   </div>
+                  {onUpdateContentScopes ? (
+                    <div className="mt-3 grid gap-2 rounded-lg border border-slate-800/80 bg-slate-950/60 p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs font-semibold text-slate-300">内容权限分组</p>
+                        <p className="text-[11px] text-slate-500">
+                          {draftFor(code).length === 0 ? "仅标准电影库" : `已开通 ${draftFor(code).length} 项`}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {Array.from(new Set([...allScopeChoices, ...draftFor(code)])).map((scope) => {
+                          const enabled = draftFor(code).includes(scope);
+                          return (
+                            <button
+                              key={`${code.id}-scope-${scope}`}
+                              type="button"
+                              aria-pressed={enabled}
+                              disabled={adminLoading || code.status !== "active"}
+                              onClick={() => toggleScope(code, scope)}
+                              className={`min-h-8 rounded-md border px-2.5 text-xs font-medium transition ${
+                                enabled
+                                  ? "border-emerald-300/50 bg-emerald-300/20 text-emerald-200"
+                                  : "border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-600 hover:text-slate-200"
+                              }`}
+                            >
+                              {enabled ? "✓ " : "+ "}{contentScopeDisplayLabel(scope)}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <Input
+                          className="h-8 max-w-[180px] text-xs"
+                          placeholder="自定义分组（如 妈妈专享）"
+                          value={customScopeInputs[code.id] ?? ""}
+                          disabled={adminLoading || code.status !== "active"}
+                          onChange={(event) => setCustomScopeInputs((prev) => ({ ...prev, [code.id]: event.target.value }))}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter") {
+                              event.preventDefault();
+                              addCustomScope(code);
+                            }
+                          }}
+                        />
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={adminLoading || code.status !== "active" || !(customScopeInputs[code.id] ?? "").trim()}
+                          onClick={() => addCustomScope(code)}
+                        >
+                          添加分组
+                        </Button>
+                        {scopesChanged(code) ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={adminLoading || code.status !== "active"}
+                            onClick={() => void saveScopes(code)}
+                          >
+                            保存权限
+                          </Button>
+                        ) : null}
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
 
                 <div className="grid gap-2 lg:min-w-[360px]">

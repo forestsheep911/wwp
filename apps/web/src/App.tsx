@@ -3,7 +3,7 @@ import { websitePeopleAvailable } from "./cinema/public-identities";
 import { commitNavigation, navigatePage, backTo, useLocationRoute, historyEntryKey, restoreScroll, saveScroll } from "./cinema/navigation";
 import { readSession, writeSession, setSessionScope, clearSessionState } from "./cinema/session-state";
 import { getMemberCollection, markMemberCollection } from "./api";
-import type { CollectionResponse } from "@wwpdw/shared";
+import { canAccessExtrasSection, expandWorkEpisodes, type CollectionResponse } from "@wwpdw/shared";
 import { DoubanImportPanel } from "./cinema/components/DoubanImportPanel";
 import { lazy, Suspense, type FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
@@ -79,6 +79,7 @@ import {
   revokeSession,
   searchAssets,
   searchPeople,
+  setMemberContentScopes as setMemberContentScopesApi,
   setMemberCredits as setMemberCreditsApi,
   updateMemberProfile,
   updateMovieRequestStatus as updateMovieRequestStatusApi,
@@ -100,12 +101,13 @@ import { ForumPanel } from "./cinema/components/ForumPanel";
 import { HelpPanel } from "./cinema/components/HelpPanel";
 import { HistoryPanel } from "./cinema/components/HistoryPanel";
 import { LibraryTab } from "./cinema/components/LibraryTab";
+import { ExtrasTab } from "./cinema/components/ExtrasTab";
 import { PeopleDirectory } from "./cinema/components/PeopleDirectory";
 import { PersonDetail } from "./cinema/components/PersonDetail";
 import { MovieRequestDialog } from "./cinema/components/MovieRequestDialog";
 import { NoticeInboxDialog } from "./cinema/components/NoticeInboxDialog";
 import { NowPlayingPanel } from "./cinema/components/NowPlayingPanel";
-import { Player } from "./cinema/components/Player";
+import { Player, type PlayerEpisodeItem } from "./cinema/components/Player";
 import {
   PlaybackLineDialog,
   type PlaybackLineChoice,
@@ -447,7 +449,7 @@ function CinemaApp() {
   const cachedAssetsRefreshRef = useRef(createScopedRefresh<CacheAsset[]>());
   const [adminUnlocked, setAdminUnlocked] = useState(false);
   const adminRefreshRef = useRef({
-    members: createScopedRefresh<{ codes: ManagedMemberCode[]; invitations: ManagedMemberInvitation[] }>(),
+    members: createScopedRefresh<{ codes: ManagedMemberCode[]; invitations: ManagedMemberInvitation[]; availableAccessGroups?: string[] }>(),
     audit: createScopedRefresh<AdminLoginAuditEntry[]>(),
     requests: createScopedRefresh<MovieRequestEntry[]>(),
     notices: createScopedRefresh<MemberNoticeEntry[]>(),
@@ -463,7 +465,20 @@ function CinemaApp() {
   const [memberBulkCredits, setMemberBulkCredits] = useState(1);
   const [memberCreditEdits, setMemberCreditEdits] = useState<Record<string, number>>({});
   const [memberCodes, setMemberCodes] = useState<ManagedMemberCode[]>([]);
+  const [availableAccessGroups, setAvailableAccessGroups] = useState<string[]>([]);
   const [memberInvitations, setMemberInvitations] = useState<ManagedMemberInvitation[]>([]);
+  const [extrasResults, setExtrasResults] = useState<ResultWithCache[]>([]);
+  const [extrasLoading, setExtrasLoading] = useState(false);
+  const [extrasLoadingMore, setExtrasLoadingMore] = useState(false);
+  const [extrasHasMore, setExtrasHasMore] = useState(false);
+  const [extrasNextOffset, setExtrasNextOffset] = useState<number | undefined>(undefined);
+  const [extrasError, setExtrasError] = useState("");
+  const [extrasLoadedForAccount, setExtrasLoadedForAccount] = useState<string | undefined>(undefined);
+  const extrasRequestRef = useRef(0);
+  const [searchIncludeExtras, setSearchIncludeExtras] = useState(false);
+  const [autoPlayNext, setAutoPlayNext] = useState(true);
+  const [playbackInitialSeekSeconds, setPlaybackInitialSeekSeconds] = useState<number | undefined>(undefined);
+  const pendingSeekSecondsRef = useRef<number | undefined>(undefined);
   const [cacheJobs, setCacheJobs] = useState<AdminCacheJobEntry[]>([]);
   const [loginAudit, setLoginAudit] = useState<AdminLoginAuditEntry[]>([]);
   const [loginAuditLoading, setLoginAuditLoading] = useState(false);
@@ -632,6 +647,9 @@ function CinemaApp() {
     setPreferredPlaybackLine(line);
   }
 
+  const canAccessExtras = canAccessExtrasSection(role ? { role, contentScopes: member?.contentScopes } : undefined);
+  const currentAccountScopeKey = `${role ?? "guest"}:${member?.id ?? ""}:${(member?.contentScopes ?? []).join(",")}`;
+
   function permittedRoute(route: CinemaRoute): CinemaRoute {
     if (route.tab === "admin" && role && role !== "admin") {
       return {
@@ -639,7 +657,61 @@ function CinemaApp() {
         tab: "library"
       };
     }
+    if (route.tab === "extras" && role && !canAccessExtras) {
+      return {
+        ...route,
+        tab: "library"
+      };
+    }
     return route;
+  }
+
+  async function refreshExtrasAssets(options: { append?: boolean } = {}) {
+    if (!unlocked || !canAccessExtras) {
+      setExtrasResults([]);
+      setExtrasHasMore(false);
+      setExtrasNextOffset(undefined);
+      setExtrasError("");
+      return;
+    }
+    const append = options.append === true;
+    const offset = append ? (extrasNextOffset ?? extrasResults.length) : 0;
+    const requestId = ++extrasRequestRef.current;
+    if (append) {
+      setExtrasLoadingMore(true);
+    } else {
+      setExtrasLoading(true);
+    }
+    setExtrasError("");
+    try {
+      const response = await browseAssets(60, offset, {
+        channel: "extras",
+        view: "recent",
+        mode: "paged",
+        line: preferredPlaybackLine
+      });
+      if (extrasRequestRef.current !== requestId) return;
+      setExtrasResults((current) => {
+        if (!append) return response.results;
+        const seen = new Set(current.map((item) => item.assetKey));
+        return [...current, ...response.results.filter((item) => !seen.has(item.assetKey))];
+      });
+      setExtrasHasMore(Boolean(response.hasMore));
+      setExtrasNextOffset(response.nextOffset);
+      setExtrasLoadedForAccount(currentAccountScopeKey);
+    } catch (extrasFetchError) {
+      if (extrasRequestRef.current !== requestId) return;
+      if (isUnauthorizedError(extrasFetchError)) {
+        handleRequestError(extrasFetchError, "读取周边内容失败。");
+        return;
+      }
+      setExtrasError(cacheErrorLabel(errorMessage(extrasFetchError, "读取周边内容失败，请稍后重试。")));
+    } finally {
+      if (extrasRequestRef.current === requestId) {
+        setExtrasLoading(false);
+        setExtrasLoadingMore(false);
+      }
+    }
   }
 
   function writeRoute(route: CinemaRoute, mode: "push" | "replace") {
@@ -1503,7 +1575,8 @@ function CinemaApp() {
     }
   }
 
-  async function selectResult(result: ResultWithCache, variant: MediaVariant) {
+  async function selectResult(result: ResultWithCache, variant: MediaVariant, startSeconds?: number) {
+    pendingSeekSecondsRef.current = startSeconds;
     const target = variantToCacheTarget(result, variant);
     await openPlaybackLineDialog(variant.assetKey, target, {
       title: `${result.title} / ${variantSpecText(result.title, variant)}`
@@ -1761,6 +1834,8 @@ function CinemaApp() {
       };
       updateCurrentMemberCredits(nextPlayback.memberCredits);
       setPlaybackQueue(undefined);
+      setPlaybackInitialSeekSeconds(pendingSeekSecondsRef.current);
+      pendingSeekSecondsRef.current = undefined;
       setPlayback(nextPlayback);
       setPlaybackOpening(false);
       rememberPlayback(nextPlayback, result);
@@ -1838,6 +1913,10 @@ function CinemaApp() {
     setPlayback(undefined);
     setPlaybackQueue(undefined);
     setPlaybackOpening(false);
+    setPlaybackInitialSeekSeconds(undefined);
+    if (invalidateCreditAction) {
+      pendingSeekSecondsRef.current = undefined;
+    }
   }
 
   function closePlayer() {
@@ -2172,6 +2251,7 @@ function CinemaApp() {
     setMemberBulkCredits(1);
     setMemberCreditEdits({});
     setMemberCodes([]);
+    setAvailableAccessGroups([]);
     setMemberInvitations([]);
     setLoginAudit([]);
     setLoginAuditLoading(false);
@@ -2187,11 +2267,18 @@ function CinemaApp() {
     if (!adminUnlocked) return;
     return adminRefreshRef.current.members.run(
       signal => Promise.all([listMemberCodes(signal), listMemberInvitations(signal)])
-        .then(([codes, invitations]) => ({ codes: codes.codes, invitations: invitations.invitations })),
+        .then(([codes, invitations]) => ({
+          codes: codes.codes,
+          invitations: invitations.invitations,
+          availableAccessGroups: codes.availableAccessGroups
+        })),
       {
         start: () => setAdminError(""),
         value: response => {
           setMemberCodes(response.codes);
+          if (response.availableAccessGroups) {
+            setAvailableAccessGroups(response.availableAccessGroups);
+          }
           setMemberInvitations(current => response.invitations.map(invitation => ({
             ...invitation,
             code: current.find(item => item.id === invitation.id)?.code
@@ -2460,6 +2547,28 @@ function CinemaApp() {
     } catch (creditUpdateError) {
       if (!adminOperationIsCurrent(operation)) return;
       handleAdminRequestError(creditUpdateError, copy.fallbackErrors.updateCredits);
+    } finally {
+      finishAdminOperation(operation);
+    }
+  }
+
+  async function updateMemberContentScopes(id: string, contentScopes: string[]) {
+    const operation = beginAdminOperation();
+    if (!operation) return false;
+    try {
+      const response = await setMemberContentScopesApi(id, { contentScopes });
+      if (!adminOperationIsCurrent(operation)) return false;
+      invalidateAdminRead("members");
+      setMemberCodes((currentCodes) => currentCodes.map((code) => (
+        code.id === id
+          ? { ...response.code, code: code.code }
+          : code
+      )));
+      return true;
+    } catch (scopeUpdateError) {
+      if (!adminOperationIsCurrent(operation)) return false;
+      handleAdminRequestError(scopeUpdateError, "更新成员内容权限失败。");
+      return false;
     } finally {
       finishAdminOperation(operation);
     }
@@ -3197,6 +3306,7 @@ function CinemaApp() {
     setJob(undefined);
     setAsset(undefined);
     setMemberCodes([]);
+    setAvailableAccessGroups([]);
     setMemberInvitations([]);
     setMemberBulkCredits(1);
     setCacheJobs([]);
@@ -3272,12 +3382,17 @@ function CinemaApp() {
       };
       const finish = () => {};
       await Promise.all([
-        loadIndependentSection(signal => searchAssets(normalizedQuery, undefined, signal), {
-          signal: controller.signal, isCurrent,
-          value: response => setSearchPreviewResults(response.results),
-          error: error => { setSearchPreviewResults([]); failed("works", error); },
-          finish
-        }),
+        loadIndependentSection(
+          signal => searchAssets(normalizedQuery, undefined, signal, {
+            includeExtras: canAccessExtras && searchIncludeExtras
+          }),
+          {
+            signal: controller.signal, isCurrent,
+            value: response => setSearchPreviewResults(response.results),
+            error: error => { setSearchPreviewResults([]); failed("works", error); },
+            finish
+          }
+        ),
         peopleEnabled ? loadIndependentSection(signal => searchPeople(normalizedQuery, 20, 0, signal), {
           signal: controller.signal, isCurrent,
           value: response => setSearchPreviewPeople(response.people),
@@ -3298,7 +3413,22 @@ function CinemaApp() {
       if (searchAbortRef.current === controller) searchAbortRef.current = undefined;
       searchPreviewRequestRef.current += 1;
     };
-  }, [submittedSearch, searchOpen, locationRoute.page, unlocked, searchSessionReady, member?.id, role, peopleEnabled]);
+  }, [submittedSearch, searchOpen, locationRoute.page, unlocked, searchSessionReady, member?.id, role, peopleEnabled, canAccessExtras, searchIncludeExtras]);
+
+  useEffect(() => {
+    if (!canAccessExtras) {
+      setSearchIncludeExtras(false);
+      setExtrasResults([]);
+      setExtrasLoadedForAccount(undefined);
+      if (activeTab === "extras") {
+        setActiveTab("home");
+      }
+      return;
+    }
+    if (unlocked && activeTab === "extras" && extrasLoadedForAccount !== currentAccountScopeKey && !extrasLoading) {
+      void refreshExtrasAssets();
+    }
+  }, [unlocked, activeTab, canAccessExtras, currentAccountScopeKey, extrasLoadedForAccount]);
 
   useEffect(() => {
     if (!unlocked) {
@@ -3789,6 +3919,12 @@ function CinemaApp() {
         standalone={locationRoute.page === "search"}
         scope={searchScope}
         onScopeChange={(scope) => { setSearchScope(scope); if (locationRoute.page === "search") commitNavigation({ ...locationRoute, scope }, "push"); }}
+        canSearchExtras={canAccessExtras}
+        includeExtras={canAccessExtras && searchIncludeExtras}
+        onIncludeExtrasChange={(next) => {
+          setSearchIncludeExtras(next);
+          setSearchSavedAt(0);
+        }}
         open={searchOpen || locationRoute.page === "search"}
         query={searchDraft}
         submittedQuery={submittedSearch?.query}
@@ -3825,13 +3961,87 @@ function CinemaApp() {
     return <PlaybackOpening onCancel={closePlayer} />;
   }
 
+  const activePlaybackWork = playback?.assetKey
+    ? [
+      routedDetailResult,
+      ...extrasResults,
+      ...results,
+      ...browseResults,
+      ...searchPreviewResults
+    ]
+      .filter((item): item is ResultWithCache => Boolean(item))
+      .find((item) => item.variants?.some((variant) => variant.assetKey === playback.assetKey))
+    : undefined;
+
+  const activePlayerPlaylist: PlayerEpisodeItem[] | undefined = (() => {
+    const expanded = expandWorkEpisodes(activePlaybackWork?.variants);
+    if (expanded.length <= 1) return undefined;
+    return expanded.map((ep) => ({
+      id: ep.id,
+      assetKey: ep.variantAssetKey,
+      label: ep.label,
+      episodeNumber: ep.episodeNumber,
+      startSeconds: ep.startSeconds,
+      endSeconds: ep.endSeconds,
+      isChapter: ep.isChapter,
+      ready: ep.variant.cache?.status === "ready" || trackedByAssetKey.get(ep.variantAssetKey)?.asset?.status === "ready"
+    }));
+  })();
+
+  function handleSelectPlayerEpisode(episode: PlayerEpisodeItem) {
+    if (!activePlaybackWork) return;
+    const targetVariant = activePlaybackWork.variants?.find((variant) => variant.assetKey === episode.assetKey);
+    if (!targetVariant) return;
+    pendingSeekSecondsRef.current = episode.startSeconds;
+    const line = playback?.line ?? preferredPlaybackLine;
+    const isReadyOnLine = targetVariant.cache?.status === "ready"
+      || trackedByAssetKey.get(episode.assetKey)?.asset?.status === "ready";
+    if (isReadyOnLine) {
+      void openPlayer(
+        episode.assetKey,
+        variantToCacheTarget(activePlaybackWork, targetVariant),
+        { line, syncHistory: true }
+      );
+      return;
+    }
+    resetPlayback(false);
+    pendingSeekSecondsRef.current = episode.startSeconds;
+    void selectResult(activePlaybackWork, targetVariant, episode.startSeconds);
+  }
+
+  function handlePlayerPlaybackEnded() {
+    if (autoPlayNext && activePlayerPlaylist && playback?.assetKey) {
+      // Find the first episode belonging to the next segment after the current playback assetKey.
+      let lastIndexInCurrentSegment = -1;
+      for (let idx = 0; idx < activePlayerPlaylist.length; idx += 1) {
+        if (activePlayerPlaylist[idx].assetKey === playback.assetKey) {
+          lastIndexInCurrentSegment = idx;
+        }
+      }
+      const nextEpisode = lastIndexInCurrentSegment >= 0
+        ? activePlayerPlaylist[lastIndexInCurrentSegment + 1]
+        : undefined;
+      if (nextEpisode && nextEpisode.assetKey !== playback.assetKey) {
+        handleSelectPlayerEpisode(nextEpisode);
+        return;
+      }
+    }
+    closePlayer();
+  }
+
   if (playback) {
     return (
       <>
         <Player
           playback={playback}
+          orientation={activePlaybackWork?.metadata?.aspectOrientation}
+          initialSeekSeconds={playbackInitialSeekSeconds}
+          playlist={activePlayerPlaylist}
+          autoPlayNext={autoPlayNext}
+          onToggleAutoPlayNext={setAutoPlayNext}
+          onSelectEpisode={handleSelectPlayerEpisode}
           onClose={closePlayer}
-          onPlaybackEnded={closePlayer}
+          onPlaybackEnded={handlePlayerPlaybackEnded}
           onRenewPlayback={() => renewCurrentPlayback(playback.assetKey, playback.line ?? preferredPlaybackLine)}
         />
         {creditConfirmDialog}
@@ -3969,6 +4179,21 @@ function CinemaApp() {
         onLock={() => void signOut()}
         onOpenHome={() => navigateToTab("home")}
         onOpenCategories={() => openBrowseChannel("recommended")}
+        onOpenExtras={canAccessExtras ? () => navigateToTab("extras") : undefined}
+        extras={canAccessExtras ? (
+          <ExtrasTab
+            results={extrasResults}
+            loading={extrasLoading}
+            loadingMore={extrasLoadingMore}
+            hasMore={extrasHasMore}
+            error={extrasError}
+            isAdmin={showAdmin}
+            getDetailHref={libraryDetailHref}
+            onOpenDetail={openLibraryDetail}
+            onRefresh={() => void refreshExtrasAssets()}
+            onLoadMore={() => void refreshExtrasAssets({ append: true })}
+          />
+        ) : undefined}
         home={activeTab === "home" ? <HomeFeed
           key={member?.id ?? role}
           workHref={libraryDetailHref}
@@ -4045,7 +4270,7 @@ function CinemaApp() {
             onClearSearch={clearSearchResults}
             onRefreshBrowse={(options) => void refreshBrowseAssets(options)}
             onViewModeChange={setLibraryViewMode}
-            onSelect={(selectedResult, variant) => void selectResult(selectedResult, variant)}
+            onSelect={(selectedResult, variant, startSeconds) => void selectResult(selectedResult, variant, startSeconds)}
             onDownload={(selectedResult, variant) => void downloadResult(selectedResult, variant)}
           />
         )}
@@ -4226,6 +4451,7 @@ function CinemaApp() {
             memberBulkCredits={memberBulkCredits}
             memberCreditEdits={memberCreditEdits}
             memberCodes={memberCodes}
+            availableAccessGroups={availableAccessGroups}
             memberInvitations={memberInvitations}
             setAdminKeyInput={setAdminKeyInput}
             setMemberCredits={setMemberCredits}
@@ -4245,6 +4471,7 @@ function CinemaApp() {
             onDeleteCacheJob={(jobId) => void deleteAdminCacheJob(jobId)}
             onDeleteCachedAsset={(assetKey) => void deleteAdminCachedAsset(assetKey)}
             onUpdateCredits={updateMemberCredits}
+            onUpdateContentScopes={updateMemberContentScopes}
             onAdjustCredits={(delta) => void adjustMemberCredits(delta)}
             onCreateResetInvitation={generateResetInvitation}
             onUpdateMovieRequestStatus={(id, status) => void updateAdminMovieRequestStatus(id, status)}

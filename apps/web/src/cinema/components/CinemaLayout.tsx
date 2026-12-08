@@ -30,6 +30,7 @@ interface CinemaLayoutProps {
   skin: AppSkin;
   home: ReactNode;
   library: ReactNode;
+  extras?: ReactNode;
   people: ReactNode;
   statistics: ReactNode;
   cached: ReactNode;
@@ -47,6 +48,7 @@ interface CinemaLayoutProps {
   onLock: () => void;
   onOpenHome: () => void;
   onOpenCategories: () => void;
+  onOpenExtras?: () => void;
   onOpenPeople?: () => void;
   onOpenStatistics: () => void;
   onOpenHelp: () => void;
@@ -76,6 +78,7 @@ export function CinemaLayout({
   skin,
   home,
   library,
+  extras,
   people,
   statistics,
   cached,
@@ -93,6 +96,7 @@ export function CinemaLayout({
   onLock,
   onOpenHome,
   onOpenCategories,
+  onOpenExtras,
   onOpenPeople,
   onOpenStatistics,
   onOpenHelp,
@@ -118,6 +122,7 @@ export function CinemaLayout({
   const primaryNavigation = [
     { label: "首页", tab: "home", href: "/", icon: House, action: onOpenHome },
     { label: "分类", tab: "library", href: "/library", icon: Library, action: onOpenCategories },
+    ...(onOpenExtras ? [{ label: "短剧", tab: "extras", href: "/extras", icon: Clapperboard, action: onOpenExtras }] : []),
     { label: "发现", tab: "watchlist", href: "/watchlist", icon: Compass, action: onOpenWatchlist }
   ];
   const touchMenuGroups = [
@@ -194,6 +199,7 @@ export function CinemaLayout({
             {activeTab === "library" && locationRoute.page !== "work" && locationRoute.page !== "search" ? <Button className="cinema-library-mobile-search" variant="outline" onClick={onOpenSearch}><Search className="h-5 w-5" />搜索片名、导演或演员</Button> : null}
             <TabsContent className="mt-0" value="home">{home}</TabsContent>
             <TabsContent className="mt-0" value="library">{library}</TabsContent>
+            {extras ? <TabsContent className="mt-0" value="extras">{extras}</TabsContent> : null}
             <TabsContent className="mt-0" value="people">{people}</TabsContent>
             <TabsContent className="mt-0" value="statistics">{statistics}</TabsContent>
             <TabsContent className="mt-0" value="cached">{cached}</TabsContent>
@@ -209,7 +215,7 @@ export function CinemaLayout({
           </div>
         </div>
         <nav className="cinema-mobile-nav fixed inset-x-0 bottom-0 z-[90] w-full border-t border-slate-800 bg-slate-950/94 px-2 pb-[calc(0.375rem+env(safe-area-inset-bottom))] pt-1.5 shadow-2xl shadow-black/45 backdrop-blur lg:hidden" aria-label="手机快捷导航">
-          <div className="mx-auto grid max-w-md grid-cols-3 gap-0.5">
+          <div className={`mx-auto grid max-w-md ${primaryNavigation.length >= 4 ? "grid-cols-4" : "grid-cols-3"} gap-0.5`}>
             {primaryNavigation.map(({ tab, href, icon: Icon, label, action }) => <MobileNavButton key={tab} active={activeTab === tab} icon={<Icon className="h-5 w-5" />} href={href} label={label} onClick={action} />)}
           </div>
         </nav>

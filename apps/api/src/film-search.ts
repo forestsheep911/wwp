@@ -1,14 +1,20 @@
-import type { SearchResult } from "@wwpdw/shared";
+import { isExtrasResult, type SearchResult } from "@wwpdw/shared";
 import { publicLibraryResults } from "./public-library.js";
 
 const normalize = (value: string) => value.normalize("NFKC").toLowerCase().replace(/\s+/g, "").trim();
 
 // Read only metadata already synchronized with the film. Never query People or
 // match plot text, technical specs, URLs, or the legacy full-text index.
-export function searchFilms(rows: SearchResult[], query: string, limit = 100): SearchResult[] {
+export function searchFilms(
+  rows: SearchResult[],
+  query: string,
+  limit = 100,
+  options: { section?: "library" | "extras" | "all" } = {}
+): SearchResult[] {
   const needle = normalize(query);
   if (!needle) return [];
-  return publicLibraryResults(rows).map(result => {
+  const section = options.section ?? "library";
+  return publicLibraryResults(rows, { section }).map(result => {
     const m = result.metadata;
     const w = m?.work;
     const titles = [result.title, m?.display?.title, w?.display?.title,
@@ -21,8 +27,11 @@ export function searchFilms(rows: SearchResult[], query: string, limit = 100): S
       m?.display?.directorLine, m?.display?.castLine, w?.display?.directorLine, w?.display?.castLine,
       ...(m?.external?.omdb?.directors ?? []), ...(m?.external?.omdb?.actors ?? []), m?.info]
       .filter((s): s is string => Boolean(s)).map(normalize);
+    const extrasMeta = isExtrasResult(result)
+      ? [m?.extrasCategory, m?.region, ...(m?.genres ?? []), ...(m?.aliases ?? [])].filter((s): s is string => Boolean(s)).map(normalize)
+      : [];
     const score = titles.some(t => t === needle) ? 3 : titles.some(t => t.includes(needle)) ? 2
-      : people.some(t => t.includes(needle)) ? 1 : 0;
+      : (people.some(t => t.includes(needle)) || extrasMeta.some(t => t.includes(needle))) ? 1 : 0;
     return { result, score };
   }).filter(row => row.score > 0)
     .sort((a, b) => b.score - a.score || a.result.title.localeCompare(b.result.title, "zh-CN"))

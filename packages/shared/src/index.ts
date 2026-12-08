@@ -1,4 +1,8 @@
 export { isChildrenBrowseEligible } from "./children-browse.js";
+export * from "./chapters.js";
+export * from "./content-access.js";
+import type { MediaVariantChapter } from "./chapters.js";
+import type { CatalogSection } from "./content-access.js";
 import type { PublicNavigationFields } from "./public-route.js";
 export * from "./member-collection.js";
 export * from "./douban-identity.js";
@@ -363,6 +367,19 @@ export interface MovieMetadata {
   externalIds?: MovieExternalIds;
   mediaAvailability?: MediaAvailability;
   hideFromWebsite?: boolean;
+  catalogSection?: CatalogSection;
+  accessGroups?: string[];
+  extrasCategory?: string;
+  extrasStatus?: string;
+  episodeSummary?: string;
+  aspectOrientation?: "portrait" | "landscape";
+  region?: string;
+  totalEpisodes?: number;
+  episodeDurationLabel?: string;
+  packagingMode?: string;
+  versionTags?: string[];
+  languageSubtitles?: string[];
+  aliases?: string[];
   external?: ExternalMovieMetadata;
 }
 
@@ -413,6 +430,7 @@ export interface MediaVariantMetadata {
   edition?: string;
   episodeNumber?: number;
   episodeEndNumber?: number;
+  chapters?: MediaVariantChapter[];
   resolution?: string;
   videoCodec?: string;
   container?: string;
@@ -935,6 +953,7 @@ export interface AuthCheckResponse {
     id: string;
     name: string;
     credits?: MemberCreditSummary;
+    contentScopes?: string[];
   };
 }
 
@@ -1031,10 +1050,20 @@ export interface MemberAccessCode {
   status: "active" | "revoked";
   lastUsedAt?: string;
   credits: MemberCreditSummary;
+  contentScopes?: string[];
+}
+
+export interface UpdateMemberContentScopesRequest {
+  contentScopes: string[];
+}
+
+export interface UpdateMemberContentScopesResponse {
+  code: MemberAccessCode;
 }
 
 export interface MemberCodeListResponse {
   codes: MemberAccessCode[];
+  availableAccessGroups?: string[];
 }
 
 export type MemberInvitationType = "signup" | "reset";

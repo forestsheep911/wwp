@@ -3,7 +3,7 @@ import { followInternalLink } from "../internal-link";
 import { readSession, writeSession } from "../session-state";
 import { useEffect, useMemo, useRef, useState, type ReactNode, type FormEvent } from "react";
 import { ArrowLeft, Film, Loader2, Search, UserRound } from "lucide-react";
-import type { PublicPersonSummary, SearchResult } from "@wwpdw/shared";
+import { isExtrasResult, type PublicPersonSummary, type SearchResult } from "@wwpdw/shared";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import {
@@ -25,6 +25,9 @@ interface SearchDialogProps {
   standalone?: boolean;
   scope: string;
   onScopeChange: (scope: string) => void;
+  canSearchExtras?: boolean;
+  includeExtras?: boolean;
+  onIncludeExtrasChange?: (next: boolean) => void;
   error: string;
   loading: boolean;
   open: boolean;
@@ -40,9 +43,9 @@ interface SearchDialogProps {
   onSelectPerson: (personId: string) => void;
 }
 
-type SearchScope = "all" | "movie" | "tv" | "animation" | "ready";
+type SearchScope = "all" | "movie" | "tv" | "animation" | "extras" | "ready";
 
-const searchScopes: Array<{ id: SearchScope; label: string }> = [
+const baseSearchScopes: Array<{ id: SearchScope; label: string }> = [
   { id: "all", label: "全部" },
   { id: "movie", label: "电影" },
   { id: "tv", label: "剧集" },
@@ -54,6 +57,9 @@ export function SearchDialog({
   standalone = false,
   scope,
   onScopeChange: setScope,
+  canSearchExtras = false,
+  includeExtras = false,
+  onIncludeExtrasChange,
   error,
   loading,
   open,
@@ -75,6 +81,12 @@ export function SearchDialog({
   const scrollRef = useRef<HTMLDivElement>(null);
   const [copyMessage, setCopyMessage] = useState("");
   const [activeAssetKey, setActiveAssetKey] = useState<string | undefined>(() => readSession<string | undefined>("search-active", undefined));
+  const searchScopes = useMemo(
+    () => (canSearchExtras
+      ? [...baseSearchScopes.slice(0, 4), { id: "extras" as const, label: "短剧" }, baseSearchScopes[4]]
+      : baseSearchScopes),
+    [canSearchExtras]
+  );
   const visibleResults = useMemo(
     () => results.filter((result) => resultMatchesScope(result, scope)),
     [results, scope]
@@ -163,11 +175,36 @@ export function SearchDialog({
                 key={option.id}
                 aria-pressed={scope === option.id}
                 type="button"
-                onClick={() => setScope(option.id)}
+                onClick={() => {
+                  setScope(option.id);
+                  if (option.id === "extras" && !includeExtras) {
+                    onIncludeExtrasChange?.(true);
+                  }
+                }}
               >
                 {option.label}
               </button>
             ))}
+            {canSearchExtras && onIncludeExtrasChange ? (
+              <button
+                type="button"
+                aria-pressed={includeExtras}
+                className={`ml-auto min-h-11 flex-none rounded-lg border px-3 text-xs font-semibold transition ${
+                  includeExtras
+                    ? "border-sky-400/45 bg-sky-400/15 text-sky-200"
+                    : "border-slate-800 bg-slate-900/70 text-slate-400 hover:text-slate-200"
+                }`}
+                onClick={() => {
+                  const next = !includeExtras;
+                  onIncludeExtrasChange(next);
+                  if (!next && scope === "extras") {
+                    setScope("all");
+                  }
+                }}
+              >
+                {includeExtras ? "✓ 包含短剧" : "+ 包含短剧"}
+              </button>
+            ) : null}
           </div>
 
           <div className="cinema-search-results grid min-h-0">
@@ -247,9 +284,15 @@ function resultMatchesScope(result: ResultWithCache, scope: string) {
   if (scope === "all") {
     return true;
   }
+  if (scope === "extras") {
+    return isExtrasResult(result);
+  }
   if (scope === "ready") {
     return result.cache?.status === "ready"
       || result.variants?.some((variant) => variant.cache?.status === "ready") === true;
+  }
+  if (isExtrasResult(result)) {
+    return false;
   }
 
   const metadata = result.metadata;
@@ -307,6 +350,9 @@ function SearchResultRow({
         <span className="truncate font-semibold leading-5">{result.title}</span>
         <span className="truncate text-sm text-slate-500">{metadataLine(result)}</span>
         <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+          {isExtrasResult(result) ? (
+            <Badge variant="warning">{result.metadata?.region ? `短剧 · ${result.metadata.region}` : (result.metadata?.extrasCategory || "短剧")}</Badge>
+          ) : null}
           {genres.map((genre) => (
             <Badge className={genreBadgeClass(genre)} key={`${result.assetKey}-${genre}`} variant="secondary">{genre}</Badge>
           ))}

@@ -2,11 +2,13 @@ import { createHash } from "node:crypto";
 import dns from "node:dns";
 import https from "node:https";
 import { Client } from "@notionhq/client";
-import { maintainedDoubanSubjectId } from "@wwpdw/shared";
+import { maintainedDoubanSubjectId, normalizeAccessScopes, parseChaptersFromText } from "@wwpdw/shared";
 import type {
+  CatalogSection,
   MediaAssetType,
   MediaAvailability,
   MediaVariant,
+  MediaVariantChapter,
   MediaVariantMetadata,
   MovieCreditEntry,
   MovieBoxOffice,
@@ -47,6 +49,7 @@ interface MediaCandidate {
   label: string;
   score: number;
   kind: MediaVariant["kind"];
+  chapters?: MediaVariantChapter[];
 }
 
 interface LibraryMetadata {
@@ -83,6 +86,7 @@ export interface NotionLibraryScanOptions {
   delayMs?: number;
   pageSize?: number;
   concurrency?: number;
+  section?: "all" | "library" | "extras";
 }
 
 export interface NotionLibraryScanItem {
@@ -142,6 +146,21 @@ const originalTitlePropertyPattern = /^(?:original\s*title|\u539f\u540d|\u539f\u
 const englishTitlePropertyPattern = /^(?:english\s*title|\u82f1\u6587(?:\s*(?:title|\u540d|\u7247\u540d))?|\u82f1\u6587\u7247\u540d|\u82f1\u6587\u540d)$/i;
 const hideFromWebsitePropertyPattern =
   /^(?:hide\s*from\s*website|do\s*not\s*sync\s*to\s*website|exclude\s*from\s*website|website\s*hidden|\u4e0d\u540c\u6b65\u5230\u7f51\u7ad9|\u4e0d\u540c\u6b65\u5230\u7db2\u7ad9|\u7f51\u7ad9\u4e0b\u7ebf|\u7db2\u7ad9\u4e0b\u7dda|\u4e0b\u7ebf|\u4e0b\u7dda)$/i;
+const accessGroupsPropertyPattern =
+  /^(?:access\s*groups?|access\s*scopes?|visibility\s*groups?|\u53ef\u89c1\u5206\u7ec4|\u53ef\u898b\u5206\u7d44|\u8bbf\u95ee\u5206\u7ec4|\u6743\u9650\u5206\u7ec4)$/i;
+const extrasCategoryPropertyPattern = /^(?:category|\u7c7b\u578b|\u985e\u578b)$/i;
+const extrasTagsPropertyPattern = /^(?:tags?|themes?|\u6807\u7b7e|\u6a19\u7c64|\u9898\u6750|\u984c\u6750)$/i;
+const extrasStatusPropertyPattern = /^(?:status|\u72b6\u6001|\u72c0\u614b)$/i;
+const extrasEpisodeSummaryPropertyPattern = /^(?:episode\s*summary|episodes?|\u96c6\u6570\u8bf4\u660e|\u96c6\u6578\u8aaa\u660e)$/i;
+const extrasYearPropertyPattern = /^(?:year|\u5e74\u4efd)$/i;
+const extrasAliasPropertyPattern = /^(?:aliases?|aka|\u522b\u540d(?:\s*\/\s*\u539f\u540d)?|\u5225\u540d(?:\s*\/\s*\u539f\u540d)?)$/i;
+const extrasRegionPropertyPattern = /^(?:region|country|\u5730\u533a|\u5730\u5340)$/i;
+const extrasAspectPropertyPattern = /^(?:aspect|orientation|\u753b\u5e45|\u756b\u5e45)$/i;
+const extrasLanguageSubtitlesPropertyPattern = /^(?:subtitles?\s*\/?\s*languages?|\u5b57\u5e55\s*\/\s*\u8bed\u8a00|\u5b57\u5e55\s*\/\s*\u8a9e\u8a00|\u5b57\u5e55|\u8bed\u8a00)$/i;
+const extrasTotalEpisodesPropertyPattern = /^(?:total\s*episodes?|\u603b\u96c6\u6570|\u7e3d\u96c6\u6578)$/i;
+const extrasEpisodeDurationPropertyPattern = /^(?:episode\s*duration|\u5355\u96c6\u65f6\u957f|\u55ae\u96c6\u6642\u9577)$/i;
+const extrasPackagingPropertyPattern = /^(?:packaging|\u5c01\u88c5\u5f62\u6001|\u5c01\u88dd\u5f62\u614b)$/i;
+const extrasVersionPropertyPattern = /^(?:versions?|\u7248\u672c)$/i;
 const mediaAvailabilityPropertyPattern =
   /^(?:media\s*availability|playback\s*status|availability|\u5a92\u4f53\u53ef\u7528\u6027|\u64ad\u653e\u72b6\u6001|\u64ad\u653e\u72c0\u614b)$/i;
 const mediaAssetTypePropertyPattern = /^(?:asset\s*type|\u8d44\u4ea7\u7c7b\u578b|\u8cc7\u7522\u985e\u578b)$/i;
@@ -268,7 +287,8 @@ function pushCandidate(
   url: string | undefined,
   label: string,
   baseScore: number,
-  kind: MediaCandidate["kind"]
+  kind: MediaCandidate["kind"],
+  chapters?: MediaVariantChapter[]
 ) {
   if (!url) {
     return;
@@ -283,8 +303,16 @@ function pushCandidate(
     url: normalizedUrl,
     label: cleanLabel(label) || kind,
     score: mediaScore(normalizedUrl, baseScore),
-    kind
+    kind,
+    ...(chapters?.length ? { chapters } : {})
   });
+}
+
+function stripChaptersDirective(caption: string): string {
+  return caption
+    .replace(/wwp-chapters:v1\s+[^\r\n]+/gi, "")
+    .replace(/wwp-chapters:json\s+\[[\s\S]*?\]/gi, "")
+    .trim();
 }
 
 function plainTextFromRichText(value: unknown) {
@@ -1324,16 +1352,50 @@ function movieMetadataFromPage(
   page: JsonRecord,
   properties: JsonRecord,
   title: string,
-  metadataHints = createMetadataHints()
+  metadataHints = createMetadataHints(),
+  context: { catalogSection?: CatalogSection } = {}
 ): MovieMetadata {
+  const isExtras = context.catalogSection === "extras";
   const releaseDate = dateFromNamedProperty(properties, releaseDatePropertyPattern);
   const imdbId = normalizeImdbId(textFromNamedProperty(properties, imdbPropertyPattern, 120)) ?? metadataHints.externalIds.imdb;
   const doubanSubjectId = doubanSubjectIdFromProperties(properties);
   const tmdbId = normalizeTmdbId(metadataHints.externalIds.tmdb);
   const posters = postersFromProperties(page, properties);
   const type = listFromNamedProperty(properties, typePropertyPattern, 1)?.[0];
-  const year = yearFromTitleOrDate(title, releaseDate);
-  const genres = listFromNamedProperty(properties, genrePropertyPattern, 4) ?? [];
+  const extrasCategory = isExtras ? (listFromNamedProperty(properties, extrasCategoryPropertyPattern, 1)?.[0] ?? type ?? "短剧") : undefined;
+  const extrasStatus = isExtras ? listFromNamedProperty(properties, extrasStatusPropertyPattern, 1)?.[0] : undefined;
+  const totalEpisodes = isExtras ? numberFromNamedProperty(properties, extrasTotalEpisodesPropertyPattern) : undefined;
+  const rawEpisodeSummary = isExtras ? textFromNamedProperty(properties, extrasEpisodeSummaryPropertyPattern, 120) : undefined;
+  const episodeSummary = isExtras
+    ? (rawEpisodeSummary || (totalEpisodes !== undefined ? `共 ${totalEpisodes} 集` : undefined))
+    : undefined;
+  const extrasRegion = isExtras ? listFromNamedProperty(properties, extrasRegionPropertyPattern, 1)?.[0] : undefined;
+  const extrasAspectRaw = isExtras ? listFromNamedProperty(properties, extrasAspectPropertyPattern, 1)?.[0] : undefined;
+  const aspectOrientation: "portrait" | "landscape" | undefined = isExtras
+    ? (/竖屏|豎屏|portrait|9:16/i.test(extrasAspectRaw ?? "")
+      ? "portrait"
+      : /横屏|橫屏|landscape|16:9/i.test(extrasAspectRaw ?? "")
+        ? "landscape"
+        : undefined)
+    : undefined;
+  const episodeDurationLabel = isExtras ? listFromNamedProperty(properties, extrasEpisodeDurationPropertyPattern, 1)?.[0] : undefined;
+  const packagingMode = isExtras ? listFromNamedProperty(properties, extrasPackagingPropertyPattern, 1)?.[0] : undefined;
+  const versionTags = isExtras ? listFromNamedProperty(properties, extrasVersionPropertyPattern, 8) : undefined;
+  const languageSubtitles = isExtras ? listFromNamedProperty(properties, extrasLanguageSubtitlesPropertyPattern, 10) : undefined;
+  const rawAliasesText = isExtras ? textFromNamedProperty(properties, extrasAliasPropertyPattern, 400) : undefined;
+  const aliases = rawAliasesText
+    ? rawAliasesText.split(/[/／、,，;；\r\n]+/).map((s) => s.trim()).filter(Boolean)
+    : undefined;
+  const explicitExtrasYearNumber = isExtras ? numberFromNamedProperty(properties, extrasYearPropertyPattern) : undefined;
+  const explicitExtrasYearText = isExtras ? textFromNamedProperty(properties, extrasYearPropertyPattern, 16)?.match(/\b(19\d{2}|20\d{2})\b/)?.[1] : undefined;
+  const explicitExtrasYear = explicitExtrasYearNumber !== undefined && explicitExtrasYearNumber >= 1900 && explicitExtrasYearNumber <= 2100
+    ? String(Math.floor(explicitExtrasYearNumber))
+    : explicitExtrasYearText;
+  const year = yearFromTitleOrDate(title, releaseDate) ?? explicitExtrasYear;
+  const baseGenres = listFromNamedProperty(properties, genrePropertyPattern, 4) ?? [];
+  const extrasTags = isExtras ? (listFromNamedProperty(properties, extrasTagsPropertyPattern, 12) ?? []) : [];
+  const genres = [...new Set([...baseGenres, ...extrasTags])];
+  const accessGroups = normalizeAccessScopes(listFromNamedProperty(properties, accessGroupsPropertyPattern, 20));
   const { directors, people, credits } = creditsFromProperties(properties);
   const productionCompanies = organizationListFromNamedProperty(properties, productionCompaniesPropertyPattern);
   const distributors = organizationListFromNamedProperty(properties, distributorsPropertyPattern);
@@ -1351,7 +1413,15 @@ function movieMetadataFromPage(
   const aiSuggestedMinimumAge = numberFromNamedProperty(properties, aiSuggestedMinimumAgePropertyPattern);
   const manualAgeOverride = numberFromNamedProperty(properties, manualAgeOverridePropertyPattern);
   const effectiveMinimumAge = manualAgeOverride ?? aiSuggestedMinimumAge;
-  const titles = movieTitleEntriesFromProperties(title, properties);
+  const baseTitles = movieTitleEntriesFromProperties(title, properties);
+  const titles: MovieTitleEntry[] = aliases?.length
+    ? [
+      ...baseTitles,
+      ...aliases
+        .filter((alias) => !baseTitles.some((entry) => entry.title.toLowerCase() === alias.toLowerCase()))
+        .map((alias) => ({ title: alias, kind: "alternate" as const, source: "notion" as const }))
+    ]
+    : baseTitles;
   const displayTitle =
     titles.find((entry) => entry.kind === "localized" && entry.lang === "zh-Hans")?.title ??
     titles.find((entry) => entry.kind === "localized" && entry.lang === "zh-Hant" && entry.region === "TW")?.title ??
@@ -1474,6 +1544,19 @@ function movieMetadataFromPage(
     imdbId,
     mediaAvailability,
     hideFromWebsite,
+    catalogSection: isExtras ? "extras" : undefined,
+    accessGroups: accessGroups.length > 0 ? accessGroups : undefined,
+    extrasCategory,
+    extrasStatus,
+    episodeSummary,
+    aspectOrientation,
+    region: extrasRegion,
+    totalEpisodes,
+    episodeDurationLabel,
+    packagingMode,
+    versionTags,
+    languageSubtitles,
+    aliases,
     externalIds: hasExternalIds ? externalIds : undefined
   };
 
@@ -1547,23 +1630,37 @@ function collectBlockCandidates(
   }
 
   if (type === "video") {
-    const label = cleanText(plainTextFromRichText(payload.caption)) || fileNameFromObject(payload) || "video";
+    const rawCaption = plainTextFromRichText(payload.caption);
+    const chapters = parseChaptersFromText(rawCaption);
+    const displayCaption = cleanText(stripChaptersDirective(rawCaption));
+    const fileName = fileNameFromObject(payload);
+    const defaultChapterLabel = chapters?.length
+      ? (chapters.length > 1 ? `第${chapters[0].episodeNumber}-${chapters[chapters.length - 1].episodeNumber}集` : `第${chapters[0].episodeNumber}集`)
+      : undefined;
+    const label = displayCaption || fileName || defaultChapterLabel || "video";
     const rawUrl = mediaUrlFromObject(payload.video ?? payload);
     const blockId = asString(block.id);
     const url = rawUrl && blockId && notionHostedFilePattern.test(rawUrl)
-      ? notionSignedFileUrl(rawUrl, { blockId, fileName: label, download: true })
+      ? notionSignedFileUrl(rawUrl, { blockId, fileName: fileName || label, download: true })
       : rawUrl;
-    pushCandidate(candidates, url, label, 90, "video");
+    pushCandidate(candidates, url, label, 90, "video", chapters);
   }
 
   if (type === "file" || type === "audio" || type === "pdf") {
-    const label = cleanText(plainTextFromRichText(payload.caption)) || fileNameFromObject(payload) || type;
+    const rawCaption = plainTextFromRichText(payload.caption);
+    const chapters = parseChaptersFromText(rawCaption);
+    const displayCaption = cleanText(stripChaptersDirective(rawCaption));
+    const fileName = fileNameFromObject(payload);
+    const defaultChapterLabel = chapters?.length
+      ? (chapters.length > 1 ? `第${chapters[0].episodeNumber}-${chapters[chapters.length - 1].episodeNumber}集` : `第${chapters[0].episodeNumber}集`)
+      : undefined;
+    const label = displayCaption || fileName || defaultChapterLabel || type;
     const rawUrl = mediaUrlFromObject(payload);
     const blockId = asString(block.id);
     const url = rawUrl && blockId && notionHostedFilePattern.test(rawUrl)
-      ? notionSignedFileUrl(rawUrl, { blockId, fileName: label, download: true })
+      ? notionSignedFileUrl(rawUrl, { blockId, fileName: fileName || label, download: true })
       : rawUrl;
-    pushCandidate(candidates, url, label, 76, "file");
+    pushCandidate(candidates, url, label, 76, "file", chapters);
   }
 
   if (type === "embed" || type === "bookmark" || type === "link_preview") {
@@ -1593,6 +1690,28 @@ function uniqueCandidates(candidates: MediaCandidate[]) {
       return true;
     })
     .sort((left, right) => right.score - left.score);
+}
+
+function uniqueCandidatesPreservingOrder(candidates: MediaCandidate[]) {
+  const seen = new Set<string>();
+  return candidates.filter((candidate) => {
+    if (seen.has(candidate.url)) {
+      return false;
+    }
+    seen.add(candidate.url);
+    return true;
+  });
+}
+
+function parseEpisodeOrderNumber(value: string | undefined): number | undefined {
+  if (!value) return undefined;
+  const match =
+    value.match(/(?:\u7b2c\s*0*(\d{1,4})\s*[\u96c6\u8bdd\u671f\u6bb5\u56de])/) ??
+    value.match(/(?:^|[\s._\-\/[(\uff08])(?:ep|e|episode|part|pt)\s*\.?\s*0*(\d{1,4})(?=$|[\s._\-\/)\]\uff09])/i) ??
+    value.match(/^0*(\d{1,4})(?:\s*[.\-_\u3001]|\s|$)/);
+  if (!match) return undefined;
+  const num = Number(match[1]);
+  return Number.isFinite(num) && num > 0 ? num : undefined;
 }
 
 function chooseBestCandidate(candidates: MediaCandidate[]) {
@@ -1863,8 +1982,11 @@ export class NotionSearchSource {
     process.env.NOTION_LIBRARY_DATABASE_ID ?? process.env.NOTION_MEDIA_DATABASE_ID;
   private readonly configuredMediaAssetsDataSourceId = process.env.NOTION_MEDIA_ASSETS_DATA_SOURCE_ID;
   private readonly configuredMediaAssetsDatabaseId = process.env.NOTION_MEDIA_ASSETS_DATABASE_ID;
+  private readonly configuredExtrasDataSourceId = process.env.NOTION_EXTRAS_DATA_SOURCE_ID;
+  private readonly configuredExtrasDatabaseId = process.env.NOTION_EXTRAS_DATABASE_ID;
   private libraryMetadata?: Promise<LibraryMetadata | undefined>;
   private mediaAssetsMetadata?: Promise<LibraryMetadata | undefined>;
+  private extrasMetadata?: Promise<LibraryMetadata | undefined>;
   private mediaAssetScanPagesByWork?: Promise<Map<string, JsonRecord[]>>;
 
   constructor(private readonly options = defaultOptions) {
@@ -1896,29 +2018,74 @@ export class NotionSearchSource {
   }
 
   async *scanLibraryResults(options: NotionLibraryScanOptions = {}): AsyncGenerator<NotionLibraryScanItem> {
-    const library = await this.getLibraryMetadata();
-    if (!library) {
-      throw new Error("A Notion library database is required for metadata index sync.");
-    }
-
+    const section = options.section ?? "all";
     const limit = options.limit && options.limit > 0 ? Math.floor(options.limit) : Infinity;
     const pageSize = Math.min(100, Math.max(1, Math.floor(options.pageSize ?? 25)));
     const delayMs = Math.max(0, Math.floor(options.delayMs ?? 0));
     const concurrency = Math.min(4, Math.max(1, Math.floor(options.concurrency ?? 1)));
     const since = options.since ? new Date(options.since).toISOString() : undefined;
-    if (!since) {
-      await this.prepareMediaAssetScanCache();
+    let yielded = 0;
+
+    if (section !== "extras") {
+      const library = await this.getLibraryMetadata();
+      if (!library) {
+        throw new Error("A Notion library database is required for metadata index sync.");
+      }
+      if (!since) {
+        await this.prepareMediaAssetScanCache();
+      }
+      for await (const item of this.scanDataSourceResults(library, {
+        since,
+        limit: Number.isFinite(limit) ? Math.max(0, limit - yielded) : Infinity,
+        delayMs,
+        pageSize,
+        concurrency,
+        catalogSection: "library"
+      })) {
+        yield item;
+        yielded += 1;
+      }
     }
+
+    if (section !== "library" && yielded < limit && this.hasExtrasConfig()) {
+      const extras = await this.getExtrasMetadata();
+      if (extras) {
+        for await (const item of this.scanDataSourceResults(extras, {
+          since,
+          limit: Number.isFinite(limit) ? Math.max(0, limit - yielded) : Infinity,
+          delayMs,
+          pageSize,
+          concurrency,
+          catalogSection: "extras"
+        })) {
+          yield item;
+          yielded += 1;
+        }
+      }
+    }
+  }
+
+  private async *scanDataSourceResults(
+    source: LibraryMetadata,
+    options: {
+      since?: string;
+      limit: number;
+      delayMs: number;
+      pageSize: number;
+      concurrency: number;
+      catalogSection: CatalogSection;
+    }
+  ): AsyncGenerator<NotionLibraryScanItem> {
     let yielded = 0;
     let startCursor: string | undefined;
     let shouldStop = false;
 
     do {
       const response = await this.notion.dataSources.query({
-        data_source_id: library.dataSourceId,
-        page_size: Number.isFinite(limit)
-          ? Math.min(pageSize, Math.max(1, limit - yielded))
-          : pageSize,
+        data_source_id: source.dataSourceId,
+        page_size: Number.isFinite(options.limit)
+          ? Math.min(options.pageSize, Math.max(1, options.limit - yielded))
+          : options.pageSize,
         start_cursor: startCursor,
         result_type: "page",
         sorts: [
@@ -1931,7 +2098,7 @@ export class NotionSearchSource {
 
       const pages: JsonRecord[] = [];
       for (const rawPage of response.results.filter(isPageResult)) {
-        if (yielded + pages.length >= limit) {
+        if (yielded + pages.length >= options.limit) {
           shouldStop = true;
           break;
         }
@@ -1942,7 +2109,7 @@ export class NotionSearchSource {
         }
 
         const lastEditedTime = asString(page.last_edited_time) || new Date().toISOString();
-        if (since && lastEditedTime <= since) {
+        if (options.since && lastEditedTime <= options.since) {
           shouldStop = true;
           break;
         }
@@ -1950,10 +2117,10 @@ export class NotionSearchSource {
         pages.push(page);
       }
 
-      const items = await mapWithConcurrency(pages, concurrency, async (page) => {
-        const item = await this.scanLibraryPage(page);
-        if (delayMs > 0) {
-          await sleep(delayMs);
+      const items = await mapWithConcurrency(pages, options.concurrency, async (page) => {
+        const item = await this.scanLibraryPage(page, options.catalogSection);
+        if (options.delayMs > 0) {
+          await sleep(options.delayMs);
         }
         return item;
       });
@@ -1963,10 +2130,10 @@ export class NotionSearchSource {
       }
 
       startCursor = response.has_more ? response.next_cursor ?? undefined : undefined;
-    } while (!shouldStop && startCursor && yielded < limit);
+    } while (!shouldStop && startCursor && yielded < options.limit);
   }
 
-  private async scanLibraryPage(page: JsonRecord): Promise<NotionLibraryScanItem> {
+  private async scanLibraryPage(page: JsonRecord, catalogSection: CatalogSection = "library"): Promise<NotionLibraryScanItem> {
     const pageId = asString(page.id);
     const lastEditedTime = asString(page.last_edited_time) || new Date().toISOString();
     const properties = asRecord(page.properties) ?? {};
@@ -1983,7 +2150,7 @@ export class NotionSearchSource {
     }
 
     try {
-      const result = await this.pageToSearchResultWithRetry(page, { libraryMode: true });
+      const result = await this.pageToSearchResultWithRetry(page, { libraryMode: true, catalogSection });
       // Keep visible catalog pages in the index even before a playable variant
       // exists. Public playback lists filter non-playable results separately,
       // while metadata and People enrichment need the canonical work record.
@@ -2052,8 +2219,10 @@ export class NotionSearchSource {
     if (pageHiddenFromWebsite(page as JsonRecord)) {
       return undefined;
     }
+    const isExtras = await this.isExtrasPage(page as JsonRecord);
     const result = await this.pageToSearchResult(page as JsonRecord, {
-      libraryMode: Boolean(library)
+      libraryMode: Boolean(library || isExtras),
+      catalogSection: isExtras ? "extras" : "library"
     });
     // An explicit page refresh also serves metadata-first catalog records and
     // People enrichment. Playback indexes filter non-playable records later;
@@ -2116,6 +2285,13 @@ export class NotionSearchSource {
     );
   }
 
+  private hasExtrasConfig() {
+    return Boolean(
+      this.configuredExtrasDataSourceId ||
+      this.configuredExtrasDatabaseId
+    );
+  }
+
   private async getLibraryMetadata() {
     this.libraryMetadata ??= this.loadLibraryMetadata();
     return this.libraryMetadata;
@@ -2128,6 +2304,47 @@ export class NotionSearchSource {
 
     this.mediaAssetsMetadata ??= this.loadMediaAssetsMetadata();
     return this.mediaAssetsMetadata;
+  }
+
+  private async getExtrasMetadata() {
+    if (!this.hasExtrasConfig()) {
+      return undefined;
+    }
+
+    this.extrasMetadata ??= this.loadExtrasMetadata();
+    return this.extrasMetadata;
+  }
+
+  private async loadExtrasMetadata(): Promise<LibraryMetadata | undefined> {
+    try {
+      if (this.configuredExtrasDataSourceId) {
+        return await this.loadDataSourceMetadata(this.configuredExtrasDataSourceId);
+      }
+
+      if (this.configuredExtrasDatabaseId) {
+        return await this.loadDatabaseMetadata(this.configuredExtrasDatabaseId);
+      }
+    } catch {
+      return undefined;
+    }
+
+    return undefined;
+  }
+
+  private async isExtrasPage(page: JsonRecord): Promise<boolean> {
+    if (!this.hasExtrasConfig()) return false;
+    const parent = asRecord(page.parent);
+    if (!parent) return false;
+    const normalizeId = (id: string | undefined) => id?.replace(/-/g, "").toLowerCase();
+    const parentDbId = normalizeId(asString(parent.database_id));
+    const parentDsId = normalizeId(asString(parent.data_source_id));
+    const configuredDbId = normalizeId(this.configuredExtrasDatabaseId);
+    const configuredDsId = normalizeId(this.configuredExtrasDataSourceId);
+    if (parentDbId && configuredDbId && parentDbId === configuredDbId) return true;
+    if (parentDsId && configuredDsId && parentDsId === configuredDsId) return true;
+    const extras = await this.getExtrasMetadata();
+    if (extras && parentDsId && normalizeId(extras.dataSourceId) === parentDsId) return true;
+    return false;
   }
 
   private async loadLibraryMetadata(): Promise<LibraryMetadata | undefined> {
@@ -2738,7 +2955,7 @@ export class NotionSearchSource {
 
   private async pageToSearchResultWithRetry(
     page: JsonRecord,
-    context: { libraryMode?: boolean } = {}
+    context: { libraryMode?: boolean; catalogSection?: CatalogSection } = {}
   ) {
     const pageId = asString(page.id);
     const retries = Math.max(0, Math.floor(this.options.scanPageParseRetries));
@@ -2764,8 +2981,9 @@ export class NotionSearchSource {
 
   private async pageToSearchResult(
     page: JsonRecord,
-    context: { libraryMode?: boolean } = {}
+    context: { libraryMode?: boolean; catalogSection?: CatalogSection } = {}
   ): Promise<SearchResult> {
+    const isExtras = context.catalogSection === "extras";
     const properties = asRecord(page.properties) ?? {};
     const candidates: MediaCandidate[] = [];
     const childPages: ChildPageCandidate[] = [];
@@ -2795,17 +3013,19 @@ export class NotionSearchSource {
       });
     }
 
-    const unique = uniqueCandidates(candidates);
+    const unique = isExtras ? uniqueCandidatesPreservingOrder(candidates) : uniqueCandidates(candidates);
     const best = unique[0];
     const title = titleFromProperties(properties);
-    const metadata = movieMetadataFromPage(page, properties, title, metadataHints);
+    const metadata = movieMetadataFromPage(page, properties, title, metadataHints, { catalogSection: context.catalogSection });
     const pageUrl = asString(page.url);
     const pageId = asString(page.id);
     const sourceBreadcrumb = [title].filter(Boolean);
-    const parsedVariants = context.libraryMode
-      ? await this.libraryVariants(pageId, title, unique, childPages)
-      : this.candidatesToVariants(pageId, unique, 0, sourceBreadcrumb);
-    const mediaAssetVariants = context.libraryMode
+    const parsedVariants = isExtras
+      ? await this.extrasVariants(pageId, title, unique, childPages)
+      : context.libraryMode
+        ? await this.libraryVariants(pageId, title, unique, childPages)
+        : this.candidatesToVariants(pageId, unique, 0, sourceBreadcrumb);
+    const mediaAssetVariants = context.libraryMode && !isExtras
       ? await this.mediaAssetVariantsForWork(pageId, title)
       : [];
     const variants = mediaAssetVariants.length > 0 ? mediaAssetVariants : parsedVariants;
@@ -2817,7 +3037,7 @@ export class NotionSearchSource {
     return {
       assetKey: `notion-page-${pageId}`,
       title,
-      source: context.libraryMode ? "Notion library" : "Notion",
+      source: isExtras ? "Notion extras" : context.libraryMode ? "Notion library" : "Notion",
       sourceUrl,
       sourcePageId: pageId,
       sourceBreadcrumb,
@@ -2827,6 +3047,96 @@ export class NotionSearchSource {
       metadata,
       variants
     };
+  }
+
+  private async extrasVariants(
+    pageId: string,
+    title: string,
+    directCandidates: MediaCandidate[],
+    childPages: ChildPageCandidate[]
+  ) {
+    const entries: Array<{ variant: MediaVariant; episodeNumber?: number; order: number }> = [];
+    const seenUrls = new Set<string>();
+    const pushVariant = (
+      sourcePageId: string,
+      candidate: MediaCandidate,
+      label: string | undefined,
+      breadcrumb: string[],
+      episodeHint?: string
+    ) => {
+      if (seenUrls.has(candidate.url) || entries.length >= this.options.variantLimit) {
+        return;
+      }
+      seenUrls.add(candidate.url);
+      const variant = this.candidateToVariant(sourcePageId, candidate, entries.length, label, breadcrumb);
+      const parsedEpisode = variant.metadata?.episodeNumber
+        ?? parseEpisodeOrderNumber(episodeHint)
+        ?? parseEpisodeOrderNumber(variant.label)
+        ?? parseEpisodeOrderNumber(candidate.label);
+      if (parsedEpisode !== undefined) {
+        variant.metadata = {
+          ...(variant.metadata ?? { structuredSource: "notion_page" }),
+          episodeNumber: parsedEpisode
+        };
+      }
+      entries.push({ variant, episodeNumber: parsedEpisode, order: entries.length });
+    };
+
+    for (const candidate of directCandidates.filter(isLikelyPlayableCandidate)) {
+      pushVariant(pageId, candidate, undefined, [title], candidate.label);
+    }
+
+    for (const childPage of childPages) {
+      if (entries.length >= this.options.variantLimit) break;
+      const candidates: MediaCandidate[] = [];
+      const nestedChildPages: ChildPageCandidate[] = [];
+      await this.collectBlockTree(
+        childPage.id,
+        0,
+        { count: 0 },
+        candidates,
+        Math.min(this.options.blockDepth, 1),
+        nestedChildPages
+      );
+      const playableDirect = uniqueCandidatesPreservingOrder(candidates).filter(isLikelyPlayableCandidate);
+      for (const candidate of playableDirect) {
+        const label = playableDirect.length === 1
+          ? childPage.title
+          : `${childPage.title} / ${candidate.label}`;
+        pushVariant(childPage.id, candidate, label, [title, childPage.title], childPage.title);
+      }
+
+      for (const episodePage of nestedChildPages) {
+        if (entries.length >= this.options.variantLimit) break;
+        const episodeLabel = canonicalEpisodeLabel(episodePage.title);
+        const episodeCandidates: MediaCandidate[] = [];
+        await this.collectBlockTree(
+          episodePage.id,
+          0,
+          { count: 0 },
+          episodeCandidates,
+          Math.min(this.options.blockDepth, 1)
+        );
+        const playableNested = uniqueCandidatesPreservingOrder(episodeCandidates).filter(isLikelyPlayableCandidate);
+        for (const candidate of playableNested) {
+          const label = playableNested.length === 1
+            ? `${childPage.title} / ${episodeLabel}`
+            : `${childPage.title} / ${episodeLabel} / ${candidate.label}`;
+          pushVariant(episodePage.id, candidate, label, [title, childPage.title, episodeLabel], episodePage.title);
+        }
+      }
+    }
+
+    const hasEpisodeNumbers = entries.some((entry) => entry.episodeNumber !== undefined);
+    if (hasEpisodeNumbers) {
+      entries.sort((left, right) => {
+        const leftEp = left.episodeNumber ?? Number.MAX_SAFE_INTEGER;
+        const rightEp = right.episodeNumber ?? Number.MAX_SAFE_INTEGER;
+        return leftEp - rightEp || left.order - right.order;
+      });
+    }
+
+    return entries.map((entry) => entry.variant).slice(0, this.options.variantLimit);
   }
 
   private async libraryVariants(
@@ -2935,7 +3245,17 @@ export class NotionSearchSource {
     sourceBreadcrumb?: string[]
   ): MediaVariant {
     const variantLabel = label || candidate.label || `Option ${index + 1}`;
-    const metadata = mediaVariantMetadataFromText(variantLabel, candidate.label);
+    const baseMetadata = mediaVariantMetadataFromText(variantLabel, candidate.label);
+    const chapters = candidate.chapters;
+    const chapterEpStart = chapters?.[0]?.episodeNumber;
+    const chapterEpEnd = chapters && chapters.length > 1 ? chapters[chapters.length - 1].episodeNumber : undefined;
+    const mergedMetadata: MediaVariantMetadata = {
+      ...(baseMetadata ?? {}),
+      structuredSource: "notion_page",
+      ...(chapters?.length ? { chapters } : {}),
+      ...(chapterEpStart !== undefined && baseMetadata?.episodeNumber === undefined ? { episodeNumber: chapterEpStart } : {}),
+      ...(chapterEpEnd !== undefined && baseMetadata?.episodeEndNumber === undefined ? { episodeEndNumber: chapterEpEnd } : {})
+    };
     return {
       assetKey: variantAssetKey(pageId, candidate, index),
       label: variantLabel,
@@ -2944,9 +3264,7 @@ export class NotionSearchSource {
       sourceBreadcrumb,
       kind: candidate.kind,
       summary: candidateSummary(candidate),
-      metadata: metadata
-        ? { ...metadata, structuredSource: "notion_page" }
-        : { structuredSource: "notion_page" }
+      metadata: mergedMetadata
     };
   }
 

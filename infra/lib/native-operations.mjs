@@ -31,6 +31,8 @@ function resolveSources(p,cloud,env) {
  p.NotionLibraryDataSourceId ||= lookup('NOTION_LIBRARY_DATA_SOURCE_ID','NOTION_DATA_SOURCE_ID')??'';
  p.NotionMediaAssetsDatabaseId ||= lookup('NOTION_MEDIA_ASSETS_DATABASE_ID')??'';
  p.NotionMediaAssetsDataSourceId ||= lookup('NOTION_MEDIA_ASSETS_DATA_SOURCE_ID')??'';
+ p.NotionExtrasDatabaseId ||= lookup('NOTION_EXTRAS_DATABASE_ID')??'';
+ p.NotionExtrasDataSourceId ||= lookup('NOTION_EXTRAS_DATA_SOURCE_ID')??'';
  if(!p.NotionLibraryDatabaseId&&!p.NotionLibraryDataSourceId)p.NotionLibraryDatabaseId=defaultLibrary;
  if(!p.NotionMediaAssetsDatabaseId&&!p.NotionMediaAssetsDataSourceId)p.NotionMediaAssetsDatabaseId=defaultAssets;
 }

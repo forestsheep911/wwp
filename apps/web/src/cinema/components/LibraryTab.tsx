@@ -9,7 +9,7 @@ import { explicitBrowseKind } from "../browse-channel";
 import { useEffect, useLayoutEffect, useId, useMemo, useRef, useState, type ReactNode, type MouseEvent as ReactMouseEvent } from "react";
 import { loadingGridCount, remainingLoadingCount } from "../loading-grid";
 import { CalendarDays, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Database, Eye, Film, Filter, Flame, LayoutGrid, List, Loader2, ShieldCheck, Sparkles, Star, Shuffle, Trophy, X } from "lucide-react";
-import type { CreditPolicyResponse, MediaVariant, MovieSummaryMode, MovieSummaryResponse, SearchResult } from "@wwpdw/shared";
+import { expandWorkEpisodes, type CreditPolicyResponse, type MediaVariant, type MovieSummaryMode, type MovieSummaryResponse, type SearchResult } from "@wwpdw/shared";
 import { errorMessage, summarizeMovie as requestMovieSummary } from "../../api";
 import {
   browseFullCatalogRequest,
@@ -117,7 +117,7 @@ interface LibraryTabProps {
   onClearSearch: () => void;
   onRefreshBrowse: (options?: { append?: boolean; mode?: "paged" | "random"; limit?: number; view?: BrowseViewId; force?: boolean }) => void;
   onViewModeChange: (value: LibraryViewMode) => void;
-  onSelect: (result: ResultWithCache, variant: MediaVariant) => void;
+  onSelect: (result: ResultWithCache, variant: MediaVariant, startSeconds?: number) => void;
   onDownload: (result: ResultWithCache, variant: MediaVariant) => void;
 }
 
@@ -734,7 +734,7 @@ function LibraryHome({
   onOpenDetail: (result: ResultWithCache) => void;
   onSummarize: (result: ResultWithCache) => void;
   onToggleFavorite: (result: ResultWithCache) => void;
-  onSelect: (result: ResultWithCache, variant: MediaVariant) => void;
+  onSelect: (result: ResultWithCache, variant: MediaVariant, startSeconds?: number) => void;
   onDownload: (result: ResultWithCache, variant: MediaVariant) => void;
 }) {
   const [activeView, setActiveView] = useState<BrowseViewId>(browseView);
@@ -1147,7 +1147,7 @@ function TspdtRankView({
   onOpenDetail: (result: ResultWithCache) => void;
   onSummarize: (result: ResultWithCache) => void;
   onToggleFavorite: (result: ResultWithCache) => void;
-  onSelect: (result: ResultWithCache, variant: MediaVariant) => void;
+  onSelect: (result: ResultWithCache, variant: MediaVariant, startSeconds?: number) => void;
   onDownload: (result: ResultWithCache, variant: MediaVariant) => void;
 }) {
   return (
@@ -1214,7 +1214,7 @@ function TspdtRankRow({
   onOpenDetail: (result: ResultWithCache) => void;
   onSummarize: (result: ResultWithCache) => void;
   onToggleFavorite: (result: ResultWithCache) => void;
-  onSelect: (result: ResultWithCache, variant: MediaVariant) => void;
+  onSelect: (result: ResultWithCache, variant: MediaVariant, startSeconds?: number) => void;
   onDownload: (result: ResultWithCache, variant: MediaVariant) => void;
 }) {
   const { entry, result } = item;
@@ -2070,7 +2070,7 @@ function VariantButtons({
   pendingAssetKeys: string[];
   pendingDownloadAssetKeys: string[];
   trackedByAssetKey: Map<string, TrackedCacheItem>;
-  onSelect: (result: ResultWithCache, variant: MediaVariant) => void;
+  onSelect: (result: ResultWithCache, variant: MediaVariant, startSeconds?: number) => void;
   onDownload: (result: ResultWithCache, variant: MediaVariant) => void;
   onShowAllVariants?: () => void;
   compact?: boolean;
@@ -2195,6 +2195,8 @@ function VariantButtons({
   });
 
   const showDetailedSpecGroups = !variantLimit && specGroups.length > 0;
+  const chapterEpisodes = !variantLimit ? expandWorkEpisodes(variants) : [];
+  const showChapterGrid = !variantLimit && chapterEpisodes.some((item) => item.isChapter);
   const renderEpisodeTiles = (items: MediaVariant[]) => items.map((variant) => {
     const episodeLabel = variantEpisodeLabel(variant) ?? variantSpecText(result.title, variant, { compact: true });
     const pending = pendingAssetKeys.includes(variant.assetKey);
@@ -2250,6 +2252,44 @@ function VariantButtons({
 
   return (
     <div className={compact ? "grid min-w-[220px] gap-2 sm:min-w-[240px]" : "grid gap-2"}>
+      {showChapterGrid ? (
+        <section className="overflow-hidden rounded-lg border border-slate-800 bg-slate-950/65" data-chapter-episodes>
+          <div className="flex min-w-0 items-center justify-between gap-3 border-b border-slate-800 bg-slate-900/55 px-4 py-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="h-8 w-1 shrink-0 rounded-full bg-emerald-300" aria-hidden="true" />
+              <div className="grid min-w-0 gap-0.5">
+                <span className="text-[10px] font-bold tracking-[0.14em] text-slate-500">单集选集</span>
+                <span className="truncate text-sm font-semibold text-slate-100">
+                  点击任意一集即可直接从该集片头开播
+                </span>
+              </div>
+            </div>
+            <Badge className="shrink-0 border border-slate-700 bg-slate-950/70 text-slate-300" variant="muted">
+              共 {chapterEpisodes.length} 集
+            </Badge>
+          </div>
+          <div className="grid max-h-72 grid-cols-4 gap-2 overflow-y-auto p-3 sm:grid-cols-6 md:grid-cols-8 sm:p-4">
+            {chapterEpisodes.map((ep, idx) => {
+              const tracked = trackedByAssetKey.get(ep.variantAssetKey);
+              const displayAsset = latestVariantAsset(ep.variant, tracked);
+              const ready = displayAsset?.status === "ready";
+              const label = ep.episodeNumber !== undefined ? `第 ${ep.episodeNumber} 集` : (ep.label || `第 ${idx + 1} 集`);
+              return (
+                <button
+                  key={ep.id}
+                  type="button"
+                  onClick={() => onSelect(result, ep.variant, ep.startSeconds)}
+                  title={ep.label}
+                  className="flex min-h-10 items-center justify-center gap-1 rounded-lg border border-slate-700 bg-slate-900/80 px-2 text-xs font-semibold text-slate-100 transition hover:border-emerald-300/55 hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
+                >
+                  <span className="truncate">{label}</span>
+                  {ready ? <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" aria-label="所在段已准备好" /> : null}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
       {showDetailedSpecGroups ? specGroups.map((group) => (
         <section
           className="overflow-hidden rounded-lg border border-slate-800 bg-slate-950/65"
@@ -2391,7 +2431,7 @@ function MovieCard({
   onOpenDetail: (result: ResultWithCache) => void;
   onSummarize: (result: ResultWithCache) => void;
   onToggleFavorite: (result: ResultWithCache) => void;
-  onSelect: (result: ResultWithCache, variant: MediaVariant) => void;
+  onSelect: (result: ResultWithCache, variant: MediaVariant, startSeconds?: number) => void;
   onDownload: (result: ResultWithCache, variant: MediaVariant) => void;
   variantLimit?: number;
   priority?: boolean;
@@ -2601,7 +2641,7 @@ function MovieListView({
   onOpenDetail: (result: ResultWithCache) => void;
   onSummarize: (result: ResultWithCache) => void;
   onToggleFavorite: (result: ResultWithCache) => void;
-  onSelect: (result: ResultWithCache, variant: MediaVariant) => void;
+  onSelect: (result: ResultWithCache, variant: MediaVariant, startSeconds?: number) => void;
   onDownload: (result: ResultWithCache, variant: MediaVariant) => void;
 }) {
   if (results.length === 0) {
@@ -2726,7 +2766,7 @@ function MovieDetailView({
   onOpenPerson: (personId: string) => void;
   onToggleFavorite: (result: ResultWithCache) => void;
   onUpdateCollectionMark: (result: ResultWithCache, mark: CollectionMark) => void;
-  onSelect: (result: ResultWithCache, variant: MediaVariant) => void;
+  onSelect: (result: ResultWithCache, variant: MediaVariant, startSeconds?: number) => void;
   onDownload: (result: ResultWithCache, variant: MediaVariant) => void;
 }) {
   const ratings = displayRatings(result);
@@ -2769,7 +2809,7 @@ function DetailPlaybackSelection({ result, pendingAssetKeys, pendingDownloadAsse
   pendingAssetKeys: string[];
   pendingDownloadAssetKeys: string[];
   trackedByAssetKey: Map<string, TrackedCacheItem>;
-  onSelect: (result: ResultWithCache, variant: MediaVariant) => void;
+  onSelect: (result: ResultWithCache, variant: MediaVariant, startSeconds?: number) => void;
   onDownload: (result: ResultWithCache, variant: MediaVariant) => void;
 }) {
   const variants = sortedVariants(result.variants ?? []);

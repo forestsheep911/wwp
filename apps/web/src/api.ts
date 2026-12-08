@@ -52,6 +52,8 @@ import type {
   SearchResponse,
   SetMemberCreditsRequest,
   SetMemberCreditsResponse,
+  UpdateMemberContentScopesRequest,
+  UpdateMemberContentScopesResponse,
   UpdateMemberProfileRequest,
   UpdateMemberProfileResponse,
   UpdateMovieRequestStatusRequest,
@@ -452,16 +454,23 @@ export function createForumReply(id: string, input: CreateForumReplyRequest) {
   );
 }
 
-export function searchAssets(query: string, line?: PlaybackLine, signal?: AbortSignal) {
+export function searchAssets(
+  query: string,
+  line?: PlaybackLine,
+  signal?: AbortSignal,
+  options: { includeExtras?: boolean; section?: "library" | "extras" | "all" } = {}
+) {
   const params = new URLSearchParams({ q: query });
   if (line) params.set("line", line);
+  if (options.includeExtras) params.set("includeExtras", "true");
+  if (options.section) params.set("section", options.section);
   return request<SearchResponse>(apiUrl(`/api/search?${params.toString()}`), { signal });
 }
 
 export function browseAssets(
   limit = 60,
   offset = 0,
-  options: { mode?: "paged" | "random"; channel?: BrowseChannel; view?: BrowseViewId; line?: PlaybackLine; personId?: string; seed?: string; revision?: string; signal?: AbortSignal } = {}
+  options: { mode?: "paged" | "random"; channel?: BrowseChannel | "extras"; view?: BrowseViewId; line?: PlaybackLine; personId?: string; seed?: string; revision?: string; signal?: AbortSignal } = {}
 ) {
   const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
   if (options.mode) {
@@ -668,6 +677,16 @@ export function deleteMemberAccessCode(id: string) {
 export function setMemberCredits(id: string, input: SetMemberCreditsRequest) {
   return request<SetMemberCreditsResponse>(
     apiUrl(`/api/admin/member-codes/${encodeURIComponent(id)}/credits`),
+    {
+      method: "POST",
+      body: JSON.stringify(input)
+    }
+  );
+}
+
+export function setMemberContentScopes(id: string, input: UpdateMemberContentScopesRequest) {
+  return request<UpdateMemberContentScopesResponse>(
+    apiUrl(`/api/admin/member-codes/${encodeURIComponent(id)}/scopes`),
     {
       method: "POST",
       body: JSON.stringify(input)

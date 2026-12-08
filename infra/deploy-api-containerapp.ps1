@@ -41,6 +41,8 @@ param(
     [string]$NotionLibraryDataSourceId = $env:NOTION_LIBRARY_DATA_SOURCE_ID,
     [string]$NotionMediaAssetsDatabaseId = $env:NOTION_MEDIA_ASSETS_DATABASE_ID,
     [string]$NotionMediaAssetsDataSourceId = $env:NOTION_MEDIA_ASSETS_DATA_SOURCE_ID,
+    [string]$NotionExtrasDatabaseId = $env:NOTION_EXTRAS_DATABASE_ID,
+    [string]$NotionExtrasDataSourceId = $env:NOTION_EXTRAS_DATA_SOURCE_ID,
     [string]$StorageAccount = "stwwcachee9219db7",
     [string]$BlobContainer = "cached-videos",
     [string]$QueueName = "cache-jobs",
@@ -104,6 +106,14 @@ if (-not $NotionMediaAssetsDatabaseId) {
 
 if (-not $NotionMediaAssetsDataSourceId) {
     $NotionMediaAssetsDataSourceId = Get-CloudConfigValue -Names @("NOTION_MEDIA_ASSETS_DATA_SOURCE_ID")
+}
+
+if (-not $NotionExtrasDatabaseId) {
+    $NotionExtrasDatabaseId = Get-CloudConfigValue -Names @("NOTION_EXTRAS_DATABASE_ID")
+}
+
+if (-not $NotionExtrasDataSourceId) {
+    $NotionExtrasDataSourceId = Get-CloudConfigValue -Names @("NOTION_EXTRAS_DATA_SOURCE_ID")
 }
 
 if (-not $NotionLibraryDatabaseId -and -not $NotionLibraryDataSourceId) {
@@ -264,6 +274,14 @@ if ($NotionMediaAssetsDatabaseId) {
 
 if ($NotionMediaAssetsDataSourceId) {
     $envVars += "NOTION_MEDIA_ASSETS_DATA_SOURCE_ID=$NotionMediaAssetsDataSourceId"
+}
+
+if ($NotionExtrasDatabaseId) {
+    $envVars += "NOTION_EXTRAS_DATABASE_ID=$NotionExtrasDatabaseId"
+}
+
+if ($NotionExtrasDataSourceId) {
+    $envVars += "NOTION_EXTRAS_DATA_SOURCE_ID=$NotionExtrasDataSourceId"
 }
 
 $envVars += "OMDB_API_KEY=secretref:omdb-api-key"

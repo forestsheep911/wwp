@@ -12,6 +12,7 @@ export type ResultWithCache = SearchResult & { cache?: CacheAsset };
 export type AppTab =
   | "home"
   | "library"
+  | "extras"
   | "people"
   | "statistics"
   | "cached"

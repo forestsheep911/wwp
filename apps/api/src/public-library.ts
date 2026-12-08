@@ -1,4 +1,4 @@
-import type { MediaVariant, SearchResult } from "@wwpdw/shared";
+import { isExtrasResult, type MediaVariant, type SearchResult } from "@wwpdw/shared";
 
 export function isPublicPlayableVariant(variant: MediaVariant) {
   const metadata = variant.metadata;
@@ -17,10 +17,17 @@ export function publicWorkIdentity(result: SearchResult) {
 
 // A playable leaf is useful to the player but is not a library work. Do not
 // count it as another film, or require cache readiness/editorial completion.
-export function publicLibraryResults(results: SearchResult[]): SearchResult[] {
+export function publicLibraryResults(
+  results: SearchResult[],
+  options: { section?: "library" | "extras" | "all" } = {}
+): SearchResult[] {
+  const section = options.section ?? "library";
   const works = new Map<string, SearchResult>();
   for (const result of results) {
     if (result.metadata?.hideFromWebsite === true) continue;
+    const isExtras = isExtrasResult(result);
+    if (section === "library" && isExtras) continue;
+    if (section === "extras" && !isExtras) continue;
     const variants = result.variants?.filter(isPublicPlayableVariant) ?? [];
     if (!variants.length) continue;
     const identity = publicWorkIdentity(result);
@@ -30,4 +37,8 @@ export function publicLibraryResults(results: SearchResult[]): SearchResult[] {
     works.set(identity, { ...(previous ?? result), variants: [...merged.values()] });
   }
   return [...works.values()];
+}
+
+export function publicExtrasResults(results: SearchResult[]): SearchResult[] {
+  return publicLibraryResults(results, { section: "extras" });
 }
