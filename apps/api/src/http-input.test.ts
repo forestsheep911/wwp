@@ -22,7 +22,7 @@ async function fixture(t: TestContext, fail = false) {
     requestIdHeaderName: "x-request-id",
     applyCors: () => false,
     publicAuthRequestAllowed: () => true,
-    publicPayload: (value: unknown) => value,
+    emailAuthPaths: new Set(["/api/auth/email-register", "/api/auth/email-login", "/api/auth/forgot-password", "/api/auth/reset-password"]), browseOnlyResponses: new WeakSet(), publicPayload: (value: unknown) => value,
     handleLogin: async (request: http.IncomingMessage, response: http.ServerResponse) => {
       const body = await readBody(request);
       if (fail) throw new Error("private storage detail");

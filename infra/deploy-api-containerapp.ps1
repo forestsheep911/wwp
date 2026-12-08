@@ -21,6 +21,8 @@ param(
     [string]$AliyunAccessKeySecretContainerSecretName = "alibaba-cloud-access-key-secret",
     [string]$AdminKey = $env:WWPDW_ADMIN_KEY,
     [string]$AllowedWebOrigins = $env:WWPDW_ALLOWED_WEB_ORIGINS,
+    [string]$PasswordResetFrom = $env:WWPDW_PASSWORD_RESET_FROM,
+    [string]$PasswordResetUrl = $env:WWPDW_PASSWORD_RESET_URL,
     [string]$BailianApiKey = $env:BAILIAN_API_KEY,
     [string]$AliyunAccessKeyId = $env:ALIBABA_CLOUD_ACCESS_KEY_ID,
     [string]$AliyunAccessKeySecret = $env:ALIBABA_CLOUD_ACCESS_KEY_SECRET,
@@ -307,6 +309,19 @@ if ($AllowedWebOrigins) {
 $envVars += "WWPDW_SESSION_IDLE_SECONDS=2592000"
 $envVars += "WWPDW_SESSION_ABSOLUTE_SECONDS=7776000"
 $envVars += "WWPDW_SESSION_RENEWAL_SECONDS=86400"
+
+if (-not $PasswordResetFrom) {
+    $PasswordResetFrom = Get-CloudConfigValue -Names @("WWPDW_PASSWORD_RESET_FROM")
+}
+if (-not $PasswordResetUrl) {
+    $PasswordResetUrl = Get-CloudConfigValue -Names @("WWPDW_PASSWORD_RESET_URL")
+}
+if ($PasswordResetFrom) {
+    $envVars += "WWPDW_PASSWORD_RESET_FROM=$PasswordResetFrom"
+}
+if ($PasswordResetUrl) {
+    $envVars += "WWPDW_PASSWORD_RESET_URL=$PasswordResetUrl"
+}
 
 if ($AiSummaryModelPreset) {
     $envVars += "WWPDW_AI_SUMMARY_MODEL_PRESET=$AiSummaryModelPreset"

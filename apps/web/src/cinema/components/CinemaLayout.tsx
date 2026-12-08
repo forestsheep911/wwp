@@ -23,6 +23,8 @@ interface CinemaLayoutProps {
   activeTab: AppTab;
   accountLabel: string;
   accountDetail: string;
+  onOpenVip?: () => void;
+  vipLabel?: string;
   canChangePasscode: boolean;
   canRequestMovie: boolean;
   noticeUnreadCount: number;
@@ -71,6 +73,8 @@ export function CinemaLayout({
   activeTab,
   accountLabel,
   accountDetail,
+  onOpenVip,
+  vipLabel,
   canChangePasscode,
   canRequestMovie,
   noticeUnreadCount,
@@ -196,6 +200,7 @@ export function CinemaLayout({
 
         <div data-page-content className="cinema-page grid w-full gap-6">
           <div className="min-w-0">
+            {onOpenVip && <Button type="button" className="mb-2 w-fit px-2 text-emerald-400 underline underline-offset-4" variant="ghost" onClick={onOpenVip}>{vipLabel}</Button>}
             {activeTab === "library" && locationRoute.page !== "work" && locationRoute.page !== "search" ? <Button className="cinema-library-mobile-search" variant="outline" onClick={onOpenSearch}><Search className="h-5 w-5" />搜索片名、导演或演员</Button> : null}
             <TabsContent className="mt-0" value="home">{home}</TabsContent>
             <TabsContent className="mt-0" value="library">{library}</TabsContent>

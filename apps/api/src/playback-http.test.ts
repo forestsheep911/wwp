@@ -20,7 +20,7 @@ const source = ts.createSourceFile(
   ts.ScriptTarget.Latest, true
 );
 const executable = ts.transpile([
-  "handleRequest", "requireAccess", "sendJson", "handlePlayback", "requestPlaybackLine"
+  "handleRequest", "requireAccess", "identityForSession", "sendJson", "handlePlayback", "requestPlaybackLine"
 ].map((name) => {
   const declaration = source.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === name);
   assert.ok(declaration, `Missing server handler: ${name}`);
@@ -66,7 +66,8 @@ async function fixture(t: TestContext) {
     isFreshReady, creditBillingEnabled: true, playbackCreditCost: () => 1,
     creditPolicyPayload: () => ({}), playbackReplayFreeHours: 24,
     playbackVideoCodec: async () => "hevc",
-    publicPayload: (value: unknown) => value,
+    emailAuthPaths: new Set(["/api/auth/email-register", "/api/auth/email-login", "/api/auth/forgot-password", "/api/auth/reset-password"]), membership: { identity: async (id: string) => ({ role: "member", memberId: id, memberName: id }) }, canIdentityAccessAssetKey: async () => true,
+    browseOnlyResponses: new WeakSet(), publicPayload: (value: unknown) => value,
     logWarn() {}, logInfo() {}, logError() {}, durationMs: () => 0,
     errorLogFields: () => ({}), internalServerErrorPayload: () => ({ error: "Isolated handler failure" })
   });

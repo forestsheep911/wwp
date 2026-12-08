@@ -14,7 +14,7 @@ import { createSessionStore, SessionGenerationChangedError, type SessionSubject 
 
 const source = readFileSync(new URL("./server.ts", import.meta.url), "utf8");
 const parsed = ts.createSourceFile("server.ts", source, ts.ScriptTarget.Latest, true);
-const names = ["requireAccess", "sendJson", "sendAuthenticatedSession", "sessionSubject", "authPayload", "handleLogin", "memberIdentityFromCode", "handleResetMemberPasscode", "handleChangeMemberPasscode", "handleUpdateMemberProfile", "handleRegisterMember"];
+const names = ["requireAccess", "identityForSession", "sendJson", "sendAuthenticatedSession", "sessionSubject", "authPayload", "handleLogin", "memberIdentityFromCode", "handleResetMemberPasscode", "handleChangeMemberPasscode", "handleUpdateMemberProfile"];
 const executable = ts.transpile(names.map((name) => {
   const declaration = parsed.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === name);
   assert.ok(declaration);
@@ -69,7 +69,8 @@ async function fixture(t: TestContext) {
       await access.recordLoginAudit({ id: randomUUID(), at: new Date().toISOString(), role: identity.role, memberId: identity.memberId });
     },
     requestDevice: () => ({ device: "isolated-http-test" }), requestIp: () => "127.0.0.1",
-    publicPayload: (value: unknown) => value,
+    membership: { identity: access.getMemberIdentity.bind(access) },
+    browseOnlyResponses: new WeakSet(), publicPayload: (value: unknown) => value,
     invitationCodeFromInput: (value: string) => value, passcodeValidationError: () => undefined,
     logInfo() {}, logWarn() {}, logError() {}, durationMs: () => 0,
     sendInvitationClaimError: (_reason: unknown, response: http.ServerResponse) => { response.writeHead(400); response.end(); },
@@ -80,7 +81,6 @@ async function fixture(t: TestContext) {
       const context = { path: request.url ?? "", requestId: "isolated-generation-test" };
       if (context.path === "/api/auth/login") { await fn.handleLogin(request, response, context); return; }
       if (context.path === "/api/auth/reset-passcode") { await fn.handleResetMemberPasscode(request, response, context); return; }
-      if (context.path === "/api/auth/register") { await fn.handleRegisterMember(request, response, context); return; }
       const identity = await fn.requireAccess(request, response, context);
       if (!identity) return;
       const handler = context.path === "/api/auth/passcode" ? fn.handleChangeMemberPasscode : fn.handleUpdateMemberProfile;
@@ -187,25 +187,6 @@ test("subject-wide revocation fences an older login but permits a newly verified
   assert.equal((await pending).status, 401);
   assert.ok(await f.sessions.authenticate(f.current.cookieValue));
   assert.equal((await f.request("/api/auth/login", { passcode: credentials.before })).status, 200);
-});
-
-test("a registration response cannot issue its old session after another request resets that new member", async (t) => {
-  const f = await fixture(t);
-  const invite = await f.access.createSignupInvitation({ credits: 100 });
-  const hold = f.holdAudit("/api/auth/register");
-  const pending = f.request("/api/auth/register", { inviteCode: invite.code, name: "New member", passcode: "Signup88" });
-  await hold.ready.promise;
-  const registered = (await f.access.listMemberCodes()).find((code) => code.name === "New member");
-  assert.ok(registered);
-  const resetInvite = await f.access.createResetInvitation(registered.id);
-  assert.ok(resetInvite);
-  const reset = await f.request("/api/auth/reset-passcode", { inviteCode: resetInvite.code, newPasscode: "Signup99" });
-  assert.equal(reset.status, 200);
-  hold.resume.release();
-  const late = await pending;
-  assert.equal(late.status, 401);
-  assert.equal(late.headers.get("set-cookie"), null);
-  assert.ok(await f.sessions.authenticate(cookieValue(reset)));
 });
 
 test("read-only credential verification and delayed login auditing cannot write an obsolete password state", async (t) => {

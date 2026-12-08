@@ -34,9 +34,9 @@ async function fixture(t: TestContext) {
     applyCors: () => false,
     publicAuthRequestAllowed: (request: http.IncomingMessage) => publicAuthRequestAllowed(request, origins),
     handleLogin: authHandler,
-    handleRegisterMember: authHandler,
+    handleEmailAuth: authHandler,
     handleResetMemberPasscode: authHandler,
-    publicPayload: (value: unknown) => value,
+    emailAuthPaths: new Set(["/api/auth/email-register", "/api/auth/email-login", "/api/auth/forgot-password", "/api/auth/reset-password"]), browseOnlyResponses: new WeakSet(), publicPayload: (value: unknown) => value,
     logInfo() {}, logError() {}, durationMs: () => 0,
     errorLogFields: () => ({}), internalServerErrorPayload: () => ({ error: "isolated failure" })
   });
@@ -50,7 +50,7 @@ async function fixture(t: TestContext) {
 
 test("public authentication entrypoints reject foreign and opaque browser origins before issuing cookies", async (t) => {
   const f = await fixture(t);
-  for (const route of ["login", "register", "reset-passcode"]) {
+  for (const route of ["login", "email-register", "email-login", "forgot-password", "reset-password", "reset-passcode"]) {
     for (const headers of [
       { origin: "https://attacker.example", "sec-fetch-site": "cross-site" },
       { origin: "https://attacker.example", "sec-fetch-site": "same-origin" },
@@ -68,7 +68,7 @@ test("public authentication entrypoints reject foreign and opaque browser origin
 
 test("configured production and home origins plus originless CLI authentication remain accepted", async (t) => {
   const f = await fixture(t);
-  for (const route of ["login", "register", "reset-passcode"]) {
+  for (const route of ["login", "email-register", "email-login", "forgot-password", "reset-password", "reset-passcode"]) {
     for (const headers of [
       { origin: "https://web.example", "sec-fetch-site": "cross-site" },
       { origin: "http://localhost:43187", "sec-fetch-site": "same-origin" },
@@ -81,7 +81,7 @@ test("configured production and home origins plus originless CLI authentication 
       assert.match(response.headers.get("set-cookie") ?? "", /wwpdw_session=/);
     }
   }
-  assert.equal(f.calls.length, 15);
+  assert.equal(f.calls.length, 30);
 });
 
 test("the BFF and API boundary accept the existing CLI login but reject a cross-site cookie-setting request", async (t) => {

@@ -13,7 +13,7 @@ import { createSessionStore } from "./session-store.js";
 
 const source = readFileSync(new URL("./server.ts", import.meta.url), "utf8");
 const parsed = ts.createSourceFile("server.ts", source, ts.ScriptTarget.Latest, true);
-const functions = ["requireAccess", "handleUpdateMemberProfile", "handleChangeMemberPasscode", "memberIdentityFromCode", "sessionSubject", "authPayload", "sendJson"];
+const functions = ["requireAccess", "identityForSession", "handleUpdateMemberProfile", "handleChangeMemberPasscode", "memberIdentityFromCode", "sessionSubject", "authPayload", "sendJson"];
 const executable = ts.transpile(functions.map((name) => {
   const declaration = parsed.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === name);
   assert.ok(declaration, `Missing server dependency: ${name}`);
@@ -46,7 +46,8 @@ async function fixture(t: TestContext) {
     },
     sessionStore: sessions,
     passcodeValidationError: () => undefined,
-    publicPayload: (value: unknown) => value,
+    membership: { identity: async () => member },
+    browseOnlyResponses: new WeakSet(), publicPayload: (value: unknown) => value,
     logInfo() {}, logWarn() {}, logError() {}, durationMs: () => 0,
     sendAuthenticatedSession: () => assert.fail("an authenticated profile mutation must preserve the current session")
   });

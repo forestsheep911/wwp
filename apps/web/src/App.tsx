@@ -39,7 +39,6 @@ import {
   createForumReply,
   createForumThread,
   createResetInvitation,
-  createSignupInvitation,
   createMovieRequest,
   deleteCachedAsset,
   deleteCacheJob,
@@ -87,6 +86,7 @@ import {
 } from "./api";
 import type { BrowserSession } from "./api";
 import { AccessGate } from "./cinema/components/AccessGate";
+import { VipMembershipDialog } from "./cinema/components/VipMembership";
 import { AdminPanel } from "./cinema/components/AdminPanel";
 import { CacheTasksPanel } from "./cinema/components/CacheTasksPanel";
 import { CachedShelf } from "./cinema/components/CachedShelf";
@@ -215,7 +215,6 @@ const StatisticsDashboard = lazy(() => import("./cinema/components/StatisticsDas
   default: module.StatisticsDashboard
 })));
 
-const defaultMemberCredits = 200;
 
 function canPreviewServiceWakeDialog() {
   if (!import.meta.env.DEV) {
@@ -264,6 +263,10 @@ function CinemaApp() {
   const [hasStoredAccessKey] = useState(false);
   const [unlocked, setUnlocked] = useState(false);
   const [authRestoring, setAuthRestoring] = useState(true);
+  const [passwordResetToken, setPasswordResetToken] = useState(() =>
+    new URLSearchParams(window.location.hash.slice(1)).get("passwordReset") ?? undefined
+  );
+  const [vipOpen, setVipOpen] = useState(false);
   const [authHandoffVersion, setAuthHandoffVersion] = useState(0);
   const [role, setRole] = useState<AccessRole | undefined>();
   const [member, setMember] = useState<AuthCheckResponse["member"]>();
@@ -453,7 +456,6 @@ function CinemaApp() {
   const [adminLoading, setAdminLoading] = useState(false);
   const [cacheJobsLoading, setCacheJobsLoading] = useState(false);
   const [adminKeyInput, setAdminKeyInput] = useState("");
-  const [memberCredits, setMemberCredits] = useState(defaultMemberCredits);
   const [memberBulkCredits, setMemberBulkCredits] = useState(1);
   const [memberCreditEdits, setMemberCreditEdits] = useState<Record<string, number>>({});
   const [memberCodes, setMemberCodes] = useState<ManagedMemberCode[]>([]);
@@ -635,7 +637,7 @@ function CinemaApp() {
   ]);
 
   const canAccessExtras = canAccessExtrasSection(role ? { role, contentScopes: member?.contentScopes } : undefined);
-  const currentAccountScopeKey = `${role ?? "guest"}:${member?.id ?? ""}:${(member?.contentScopes ?? []).join(",")}`;
+  const currentAccountScopeKey = `${role ?? "guest"}:${member?.id ?? ""}:${member?.canPlay !== false}:${(member?.contentScopes ?? []).join(",")}`;
 
   function permittedRoute(route: CinemaRoute): CinemaRoute {
     if (route.tab === "admin" && role && role !== "admin") {
@@ -1415,6 +1417,12 @@ function CinemaApp() {
     result?: SearchResult,
     options: { syncHistory?: boolean; title?: string } = {}
   ) {
+    if (member?.canPlay === false) {
+      pendingSeekSecondsRef.current = undefined;
+      setPlaybackOpening(false);
+      setVipOpen(true);
+      return;
+    }
     const owner = playbackOwnershipRef.current;
     const token = owner.begin({ assetKey, line: "free" });
     playbackRenewRequestRef.current += 1;
@@ -2126,7 +2134,6 @@ function CinemaApp() {
     setAdminLoading(false);
     setAdminError("");
     setAdminKeyInput("");
-    setMemberCredits(defaultMemberCredits);
     setMemberBulkCredits(1);
     setMemberCreditEdits({});
     setMemberCodes([]);
@@ -2360,34 +2367,6 @@ function CinemaApp() {
       if (!adminOperationIsCurrent(operation)) return;
       setAccessKey(previousKey);
       handleAdminRequestError(adminAccessError, copy.fallbackErrors.adminKey);
-    } finally {
-      finishAdminOperation(operation);
-    }
-  }
-
-  async function generateSignupInvitation() {
-    const submittedCredits = memberCredits;
-    const operation = beginAdminOperation();
-    if (!operation) return;
-    try {
-      const response = await createSignupInvitation({
-        credits: Number.isFinite(memberCredits) && memberCredits >= 0 ? memberCredits : defaultMemberCredits
-      });
-      if (!adminOperationIsCurrent(operation)) return;
-      invalidateAdminRead("members");
-      setMemberInvitations((currentInvitations) => [
-        response.invitation,
-        ...currentInvitations.filter((invitation) => invitation.id !== response.invitation.id)
-      ]);
-      setMemberCredits(current => Object.is(current, submittedCredits) ? defaultMemberCredits : current);
-      showToast({
-        title: copy.toast.signupInviteCreated.title,
-        description: copy.toast.signupInviteCreated.description,
-        variant: "success"
-      });
-    } catch (generateError) {
-      if (!adminOperationIsCurrent(operation)) return;
-      handleAdminRequestError(generateError, copy.fallbackErrors.generateInvitation);
     } finally {
       finishAdminOperation(operation);
     }
@@ -2976,11 +2955,9 @@ function CinemaApp() {
       const response = await updateMemberProfile({ name, newPasscode }, controller.signal);
       if (!isCurrent() || response.code.id !== member?.id) return;
       if (newPasscode) setAccessKey(newPasscode);
-      setMember({
-        id: response.code.id,
-        name: response.code.name,
-        credits: response.code.credits
-      });
+      setMember((current) => current?.id === response.code.id
+        ? { ...current, name: response.code.name, credits: response.code.credits }
+        : current);
       setProfileOpen(false);
       showToast({
         title: copy.toast.profileSaved.title,
@@ -3133,6 +3110,7 @@ function CinemaApp() {
     setRole(undefined);
     setMember(undefined);
     setProfileOpen(false);
+    setVipOpen(false);
     setProfileError("");
     setCreditUsageOpen(false);
     setCreditUsageError("");
@@ -3756,11 +3734,21 @@ function CinemaApp() {
     );
   }
 
-  if (!unlocked) {
+  if (!unlocked || passwordResetToken) {
     return (
       <>
         {serviceWakeDialog}
         <AccessGate
+          passwordResetToken={passwordResetToken}
+          onPasswordResetExit={(reset) => {
+            const url = new URL(window.location.href);
+            if (new URLSearchParams(url.hash.slice(1)).has("passwordReset")) {
+              url.hash = "";
+              window.history.replaceState(window.history.state, "", url);
+            }
+            setPasswordResetToken(undefined);
+            if (reset) lockCinema();
+          }}
           theme={theme}
           skin={skin}
           onSkinChange={setSkin}
@@ -3937,7 +3925,9 @@ function CinemaApp() {
   const accountLabel = role === "admin" ? copy.common.admin : member?.name ?? copy.common.member;
   const accountDetail = role === "admin"
     ? copy.common.admin
-    : member?.credits
+    : member?.canPlay === false
+      ? "浏览会员"
+      : member?.credits
       ? `${member.credits.remaining}${member.credits.unitSymbol}`
       : copy.common.cinemaMember;
   const noticeUnreadCount = ownNotices.filter((notice) => !notice.readAt).length;
@@ -3946,6 +3936,15 @@ function CinemaApp() {
     <>
       {serviceWakeDialog}
       {serviceWakePreviewButton}
+      {member?.emailAccount && (
+        <VipMembershipDialog
+          key={member.id}
+          member={member}
+          open={vipOpen}
+          onOpenChange={setVipOpen}
+          onRedeemed={completeAuth}
+        />
+      )}
       {locationRoute.page !== "search" && searchSurface}
       <DirectDownloadDialog
         state={directDownloadDialog}
@@ -4018,6 +4017,8 @@ function CinemaApp() {
         }}
       />
       <CinemaLayout
+        onOpenVip={member?.emailAccount ? () => setVipOpen(true) : undefined}
+        vipLabel={member?.canPlay === false ? "升级为 VIP" : "VIP 会员"}
         activeTab={activeTab}
         accountDetail={accountDetail}
         accountLabel={accountLabel}
@@ -4297,18 +4298,15 @@ function CinemaApp() {
             memberNotices={adminNotices}
             memberNoticesLoading={adminNoticesLoading}
             adminKeyInput={adminKeyInput}
-            memberCredits={memberCredits}
             memberBulkCredits={memberBulkCredits}
             memberCreditEdits={memberCreditEdits}
             memberCodes={memberCodes}
             availableAccessGroups={availableAccessGroups}
             memberInvitations={memberInvitations}
             setAdminKeyInput={setAdminKeyInput}
-            setMemberCredits={setMemberCredits}
             setMemberBulkCredits={setMemberBulkCredits}
             setMemberCreditEdit={setMemberCreditEdit}
             onUnlock={unlockAdmin}
-            onGenerate={generateSignupInvitation}
             onCopy={(code) => void copyMemberCode(code)}
             onDelete={deleteMemberCode}
             onRefreshJobs={() => void refreshCacheJobs()}

@@ -13,7 +13,7 @@ import { createSessionStore } from "./session-store.js";
 
 const source = readFileSync(new URL("./server.ts", import.meta.url), "utf8");
 const parsed = ts.createSourceFile("server.ts", source, ts.ScriptTarget.Latest, true);
-const functions = ["requireAccess", "sendJson"];
+const functions = ["requireAccess", "identityForSession", "sendJson"];
 const handlerSource = functions.map((name) => {
   const declaration = parsed.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === name);
   assert.ok(declaration, `Missing server dependency: ${name}`);
@@ -33,7 +33,8 @@ async function fixture(t: TestContext, absoluteDays = 90, activeMember = true) {
     sessionStore: sessions,
     accessStore: { getMemberIdentity: async () => activeMember ? { role: "member", memberId: "isolated-member" } : undefined },
     readCookie, csrfValid, requestOrigin, sessionCookie,
-    logWarn() {}, logError() {}, publicPayload: (value: unknown) => value
+    logWarn() {}, logError() {}, membership: { identity: async () => activeMember ? { role: "member", memberId: "isolated-member" } : undefined },
+    browseOnlyResponses: new WeakSet(), publicPayload: (value: unknown) => value
   });
   const server = http.createServer(async (request, response) => {
     try {

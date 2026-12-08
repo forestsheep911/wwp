@@ -87,7 +87,7 @@ export function ProfileDialog({
       <DialogContent className="sm:w-[min(92vw,520px)]">
         <DialogHeader>
           <DialogTitle>{copy.profile.title}</DialogTitle>
-          <DialogDescription>{copy.profile.description}</DialogDescription>
+          <DialogDescription>{member?.emailAccount ? "更新显示名称和管理已登录设备。" : copy.profile.description}</DialogDescription>
         </DialogHeader>
 
         <form className="grid gap-4" onSubmit={submit}>
@@ -108,6 +108,7 @@ export function ProfileDialog({
             ) : null}
           </div>
 
+          {!member?.emailAccount && <>
           <div className="grid gap-2">
             <Label htmlFor="profile-passcode">{copy.profile.newPasscode}</Label>
             <Input
@@ -137,6 +138,7 @@ export function ProfileDialog({
               }}
             />
           </div>
+          </>}
 
           {localError || error ? <p className="rounded-xl border border-rose-400/30 bg-rose-400/10 px-3 py-2 text-sm font-semibold text-rose-200 sm:rounded">{localError || error}</p> : null}
 
@@ -148,7 +150,7 @@ export function ProfileDialog({
         <section className="grid gap-2 border-t border-slate-700/60 pt-4">
           <div>
             <h3 className="text-sm font-semibold">已登录的设备</h3>
-            <p className="text-xs text-slate-400">可随时退出不再使用的浏览器；修改通行码会退出其他全部设备。</p>
+            <p className="text-xs text-slate-400">{member?.emailAccount ? "重设密码后，各设备需要重新登录。" : "可随时退出不再使用的浏览器；修改通行码会退出其他全部设备。"}</p>
           </div>
           {sessionsLoading ? <p className="text-sm text-slate-400">正在加载设备…</p> : sessions.map((session) => (
             <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-700/60 px-3 py-2" key={session.id}>

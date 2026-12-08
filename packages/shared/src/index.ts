@@ -954,6 +954,9 @@ export interface AuthCheckResponse {
     name: string;
     credits?: MemberCreditSummary;
     contentScopes?: string[];
+    emailAccount?: boolean;
+    canPlay?: boolean;
+    vipTypes?: import("./content-access.js").VipType[];
   };
 }
 
@@ -1045,6 +1048,7 @@ export interface MemberAccessCode {
   id: string;
   name: string;
   codePreview: string;
+  emailAccount?: boolean;
   createdAt: string;
   expiresAt: string;
   status: "active" | "revoked";

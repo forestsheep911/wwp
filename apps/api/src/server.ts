@@ -37,7 +37,6 @@ import {
   type CacheAssetLookupResponse,
   type CachedAssetsResponse,
   type CreateResetInvitationResponse,
-  type CreateSignupInvitationRequest,
   type CreateMovieRequestRequest,
   type ChangeMemberPasscodeRequest,
   type CreditPreviewFreeReason,
@@ -65,7 +64,6 @@ import {
   type PlaybackCapacity,
   type PlaybackLine,
   type RatingValue,
-  type RegisterMemberRequest,
   type ResetMemberPasscodeRequest,
   type SearchResult,
   type UpdateMemberContentScopesRequest,
@@ -80,6 +78,8 @@ import {
 } from "@wwpdw/shared";
 import { createCacheStore, createPersonCatalogStore, createSearchIndexStore, createTspdtBrowseStore, emptyPersonCatalogState, isFreshReady } from "@wwpdw/cache-store";
 import { createAccessStore, type AccessIdentity, type MemberCreditUsageList } from "./access-store.js";
+import { Membership, normalizedEmail, passwordResetMailer, validPassword } from "./membership.js";
+import { VIP_TYPES } from "@wwpdw/shared";
 import { AiSummaryConfigError, AiSummaryTimeoutError, summarizeMovie } from "./ai-summary.js";
 import { isDirectMediaDownloadUrl } from "./direct-download.js";
 import { stableBrowseTie } from "./browse-order.js";
@@ -128,6 +128,8 @@ async function readWebsitePersonCatalog() {
 }
 const tspdtBrowseStore = createTspdtBrowseStore();
 const accessStore = createAccessStore();
+const membership = new Membership(accessStore);
+const browseOnlyResponses = new WeakSet<http.ServerResponse>();
 const sessionStore = createSessionStore();
 const workerTrigger = new CacheWorkerTrigger();
 const aliyunOssPoc = createAliyunOssPoc();
@@ -315,6 +317,11 @@ async function findAuthoritativeResultForKey(assetKey: string): Promise<SearchRe
   }
   return publicIdentityResultByKey.get(assetKey) ?? recentResults.get(assetKey);
 }
+
+async function indexedMediaResult(assetKey: string) {
+  const result = await findAuthoritativeResultForKey(assetKey);
+  return result && findSearchResultByAssetKey([result], assetKey);
+}
 async function canIdentityAccessAssetKey(
   assetKey: string,
   identity: AccessIdentity | undefined,
@@ -323,6 +330,7 @@ async function canIdentityAccessAssetKey(
   if (!identity) return false;
   if (identity.role === "admin") return true;
   const authoritative = await findAuthoritativeResultForKey(assetKey);
+  if (identity.emailAccount && !authoritative) return false;
   if (authoritative && !canAccessResult(authoritative, identity)) return false;
   if (fallbackResult && !canAccessResult(fallbackResult, identity)) return false;
   return true;
@@ -335,11 +343,23 @@ function publicIdentitiesForIdentity(identity: AccessIdentity | undefined): Publ
     return !owner || canAccessResult(owner, identity);
   });
 }
-function publicPayload(value: unknown): unknown {
+const mediaAddressFields = new Set(["sourceUrl", "downloadUrl", "playbackUrl", "mediaUrl", "trailerUrl"]);
+
+function publicPayload(value: unknown, browseOnly = false, collectionIdentity?: AccessIdentity): unknown {
   if (!value || typeof value !== "object") return value;
-  if (Array.isArray(value)) return value.map(publicPayload);
+  if (Array.isArray(value)) return value.map((item) => publicPayload(item, browseOnly, collectionIdentity));
   const object = value as Record<string, unknown>;
-  const output = Object.fromEntries(Object.entries(object).map(([key, item]) => [key, publicPayload(item)]));
+  const asset = collectionIdentity && typeof object.assetKey === "string" && typeof object.sourceUrl === "string"
+    ? publicIdentityResultByKey.get(object.assetKey)
+    : undefined;
+  const hideMedia = browseOnly || Boolean(collectionIdentity && typeof object.sourceUrl === "string" && !canAccessResult(asset, collectionIdentity));
+  const output = Object.fromEntries(Object.entries(object).map(([key, item]) => [key,
+    hideMedia && mediaAddressFields.has(key)
+      ? ""
+      : hideMedia && ["sourcePageId", "sourceRefs"].includes(key)
+        ? undefined
+        : publicPayload(item, hideMedia, collectionIdentity)
+  ]));
   if (!websitePeopleEnabled) delete output.personId;
   const identity = typeof object.personId === "string" ? publicIdentity("person", object.personId)
     : typeof object.assetKey === "string" ? publicIdentity("work", object.assetKey)
@@ -354,7 +374,7 @@ function sendJson(response: http.ServerResponse, statusCode: number, payload: un
     "Content-Type": "application/json; charset=utf-8",
     ...headers
   });
-  response.end(JSON.stringify(publicPayload(payload)));
+  response.end(JSON.stringify(publicPayload(payload, browseOnlyResponses.has(response))));
 }
 
 function headerValue(value: string | string[] | undefined) {
@@ -535,12 +555,16 @@ function requestIdFromHeader(request: http.IncomingMessage) {
 }
 
 async function resolveAccess(request: http.IncomingMessage): Promise<AccessIdentity | undefined> {
-  const session = await sessionStore.authenticate(readCookie(request));
+  return identityForSession(await sessionStore.authenticate(readCookie(request)));
+}
+
+async function identityForSession(session: Pick<AuthenticatedSession, "subject"> | undefined): Promise<AccessIdentity | undefined> {
   if (!session) return undefined;
   const subject = session.subject;
-  return subject.role === "admin"
-    ? { role: "admin" }
-    : accessStore.getMemberIdentity(subject.memberId);
+  if (subject.role === "admin") return { role: "admin" };
+  const identity = await membership.identity(subject.memberId);
+  if (identity?.emailAccount && (subject.authProvider !== "password" || subject.passwordVersion !== identity.passwordVersion)) return undefined;
+  return identity;
 }
 
 async function requireAccess(
@@ -558,11 +582,7 @@ async function requireAccess(
   }
 
   const session = await sessionStore.authenticate(readCookie(request));
-  const identity = session?.subject.role === "admin"
-    ? { role: "admin" as const }
-    : session?.subject.role === "member"
-      ? await accessStore.getMemberIdentity(session.subject.memberId)
-      : undefined;
+  const identity = await identityForSession(session);
   if (!identity) {
     if (session) await sessionStore.revoke(session.id, "member_unavailable");
     logWarn("api.auth.denied", {
@@ -612,7 +632,10 @@ function authPayload(identity: AccessIdentity): AuthCheckResponse {
         id: identity.memberId,
         name: identity.memberName,
         credits: identity.credits,
-        contentScopes: identity.contentScopes ?? []
+        contentScopes: identity.contentScopes ?? [],
+        emailAccount: identity.emailAccount,
+        canPlay: identity.canPlay,
+        vipTypes: identity.vipTypes
       }
       : undefined
   };
@@ -644,7 +667,11 @@ function memberIdentityFromCode(code: Pick<MemberAccessCode, "id" | "name" | "cr
 function sessionSubject(identity: AccessIdentity): SessionSubject {
   return identity.role === "admin"
     ? { role: "admin", authProvider: "passcode" }
-    : { role: "member", memberId: identity.memberId!, memberName: identity.memberName!, authProvider: "passcode" };
+    : {
+        role: "member", memberId: identity.memberId!, memberName: identity.memberName!,
+        authProvider: identity.emailAccount ? "password" : "passcode",
+        passwordVersion: identity.passwordVersion
+      };
 }
 
 async function sendAuthenticatedSession(
@@ -2445,9 +2472,11 @@ async function handleEnsureCache(
 ) {
   const startedAt = Date.now();
   const body = await readBody<EnsureCacheRequest>(request);
-  const candidate = body.result?.assetKey === body.assetKey
-    ? body.result
-    : recentResults.get(body.assetKey);
+  const candidate = identity.emailAccount
+    ? await indexedMediaResult(body.assetKey)
+    : body.result?.assetKey === body.assetKey
+      ? body.result
+      : recentResults.get(body.assetKey);
 
   if (!candidate) {
     logWarn("api.cache.asset_not_found", {
@@ -2651,10 +2680,12 @@ async function handleDirectDownload(
 ) {
   const startedAt = Date.now();
   const body = await readBody<DirectDownloadRequest>(request);
-  let candidate = body.result?.assetKey === body.assetKey
-    ? body.result
-    : recentResults.get(body.assetKey);
-  if (!candidate && body.assetKey) {
+  let candidate = identity.emailAccount
+    ? await indexedMediaResult(body.assetKey)
+    : body.result?.assetKey === body.assetKey
+      ? body.result
+      : recentResults.get(body.assetKey);
+  if (!candidate && body.assetKey && !identity.emailAccount) {
     candidate = findSearchResultByAssetKey(await searchIndex.search(body.assetKey, 8), body.assetKey);
   }
 
@@ -3656,66 +3687,6 @@ async function handleCreateAdminMemberNotice(
   sendJson(response, 201, { notice });
 }
 
-async function handleRegisterMember(
-  request: http.IncomingMessage,
-  response: http.ServerResponse,
-  context: RequestContext
-) {
-  const startedAt = Date.now();
-  const body = await readBody<RegisterMemberRequest>(request);
-  const inviteCode = invitationCodeFromInput(body.inviteCode ?? "", "signup");
-  const name = body.name?.trim() ?? "";
-  const passcode = body.passcode ?? "";
-
-  if (!inviteCode) {
-    sendJson(response, 400, { error: "请输入邀请码。" });
-    return;
-  }
-
-  if (!name) {
-    sendJson(response, 400, { error: "成员名称不能为空。" });
-    return;
-  }
-
-  const passcodeError = passcodeValidationError(passcode);
-  if (passcodeError) {
-    sendJson(response, 400, { error: passcodeError });
-    return;
-  }
-
-  const result = await accessStore.registerMember({
-    inviteCode,
-    name,
-    passcode
-  });
-  if (!result.ok) {
-    logWarn("api.auth.register_failed", {
-      requestId: context.requestId,
-      reason: result.reason,
-      durationMs: durationMs(startedAt)
-    });
-    sendInvitationClaimError(result.reason, response);
-    return;
-  }
-
-  const identity = memberIdentityFromCode(result.code);
-  const ticket = await sessionStore.revokeSubject(sessionSubject(identity), undefined, "passcode_reset");
-  const verified = await accessStore.findMemberByCode(passcode, { recordUsage: false });
-  if (!verified || verified.memberId !== identity.memberId) {
-    sendJson(response, 401, { error: "登录状态已变化，请重新登录。" });
-    return;
-  }
-  await recordLoginAudit(request, identity, context);
-  logInfo("api.auth.register", {
-    requestId: context.requestId,
-    memberId: result.code.id,
-    name: result.code.name,
-    remainingCredits: result.code.credits.remaining,
-    durationMs: durationMs(startedAt)
-  });
-  await sendAuthenticatedSession(request, response, 201, verified, { code: result.code }, ticket);
-}
-
 async function handleUpdateMemberProfile(
   request: http.IncomingMessage,
   response: http.ServerResponse,
@@ -3731,6 +3702,10 @@ async function handleUpdateMemberProfile(
   const body = await readBody<UpdateMemberProfileRequest>(request);
   const name = body.name?.trim();
   const newPasscode = body.newPasscode ?? "";
+  if (newPasscode && identity.emailAccount) {
+    sendJson(response, 400, { error: "邮箱账号请通过登录页重设密码。" });
+    return;
+  }
   if (!name && !newPasscode) {
     sendJson(response, 400, { error: "请至少填写一个要更新的资料。" });
     return;
@@ -3772,7 +3747,7 @@ async function handleUpdateMemberProfile(
   if (newPasscode) await sessionStore.revokeSubject(sessionSubject(identity), context.session?.id, "passcode_changed");
   sendJson(response, 200, {
     code: result.code,
-    auth: authPayload(memberIdentityFromCode(result.code)),
+    auth: authPayload({ ...identity, memberName: result.code.name, credits: result.code.credits }),
     csrfToken: context.session!.csrfToken
   });
 }
@@ -3798,6 +3773,94 @@ async function handleLogin(request: http.IncomingMessage, response: http.ServerR
   await sendAuthenticatedSession(request, response, 200, verified, {}, ticket);
 }
 
+const emailAuthPaths = new Set(["/api/auth/email-register", "/api/auth/email-login", "/api/auth/forgot-password", "/api/auth/reset-password"]);
+const emailAuthAttempts = new Map<string, { count: number; until: number }>();
+let activeEmailAuth = 0;
+
+function emailAuthAllowed(key: string, limit: number) {
+  const now = Date.now();
+  if (emailAuthAttempts.size >= 10_000) {
+    for (const [entry, attempt] of emailAuthAttempts) {
+      if (attempt.until <= now) emailAuthAttempts.delete(entry);
+    }
+    if (emailAuthAttempts.size >= 10_000 && !emailAuthAttempts.has(key)) return false;
+  }
+  let attempt = emailAuthAttempts.get(key);
+  if (!attempt || attempt.until <= now) {
+    attempt = { count: 0, until: now + 60_000 };
+    emailAuthAttempts.set(key, attempt);
+  }
+  return ++attempt.count <= limit;
+}
+
+async function handleEmailAuth(request: http.IncomingMessage, response: http.ServerResponse, context: RequestContext) {
+  response.setHeader("Cache-Control", "no-store");
+  const action = context.path;
+  const body = await readBody<{ email?: unknown; password?: unknown; name?: unknown; token?: unknown }>(request);
+  const email = normalizedEmail(body.email);
+  const recovery = action === "/api/auth/forgot-password";
+  const reset = action === "/api/auth/reset-password";
+  const registration = action === "/api/auth/email-register";
+  if ((!reset && !email) || (!recovery && !validPassword(body.password))) {
+    sendJson(response, 400, { error: "请检查邮箱格式。密码须为 12 至 128 个字符。" });
+    return;
+  }
+  if (activeEmailAuth >= 4 || !emailAuthAllowed(`${action}:ip:${requestIp(request)}`, 25)
+    || (email && !emailAuthAllowed(`${action}:email:${email}`, recovery ? 2 : 8))) {
+    sendJson(response, 429, { error: "操作太频繁，请稍后重试。" });
+    return;
+  }
+  activeEmailAuth += 1;
+  try {
+    if (recovery) {
+      const mail = passwordResetMailer();
+      if (!mail) {
+        sendJson(response, 503, { error: "密码重设邮件服务暂不可用。" });
+        return;
+      }
+      // Send the same response regardless of whether the mailbox is registered.
+      sendJson(response, 202, { ok: true });
+      try {
+        const token = await membership.startReset(email!);
+        if (token) await mail(email!, token);
+      } catch {
+        logWarn("api.auth.password_reset_delivery_failed", { requestId: context.requestId });
+      }
+      return;
+    }
+    const password = body.password as string;
+    if (reset) {
+      const token = body.token;
+      if (typeof token !== "string" || !/^[0-9a-f-]{36}\.[A-Za-z0-9_-]{43}$/.test(token) || !await membership.finishReset(token, password)) {
+        sendJson(response, 400, { error: "重设链接无效或已过期，请重新申请。" });
+        return;
+      }
+      sendJson(response, 200, { ok: true });
+      return;
+    }
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    if (registration && (!name || name.length > 80)) {
+      sendJson(response, 400, { error: "请输入 1 至 80 个字符的显示名。" });
+      return;
+    }
+    const identity = registration ? await membership.register(email!, name, password) : await membership.authenticate(email!, password);
+    if (!identity) {
+      sendJson(response, registration ? 409 : 401, { error: registration ? "此邮箱已注册，请登录或找回密码。" : "邮箱或密码不正确。" });
+      return;
+    }
+    const subject = sessionSubject(identity);
+    const ticket = await sessionStore.captureSubjectGeneration(subject);
+    if (!await identityForSession({ subject })) {
+      sendJson(response, 401, { error: "登录状态已变化，请重新登录。" });
+      return;
+    }
+    await recordLoginAudit(request, identity, context);
+    await sendAuthenticatedSession(request, response, registration ? 201 : 200, identity, {}, ticket);
+  } finally {
+    activeEmailAuth -= 1;
+  }
+}
+
 async function handleChangeMemberPasscode(
   request: http.IncomingMessage,
   response: http.ServerResponse,
@@ -3805,7 +3868,7 @@ async function handleChangeMemberPasscode(
   identity: AccessIdentity
 ) {
   const startedAt = Date.now();
-  if (identity.role !== "member" || !identity.memberId) {
+  if (identity.role !== "member" || !identity.memberId || identity.emailAccount) {
     sendJson(response, 403, { error: "Only member accounts can change a passcode here." });
     return;
   }
@@ -4826,8 +4889,12 @@ async function handleDeleteOssPreparation(id: string, response: http.ServerRespo
   sendJson(response, 200, { ok: true });
 }
 
-async function handleOssPreparationSignedUrl(id: string, response: http.ServerResponse) {
+async function handleOssPreparationSignedUrl(id: string, response: http.ServerResponse, identity: AccessIdentity) {
   let job = await ossPreparationStore.get(id);
+  if (job && !await canIdentityAccessAssetKey(job.assetKey, identity)) {
+    sendJson(response, 404, { error: "片源不存在或不可用。" });
+    return;
+  }
   if (!job || job.status !== "ready") {
     sendJson(response, 409, { error: "片源尚未准备完成。" });
     return;
@@ -4988,31 +5055,16 @@ async function handleDeleteCacheAsset(assetKey: string, response: http.ServerRes
   sendJson(response, 200, result);
 }
 
-async function handleCreateSignupInvitation(
-  request: http.IncomingMessage,
-  response: http.ServerResponse,
-  context: RequestContext
-) {
-  const startedAt = Date.now();
-  const body = await readBody<CreateSignupInvitationRequest>(request);
-  const invitation = await accessStore.createSignupInvitation({
-    credits: body.credits
-  });
-  logInfo("api.admin.member_invitations.signup_create", {
-    requestId: context.requestId,
-    invitationId: invitation.id,
-    remainingCredits: invitation.credits?.remaining,
-    durationMs: durationMs(startedAt)
-  });
-  sendJson(response, 201, { invitation });
-}
-
 async function handleCreateResetInvitation(
   memberId: string,
   response: http.ServerResponse,
   context: RequestContext
 ) {
   const startedAt = Date.now();
+  if ((await membership.identity(memberId))?.emailAccount) {
+    sendJson(response, 400, { error: "邮箱账号通过登录页找回密码。" });
+    return;
+  }
   const invitation = await accessStore.createResetInvitation(memberId);
   if (!invitation) {
     logWarn("api.admin.member_invitations.reset_create_not_found", {
@@ -5136,13 +5188,18 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
       return;
     }
 
-    if (request.method === "POST" && ["/api/auth/login", "/api/auth/register", "/api/auth/reset-passcode"].includes(pathname) && !publicAuthRequestAllowed(request)) {
+    if (request.method === "POST" && (emailAuthPaths.has(pathname) || ["/api/auth/login", "/api/auth/register", "/api/auth/reset-passcode"].includes(pathname)) && !publicAuthRequestAllowed(request)) {
       sendJson(response, 403, { error: "Origin is not allowed." });
       return;
     }
 
     if (request.method === "POST" && pathname === "/api/auth/register") {
-      await handleRegisterMember(request, response, context);
+      sendJson(response, 410, { error: "请使用邮箱注册。" });
+      return;
+    }
+
+    if (request.method === "POST" && emailAuthPaths.has(pathname)) {
+      await handleEmailAuth(request, response, context);
       return;
     }
 
@@ -5162,10 +5219,47 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
       if (!identity) {
         return;
       }
+      if (identity.canPlay === false) {
+        browseOnlyResponses.add(response);
+        if (/^\/api\/(?:assets|cached-assets|cache|direct-download|credit-preview|playback|playback-admission|media|hls|oss-playback)(?:\/|$)/.test(pathname)) {
+          sendJson(response, 403, { error: "请先兑换 VIP 观看资格。" });
+          return;
+        }
+      }
+    }
+
+    if (request.method === "POST" && pathname === "/api/admin/vip-codes") {
+      if (!requireAdmin(identity, response, context)) return;
+      const { type } = await readBody<{ type?: unknown }>(request);
+      const plan = VIP_TYPES.find((item) => item.id === type);
+      if (!plan) {
+        sendJson(response, 400, { error: "请选择有效的 VIP 类型。" });
+        return;
+      }
+      sendJson(response, 201, await membership.issue(plan.id), { "Cache-Control": "no-store" });
+      return;
+    }
+
+    if (request.method === "POST" && pathname === "/api/member/redeem-vip") {
+      if (!identity?.emailAccount || !identity.memberId) {
+        sendJson(response, 403, { error: "请使用邮箱账号兑换 VIP。" });
+        return;
+      }
+      const body = await readBody<{ code?: unknown }>(request);
+      const code = typeof body.code === "string" ? body.code.trim().toUpperCase() : "";
+      if (!/^[0-9A-F]{32}$/.test(code) || !await membership.redeem(identity.memberId, code)) {
+        sendJson(response, 400, { error: "兑换码无效、已过期、已使用，或你已拥有此 VIP 类型。" });
+        return;
+      }
+      const updated = await membership.identity(identity.memberId);
+      sendJson(response, updated ? 200 : 401, updated ? authPayload(updated) : { error: "请重新登录。" }, { "Cache-Control": "no-store" });
+      return;
     }
 
     if (pathname === "/api/member/collection" || pathname.startsWith("/api/member/collection/")) {
-      await handleMemberCollection(request, response, pathname, identity!, memberCollections);
+      if (identity?.emailAccount && identity.canPlay) await refreshPublicIdentities();
+      await handleMemberCollection(request, response, pathname, identity!, memberCollections,
+        identity?.emailAccount ? (payload) => publicPayload(payload, identity?.canPlay === false, identity) : undefined);
       return;
     }
 
@@ -5192,7 +5286,11 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
     }
 
     if (request.method === "GET" && pathname === "/api/auth/sessions") {
-      const sessions = await sessionStore.listForSubject(sessionSubject(identity!));
+      const subject = sessionSubject(identity!);
+      const sessions = (await sessionStore.listForSubject(subject)).filter(({ subject: sessionOwner }) => {
+        if (subject.role !== "member" || !subject.passwordVersion) return true;
+        return sessionOwner.role === "member" && sessionOwner.passwordVersion === subject.passwordVersion;
+      });
       sendJson(response, 200, { sessions: sessions.map(({ secretHash, csrfToken, ...session }) => ({ ...session, current: session.id === context.session!.id })) });
       return;
     }
@@ -5208,7 +5306,7 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
     if (request.method === "GET" && publicOssPlaybackMatch) {
       const jobId = decodeURIComponent(publicOssPlaybackMatch[1]);
       if (publicOssPlaybackMatch[2] === "signed-url") {
-        await handleOssPreparationSignedUrl(jobId, response);
+        await handleOssPreparationSignedUrl(jobId, response, identity!);
       } else {
         sendJson(response, 409, {
           error: "国内线路播放请求需要浏览器播放适配器。"
@@ -5273,7 +5371,7 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
     const ossPreparationSignedUrlMatch = pathname.match(/^\/api\/admin\/oss-preparations\/([^/]+)\/signed-url$/);
     if (request.method === "GET" && ossPreparationSignedUrlMatch) {
       if (!requireAdmin(identity, response, context)) return;
-      await handleOssPreparationSignedUrl(decodeURIComponent(ossPreparationSignedUrlMatch[1]), response);
+      await handleOssPreparationSignedUrl(decodeURIComponent(ossPreparationSignedUrlMatch[1]), response, identity!);
       return;
     }
 
@@ -5433,7 +5531,7 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
     }
 
     if (request.method === "POST" && pathname === "/api/admin/member-invitations") {
-      await handleCreateSignupInvitation(request, response, context);
+      sendJson(response, 410, { error: "新成员请先通过邮箱注册。观看资格由 VIP 兑换码发放。" });
       return;
     }
 
@@ -5768,8 +5866,13 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
 
     const assetMatch = pathname.match(/^\/api\/assets\/([^/]+)$/);
     if (request.method === "GET" && assetMatch) {
+      const assetKey = decodeURIComponent(assetMatch[1]);
+      if (!await canIdentityAccessAssetKey(assetKey, identity)) {
+        sendJson(response, 404, { error: "片源不存在或不可用。" });
+        return;
+      }
       await handleAssetLookup(
-        decodeURIComponent(assetMatch[1]),
+        assetKey,
         optionalPlaybackLine(url.searchParams.get("line")),
         response,
         context

@@ -1,8 +1,9 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { TableClient } from "@azure/data-tables";
+import { TableClient, type TransactionAction } from "@azure/data-tables";
 import { DefaultAzureCredential } from "@azure/identity";
+import { withLocalStateLock } from "@wwpdw/cache-store";
 import { creditHundredths, normalizeAccessScopes } from "@wwpdw/shared";
 import type {
   AdminLoginAuditEntry,
@@ -35,6 +36,7 @@ type AccessBackend = "local" | "azure";
 
 interface LocalAccessState {
   codes: Record<string, StoredMemberCode>;
+  membership?: Record<string, MembershipRecord<unknown>>;
   invitations?: Record<string, StoredMemberInvitation>;
   audit?: AdminLoginAuditEntry[];
   movieRequests?: StoredMovieRequest[];
@@ -47,6 +49,7 @@ interface StoredMemberCode {
   name: string;
   codeHash: string;
   codePreview: string;
+  emailIndexKey?: string;
   createdAt: string;
   expiresAt: string;
   creditScaleVersion?: number;
@@ -749,6 +752,7 @@ function publicCode(code: StoredMemberCode): MemberAccessCode {
     id: code.id,
     name: code.name,
     codePreview: code.codePreview,
+    emailAccount: Boolean(code.emailIndexKey) || undefined,
     createdAt: code.createdAt,
     expiresAt: code.expiresAt,
     status: statusFor(code),
@@ -828,6 +832,25 @@ export interface AccessIdentity {
   memberName?: string;
   credits?: MemberCreditSummary;
   contentScopes?: string[];
+  emailAccount?: boolean;
+  canPlay?: boolean;
+  passwordVersion?: string;
+  vipTypes?: import("@wwpdw/shared").VipType[];
+}
+
+export interface MembershipRecord<T> {
+  value: T;
+  version: string;
+}
+
+export interface MembershipWrite {
+  key: string;
+  value: unknown;
+  version?: string;
+}
+
+export function membershipAccountKey(id: string) {
+  return `account:${id}`;
 }
 
 export type MemberCreditChargeResult =
@@ -951,6 +974,9 @@ export interface ListMemberNoticesInput {
 }
 
 export interface AccessStore {
+  createEmailMember(id: string, name: string, emailIndexKey: string, account: unknown): Promise<boolean>;
+  readMembership<T>(key: string): Promise<MembershipRecord<T> | undefined>;
+  writeMembership(records: MembershipWrite[]): Promise<boolean>;
   readonly backend: AccessBackend;
   readonly description: string;
   createSignupInvitation(input: CreateSignupInvitationRequest): Promise<GeneratedMemberInvitation>;
@@ -995,6 +1021,30 @@ class LocalAccessStore implements AccessStore {
   readonly backend = "local" as const;
   readonly description: string;
 
+  async createEmailMember(id: string, name: string, emailIndexKey: string, account: unknown) {
+    return this.updateState((state) => {
+      const records = [{ key: emailIndexKey, value: id }, { key: membershipAccountKey(id), value: account }];
+      if (state.codes[id] || !this.applyMembership(state, records)) return false;
+      state.codes[id] = { ...storedMemberCode({ name, rawCode: "" }), id, codeHash: "", codePreview: "邮箱账号", emailIndexKey };
+      return true;
+    });
+  }
+
+  async readMembership<T>(key: string) {
+    return (await this.readState()).membership?.[key] as MembershipRecord<T> | undefined;
+  }
+
+  async writeMembership(records: MembershipWrite[]) {
+    return this.updateState((state) => this.applyMembership(state, records));
+  }
+
+  private applyMembership(state: LocalAccessState, records: MembershipWrite[]) {
+    const membership = state.membership ??= {};
+    if (records.some(({ key, version }) => membership[key]?.version !== version)) return false;
+    for (const { key, value } of records) membership[key] = { value, version: randomUUID() };
+    return true;
+  }
+
   constructor(private readonly statePath: string) {
     this.description = `local:${statePath}`;
   }
@@ -1027,7 +1077,7 @@ class LocalAccessStore implements AccessStore {
   async createResetInvitation(memberId: string) {
     return this.updateState((state) => {
       const member = state.codes[memberId];
-      if (!member) {
+      if (!member || member.emailIndexKey) {
         return undefined;
       }
 
@@ -1445,10 +1495,14 @@ class LocalAccessStore implements AccessStore {
 
   async deleteMemberCode(id: string) {
     return this.updateState((state) => {
-      if (!state.codes[id]) {
+      const member = state.codes[id];
+      if (!member) {
         return false;
       }
-
+      if (member.emailIndexKey && state.membership) {
+        delete state.membership[member.emailIndexKey];
+        delete state.membership[membershipAccountKey(id)];
+      }
       delete state.codes[id];
       return true;
     });
@@ -1463,6 +1517,7 @@ class LocalAccessStore implements AccessStore {
       memberId: match.id,
       memberName: match.name,
       credits: creditSummary(match),
+      emailAccount: Boolean(match.emailIndexKey) || undefined,
       contentScopes: normalizeAccessScopes(match.contentScopes)
     };
   }
@@ -1476,8 +1531,10 @@ class LocalAccessStore implements AccessStore {
     }
 
     if (options.recordUsage !== false) {
-      match.lastUsedAt = new Date().toISOString();
-      await this.writeState(state);
+      await this.updateState((latest) => {
+        const current = latest.codes[match.id];
+        if (current?.codeHash === codeHash) current.lastUsedAt = new Date().toISOString();
+      });
     }
     return {
       role: "member" as const,
@@ -1537,10 +1594,12 @@ class LocalAccessStore implements AccessStore {
   }
 
   private async updateState<T>(mutator: (state: LocalAccessState) => T | Promise<T>) {
-    const state = await this.readState();
-    const result = await mutator(state);
-    await this.writeState(state);
-    return result;
+    return withLocalStateLock(this.statePath, async () => {
+      const state = await this.readState();
+      const result = await mutator(state);
+      await this.writeState(state);
+      return result;
+    });
   }
 }
 
@@ -1554,6 +1613,46 @@ class AzureAccessStore implements AccessStore {
     new DefaultAzureCredential()
   );
   private ready?: Promise<void>;
+
+  async createEmailMember(id: string, name: string, emailIndexKey: string, account: unknown) {
+    const member = { ...storedMemberCode({ name, rawCode: "" }), id, codeHash: "", codePreview: "邮箱账号", emailIndexKey };
+    const records = [{ key: emailIndexKey, value: id }, { key: membershipAccountKey(id), value: account }];
+    return this.submitMembership(records, [["create", {
+      partitionKey: "member", rowKey: id, status: statusFor(member), payload: serialize(member)
+    }]]);
+  }
+
+  async readMembership<T>(key: string) {
+    await this.ensureReady();
+    try {
+      const entity = await this.table.getEntity<PayloadEntity>("member", `~${key}`);
+      return { value: deserialize<T>(entity), version: entity.etag };
+    } catch (error) {
+      if (isNotFound(error)) return undefined;
+      throw error;
+    }
+  }
+
+  async writeMembership(records: MembershipWrite[]) {
+    return this.submitMembership(records, []);
+  }
+
+  private async submitMembership(records: MembershipWrite[], actions: TransactionAction[]) {
+    await this.ensureReady();
+    for (const { key, value, version } of records) {
+      const entity = { partitionKey: "member", rowKey: `~${key}`, payload: serialize(value) };
+      actions.push(version
+        ? ["update", entity, "Replace", { etag: version }]
+        : ["create", entity]);
+    }
+    try {
+      await this.table.submitTransaction(actions);
+      return true;
+    } catch (error) {
+      if (isConflict(error) || (error as { statusCode?: number }).statusCode === 412) return false;
+      throw error;
+    }
+  }
 
   constructor() {
     this.description = `azure:${accountName()}/${tableName()}`;
@@ -1588,7 +1687,7 @@ class AzureAccessStore implements AccessStore {
   async createResetInvitation(memberId: string) {
     await this.ensureReady();
     const member = await this.getStored(memberId);
-    if (!member) {
+    if (!member || member.emailIndexKey) {
       return undefined;
     }
 
@@ -1611,7 +1710,7 @@ class AzureAccessStore implements AccessStore {
     const members: Record<string, StoredMemberCode> = {};
     const memberEntities = this.table.listEntities<PayloadEntity>({
       queryOptions: {
-        filter: "PartitionKey eq 'member'"
+        filter: "PartitionKey eq 'member' and RowKey lt '~'"
       }
     });
 
@@ -1722,7 +1821,7 @@ class AzureAccessStore implements AccessStore {
     const codes: MemberAccessCode[] = [];
     const entities = this.table.listEntities<PayloadEntity>({
       queryOptions: {
-        filter: "PartitionKey eq 'member'"
+        filter: "PartitionKey eq 'member' and RowKey lt '~'"
       }
     });
 
@@ -1763,7 +1862,7 @@ class AzureAccessStore implements AccessStore {
     const storedCodes: StoredMemberCode[] = [];
     const entities = this.table.listEntities<PayloadEntity>({
       queryOptions: {
-        filter: "PartitionKey eq 'member'"
+        filter: "PartitionKey eq 'member' and RowKey lt '~'"
       }
     });
 
@@ -2089,7 +2188,14 @@ class AzureAccessStore implements AccessStore {
   async deleteMemberCode(id: string) {
     await this.ensureReady();
     try {
-      await this.table.deleteEntity("member", id);
+      const member = await this.getStored(id);
+      if (!member) return false;
+      if (member.emailIndexKey) {
+        await this.table.submitTransaction([id, `~${member.emailIndexKey}`, `~${membershipAccountKey(id)}`]
+          .map((rowKey): TransactionAction => ["delete", { partitionKey: "member", rowKey }]));
+      } else {
+        await this.table.deleteEntity("member", id);
+      }
       return true;
     } catch (error) {
       if (isNotFound(error)) {
@@ -2108,6 +2214,7 @@ class AzureAccessStore implements AccessStore {
       memberId: stored.id,
       memberName: stored.name,
       credits: creditSummary(stored),
+      emailAccount: Boolean(stored.emailIndexKey) || undefined,
       contentScopes: normalizeAccessScopes(stored.contentScopes)
     };
   }

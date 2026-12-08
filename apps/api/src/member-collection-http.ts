@@ -20,11 +20,12 @@ async function readInput(request: http.IncomingMessage) {
 }
 export async function handleMemberCollection(
   request: http.IncomingMessage, response: http.ServerResponse, pathname: string,
-  identity: { role: string; memberId?: string }, service: MemberCollectionService
+  identity: { role: string; memberId?: string }, service: MemberCollectionService,
+  project: (value: unknown) => unknown = (value) => value
 ) {
   const send = (status: number, value: unknown) => {
     response.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "private, no-store" });
-    response.end(JSON.stringify(value));
+    response.end(JSON.stringify(project(value)));
   };
   const owner = identity.role === "member" && identity.memberId ? `member:${identity.memberId}` : identity.role === "admin" ? "admin" : undefined;
   if (!owner) { send(403, { error: "请登录会员账号后使用个人片单。" }); return; }

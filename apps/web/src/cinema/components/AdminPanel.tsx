@@ -1,3 +1,4 @@
+import { VipCodeIssuer } from "./VipMembership";
 import { commitNavigation, useLocationRoute } from "../navigation";
 import { routeFromLocation, sameRoute } from "../routing";
 import { useState, type FormEvent } from "react";
@@ -20,7 +21,6 @@ import {
   SendHorizontal,
   ShieldCheck,
   Trash2,
-  UserPlus,
   Users
 } from "lucide-react";
 import {
@@ -71,14 +71,14 @@ import { Metric } from "./MediaDiagnosticsView";
 import { OssPlaybackPocPanel } from "./OssPlaybackPocPanel";
 
 function invitationLink(invitation: ManagedMemberInvitation) {
-  if (!invitation.code || typeof window === "undefined") {
+  if (invitation.type !== "reset" || !invitation.code || typeof window === "undefined") {
     return undefined;
   }
 
   const url = new URL(window.location.href);
   url.search = "";
   url.hash = "";
-  url.searchParams.set(invitation.type === "reset" ? "reset" : "invite", invitation.code);
+  url.searchParams.set("reset", invitation.code);
   return url.toString();
 }
 
@@ -97,18 +97,15 @@ interface AdminPanelProps {
   memberNotices: MemberNoticeEntry[];
   memberNoticesLoading: boolean;
   adminKeyInput: string;
-  memberCredits: number;
   memberBulkCredits: number;
   memberCreditEdits: Record<string, number>;
   memberCodes: ManagedMemberCode[];
   availableAccessGroups?: string[];
   memberInvitations: ManagedMemberInvitation[];
   setAdminKeyInput: (value: string) => void;
-  setMemberCredits: (value: number) => void;
   setMemberBulkCredits: (value: number) => void;
   setMemberCreditEdit: (id: string, value: number) => void;
   onUnlock: () => void;
-  onGenerate: () => void;
   onCopy: (code: string) => void;
   onDelete: (id: string) => void;
   onAdjustCredits: (delta: number) => void;
@@ -144,18 +141,15 @@ export function AdminPanel({
   memberNotices,
   memberNoticesLoading,
   adminKeyInput,
-  memberCredits,
   memberBulkCredits,
   memberCreditEdits,
   memberCodes,
   availableAccessGroups = [],
   memberInvitations,
   setAdminKeyInput,
-  setMemberCredits,
   setMemberBulkCredits,
   setMemberCreditEdit,
   onUnlock,
-  onGenerate,
   onCopy,
   onDelete,
   onAdjustCredits,
@@ -244,7 +238,7 @@ export function AdminPanel({
           </TabsTrigger>
           <TabsTrigger value="invites">
             <KeyRound className="h-4 w-4" />
-            {copy.admin.tabs.invites}
+            兑换码与重置
             <Badge variant={memberInvitations.some((invitation) => invitation.status === "unused") ? "warning" : "secondary"}>
               {memberInvitations.length}
             </Badge>
@@ -319,11 +313,8 @@ export function AdminPanel({
         <TabsContent value="invites">
           <AdminInvitesPanel
             adminLoading={adminLoading}
-            memberCredits={memberCredits}
             memberInvitations={memberInvitations}
             onCopy={onCopy}
-            onGenerate={onGenerate}
-            setMemberCredits={setMemberCredits}
           />
         </TabsContent>
 
@@ -840,7 +831,7 @@ function AdminMembersPanel({
                       <p className="mt-1 font-semibold text-emerald-200">{creditsLabel(code)}</p>
                     </div>
                   </div>
-                  {onUpdateContentScopes ? (
+                  {onUpdateContentScopes && !code.emailAccount ? (
                     <div className="mt-3 grid gap-2 rounded-lg border border-slate-800/80 bg-slate-950/60 p-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <p className="text-xs font-semibold text-slate-300">内容权限分组</p>
@@ -940,7 +931,7 @@ function AdminMembersPanel({
                       <ReceiptText className="h-4 w-4" />
                       {copy.layout.spending}
                     </Button>
-                    <Button
+                    {!code.emailAccount && <Button
                       className="w-full lg:w-auto"
                       type="button"
                       variant="outline"
@@ -950,7 +941,7 @@ function AdminMembersPanel({
                     >
                       <KeyRound className="h-4 w-4" />
                       {copy.admin.resetInvite}
-                    </Button>
+                    </Button>}
                     {code.status === "active" ? (
                       <Button
                         className="w-full lg:w-auto"
@@ -988,60 +979,19 @@ function AdminMembersPanel({
 
 function AdminInvitesPanel({
   adminLoading,
-  memberCredits,
   memberInvitations,
   onCopy,
-  onGenerate,
-  setMemberCredits
 }: {
   adminLoading: boolean;
-  memberCredits: number;
   memberInvitations: ManagedMemberInvitation[];
   onCopy: (code: string) => void;
-  onGenerate: () => void;
-  setMemberCredits: (value: number) => void;
 }) {
   const unusedCount = memberInvitations.filter((invitation) => invitation.status === "unused").length;
   const usedCount = memberInvitations.filter((invitation) => invitation.status === "used").length;
 
   return (
     <div className="grid gap-4 lg:grid-cols-[380px_minmax(0,1fr)]">
-      <div className="self-start">
-        <Card className="rounded-xl sm:rounded-lg">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <UserPlus className="h-5 w-5 text-emerald-300" />
-              {copy.admin.signupInvite}
-            </CardTitle>
-            <CardDescription>{copy.admin.signupDescription}</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form
-              className="grid gap-4"
-              onSubmit={(event) => {
-                event.preventDefault();
-                onGenerate();
-              }}
-            >
-              <div className="grid gap-2">
-                <Label htmlFor="member-credits">{copy.admin.initialBalance}</Label>
-                <Input
-                  id="member-credits"
-                  min={0}
-                  max={10000}
-                  type="number"
-                  value={creditInputDisplayValue(memberCredits)}
-                  onChange={(event) => setMemberCredits(parseCreditInputValue(event.target.value))}
-                />
-              </div>
-              <Button className="w-full sm:w-auto" type="submit" disabled={adminLoading}>
-                {adminLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <KeyRound className="h-4 w-4" />}
-                {copy.admin.generateInvite}
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
-      </div>
+      <VipCodeIssuer />
 
       <Card className="rounded-xl sm:rounded-lg">
         <CardHeader className="flex flex-col items-start justify-between gap-4 sm:flex-row">
@@ -1090,7 +1040,7 @@ function AdminInvitesPanel({
                           </p>
                         ) : invitation.status === "unused" ? (
                           <p className="mt-1 text-xs leading-5 text-amber-200">
-                            {copy.admin.invitationSecretUnavailable}
+                            {invitation.type === "signup" ? "新会员请通过邮箱注册。" : copy.admin.invitationSecretUnavailable}
                           </p>
                         ) : null}
                         <p className="mt-1 text-xs text-slate-500">

@@ -7,7 +7,7 @@ import { DefaultAzureCredential } from "@azure/identity";
 
 export type SessionSubject =
   | { role: "admin"; authProvider?: "passcode" | "oauth"; mfaVerifiedAt?: string }
-  | { role: "member"; memberId: string; memberName: string; authProvider?: "passcode" | "oauth"; mfaVerifiedAt?: string };
+  | { role: "member"; memberId: string; memberName: string; authProvider?: "passcode" | "oauth" | "password"; passwordVersion?: string; mfaVerifiedAt?: string };
 
 export interface SessionRecord {
   id: string;

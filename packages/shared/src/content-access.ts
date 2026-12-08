@@ -2,6 +2,15 @@ export type CatalogSection = "library" | "extras";
 
 export const EXTRAS_ACCESS_SCOPE = "extras";
 
+export const VIP_TYPES = [
+  { id: "cinema", label: "电影和剧集 VIP", scopes: [] },
+  { id: "short-drama", label: "短剧 VIP", scopes: ["extras"] },
+  { id: "bl", label: "BL 短剧 VIP", scopes: ["extras", "bl"] },
+  { id: "adult", label: "成人向 VIP", scopes: ["extras", "adult"] }
+] as const;
+
+export type VipType = (typeof VIP_TYPES)[number]["id"];
+
 export interface PredefinedContentScope {
   id: string;
   label: string;

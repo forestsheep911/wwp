@@ -5,6 +5,12 @@ create a dotenv file from it. Current effective values live in App Configuration
 these historical defaults are descriptive and may differ from the cloud values.
 See [cloud configuration](cloud-configuration.md) for labels, priorities and commands.
 
+Email registrations start with browse access. In the admin panel, use
+**兑换码与重置** to issue a single-use VIP code, valid for redemption for 30 days.
+Any VIP type includes standard film and series access. Short drama, BL, and
+adult grants are cumulative and map to the catalog's existing access groups.
+Existing passcode accounts continue to use their assigned permissions.
+
 ```text
 API_PORT=8787
 WWPDW_LOCAL_DATA_DIR=.local-data
@@ -72,6 +78,14 @@ WWPDW_ALLOWED_WEB_ORIGINS=http://127.0.0.1:5173
 WWPDW_SESSION_IDLE_SECONDS=2592000
 WWPDW_SESSION_ABSOLUTE_SECONDS=7776000
 WWPDW_SESSION_RENEWAL_SECONDS=86400
+
+# Password reset, using a verified Resend sender. Store the API key in Key Vault.
+# Bind WWPDW_RESEND_API_KEY as a Container Apps secret reference in production.
+# For local or home startup, WWPDW_RESEND_API_KEY__KEY_VAULT can resolve it.
+WWPDW_RESEND_API_KEY=
+WWPDW_PASSWORD_RESET_FROM=
+# Set the full HTTPS address of the WWP login page, with no reset token or hash.
+WWPDW_PASSWORD_RESET_URL=
 
 # Notion integration token. Use a read-only integration and never grant write capabilities.
 NOTION_READ_ONLY_TOKEN=

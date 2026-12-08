@@ -11,8 +11,6 @@ import type {
   ChangeMemberPasscodeRequest,
   ChangeMemberPasscodeResponse,
   CreateResetInvitationResponse,
-  CreateSignupInvitationRequest,
-  CreateSignupInvitationResponse,
   CreateMovieRequestRequest,
   CreateMovieRequestResponse,
   CreateForumReplyRequest,
@@ -44,8 +42,6 @@ import type {
   PlaybackResponse,
   PublicPersonDetail,
   PublicPersonListResponse,
-  RegisterMemberRequest,
-  RegisterMemberResponse,
   ResetMemberPasscodeRequest,
   ResetMemberPasscodeResponse,
   SearchResult,
@@ -278,16 +274,57 @@ export function checkAccess() {
 }
 
 export function login(passcode: string) {
+  return authenticateCredentials("/api/auth/login", { passcode });
+}
+
+export function loginWithEmail(email: string, password: string) {
+  return authenticateCredentials("/api/auth/email-login", { email, password });
+}
+
+export function registerWithEmail(email: string, password: string, name: string) {
+  return authenticateCredentials("/api/auth/email-register", { email, password, name });
+}
+
+function authenticateCredentials(path: string, body: Record<string, string>) {
   const authentication = beginAuthenticationChange();
   return serializeAuthentication(async () => {
     assertAuthentication(authentication);
     await waitForAuthenticationBackend(authentication);
-    const response = await request<AuthenticatedSessionEnvelope>(apiUrl("/api/auth/login"), { method: "POST", body: JSON.stringify({ passcode }) }, { recoverCsrf: false, publicAuth: true });
+    const response = await request<AuthenticatedSessionEnvelope>(apiUrl(path), { method: "POST", body: JSON.stringify(body) }, { recoverCsrf: false, publicAuth: true });
     assertAuthentication(authentication);
     await loadPublicIdentities();
     acceptAuthentication(response.auth, response.csrfToken, authentication);
     return unwrapAuthenticatedSession(response);
   });
+}
+
+export function requestPasswordReset(email: string) {
+  return request<{ ok: true }>(apiUrl("/api/auth/forgot-password"), {
+    method: "POST", body: JSON.stringify({ email })
+  }, { recoverCsrf: false, publicAuth: true });
+}
+
+export function resetPassword(token: string, password: string) {
+  return request<{ ok: true }>(apiUrl("/api/auth/reset-password"), {
+    method: "POST", body: JSON.stringify({ token, password })
+  }, { recoverCsrf: false, publicAuth: true });
+}
+
+export function issueVipCode(type: import("@wwpdw/shared").VipType) {
+  return request<{ code: string; expiresAt: string }>(apiUrl("/api/admin/vip-codes"), {
+    method: "POST", body: JSON.stringify({ type })
+  });
+}
+
+export async function redeemVipCode(code: string) {
+  const authentication = authSnapshot();
+  const auth = await request<AuthCheckResponse>(apiUrl("/api/member/redeem-vip"), {
+    method: "POST", body: JSON.stringify({ code })
+  });
+  assertAuthentication(authentication);
+  await loadPublicIdentities();
+  assertAuthentication(authentication);
+  return auth;
 }
 
 export function logout() {
@@ -336,22 +373,6 @@ export function revokeSession(id: string) {
     assertAuthentication(authentication);
     const response = await request<{ ok: true }>(apiUrl(`/api/auth/sessions/${encodeURIComponent(id)}`), { method: "DELETE" }, { inAuthQueue: true });
     assertAuthentication(authentication);
-    return response;
-  });
-}
-
-export function registerMember(input: RegisterMemberRequest) {
-  const authentication = beginAuthenticationChange();
-  return serializeAuthentication(async () => {
-    assertAuthentication(authentication);
-    await waitForAuthenticationBackend(authentication);
-    const response = await request<RegisterMemberResponse & { csrfToken?: string }>(apiUrl("/api/auth/register"), {
-      method: "POST",
-      body: JSON.stringify(input)
-    }, { recoverCsrf: false, publicAuth: true });
-    assertAuthentication(authentication);
-    await loadPublicIdentities();
-    acceptAuthentication(response.auth, response.csrfToken, authentication);
     return response;
   });
 }
@@ -636,13 +657,6 @@ export function listAdminNotices(limit = 100, signal?: AbortSignal) {
 
 export function createAdminNotice(input: CreateMemberNoticeRequest) {
   return request<CreateMemberNoticeResponse>(apiUrl("/api/admin/notices"), {
-    method: "POST",
-    body: JSON.stringify(input)
-  });
-}
-
-export function createSignupInvitation(input: CreateSignupInvitationRequest) {
-  return request<CreateSignupInvitationResponse>(apiUrl("/api/admin/member-invitations"), {
     method: "POST",
     body: JSON.stringify(input)
   });
