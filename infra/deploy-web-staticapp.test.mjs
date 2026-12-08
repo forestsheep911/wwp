@@ -76,17 +76,17 @@ test("deployment fails closed when native settings or build commands fail", () =
     "Could not read Static Web App deployment token.",
   );
   assertNativeCommandChecked(
-    "npx -y @azure/static-web-apps-cli deploy",
+    "pnpm dlx @azure/static-web-apps-cli deploy",
     "Static Web App deployment failed.",
   );
   assert.match(
     script,
-    /npm run build --workspace @wwpdw\/web\r?\n\s*if \(\$LASTEXITCODE -ne 0\)/,
+    /pnpm --filter @wwpdw\/web run build\r?\n\s*if \(\$LASTEXITCODE -ne 0\)/,
   );
 });
 
 test("legacy settings are removed only after a successful web and BFF deployment", () => {
-  const buildIndex = script.indexOf("npm run build --workspace @wwpdw/web");
+  const buildIndex = script.indexOf("pnpm --filter @wwpdw/web run build");
   const tokenIndex = script.indexOf("staticwebapp secrets list");
   const deployIndex = script.indexOf("@azure/static-web-apps-cli deploy");
   const deploySuccessBoundaryIndex = script.indexOf("if ($LASTEXITCODE -ne 0)", deployIndex);

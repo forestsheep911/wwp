@@ -105,8 +105,7 @@ async function main() {
   }
   const options = deploymentOptions(process.argv.slice(2), readCloudConfiguration());
   const directory = path.join(repoRoot, "apps/web/dist");
-  const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-  const npx = process.platform === "win32" ? "npx.cmd" : "npx";
+  const pnpm = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
   const result = await deployWeb(options, {
     az(args) {
       try {
@@ -114,11 +113,11 @@ async function main() {
         return output.trim() ? JSON.parse(output) : null;
       } catch { throw new Error(`Azure ${args.slice(0, 3).join(" ")} failed; check subscription, login and RBAC.`); }
     },
-    build() { execFileSync(npm, ["run", "build", "--workspace", "@wwpdw/web"], { cwd: repoRoot, env: { ...process.env, VITE_API_BASE_URL: "" }, stdio: "inherit" }); },
+    build() { execFileSync(pnpm, ["--filter", "@wwpdw/web", "run", "build"], { cwd: repoRoot, env: { ...process.env, VITE_API_BASE_URL: "" }, stdio: "inherit" }); },
     validate(apiBaseUrl) { validateAssets(directory, apiBaseUrl); },
     upload(token) {
       // Keep the token out of process arguments and persistent files.
-      execFileSync(npx, ["-y", "@azure/static-web-apps-cli", "deploy", directory, "--api-location", path.join(repoRoot, "api"), "--api-language", "node", "--api-version", "20", "--env", "production"], { cwd: repoRoot, env: { ...process.env, SWA_CLI_DEPLOYMENT_TOKEN: token, SWA_CLI_DEBUG: "" }, stdio: "inherit" });
+      execFileSync(pnpm, ["dlx", "@azure/static-web-apps-cli", "deploy", directory, "--api-location", path.join(repoRoot, "api"), "--api-language", "node", "--api-version", "20", "--env", "production"], { cwd: repoRoot, env: { ...process.env, SWA_CLI_DEPLOYMENT_TOKEN: token, SWA_CLI_DEBUG: "" }, stdio: "inherit" });
     },
     verify(origin) { return verifyDeployment(origin, directory); }
   });

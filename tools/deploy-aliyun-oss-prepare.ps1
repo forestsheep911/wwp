@@ -15,7 +15,7 @@ Push-Location $repoRoot
 try {
   node tools/provision-aliyun-fc-role.mjs
   if ($LASTEXITCODE -ne 0) { throw "RAM role provisioning failed with exit code $LASTEXITCODE." }
-  npx -y @serverless-devs/s config add `
+  pnpm dlx @serverless-devs/s config add `
     --AccessKeyID $accessKeyId `
     --AccessKeySecret $accessKeySecret `
     --AccountID "1812145568680204" `
@@ -23,12 +23,12 @@ try {
     --force `
     --silent
   if ($LASTEXITCODE -ne 0) { throw "Serverless Devs credential setup failed with exit code $LASTEXITCODE." }
-  npx -y @serverless-devs/s deploy `
+  pnpm dlx @serverless-devs/s deploy `
     --template $templatePath `
     --access $aliasName `
     --assume-yes
   if ($LASTEXITCODE -ne 0) { throw "FC3 deployment failed with exit code $LASTEXITCODE." }
 } finally {
-  npx -y @serverless-devs/s config delete --access $aliasName --silent 2>$null
+  pnpm dlx @serverless-devs/s config delete --access $aliasName --silent 2>$null
   Pop-Location
 }

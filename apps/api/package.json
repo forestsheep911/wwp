@@ -34,10 +34,12 @@
     "@azure/data-tables": "^13.3.2",
     "@azure/identity": "^4.13.1",
     "@notionhq/client": "^5.22.0",
-    "@wwpdw/cache-store": "file:../../packages/cache-store",
-    "@wwpdw/shared": "file:../../packages/shared",
+    "@wwpdw/cache-store": "workspace:*",
+    "@wwpdw/shared": "workspace:*",
     "ali-oss": "^6.23.0",
     "dotenv": "^17.4.2",
+    "https-proxy-agent": "^7.0.6",
+    "node-fetch": "^3.3.2",
     "opencc-js": "^1.4.1"
   },
   "devDependencies": {

@@ -422,7 +422,7 @@ Inspect `identityIssues`, `unresolved`, every `proposedProfile`, and every `prop
 
 ```powershell
 node --test --import tsx apps/api/src/person-quality-score.test.ts apps/api/src/people-repair-audit.test.ts apps/api/src/notion-people-schema.test.ts apps/api/src/notion-people-source.test.ts apps/api/src/person-biography-review.test.ts apps/api/src/person-biography-quality.test.ts apps/api/src/person-enrichment.test.ts apps/api/src/person-catalog-apply.test.ts apps/api/src/person-materialization.test.ts apps/api/src/person-service.test.ts apps/api/src/person-notion-sync.test.ts apps/api/src/person-sources/provider-http.test.ts apps/api/src/person-sources/wikidata.test.ts apps/api/src/person-sources/wikidata-work.test.ts apps/api/src/person-sources/tmdb.test.ts apps/api/src/person-sources/imdb.test.ts
-npm run typecheck --workspace @wwpdw/api
+pnpm --filter @wwpdw/api run typecheck
 git diff --check
 ```
 

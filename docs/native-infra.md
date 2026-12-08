@@ -1,7 +1,7 @@
 # Native zsh infrastructure commands
 
 On macOS use the `.zsh` entrypoints in `infra/`. They require zsh, Node.js 24,
-Azure CLI, the existing Azure login/RBAC, and npm/npx. They do **not** require
+Azure CLI, the existing Azure login/RBAC, and pnpm. They do **not** require
 PowerShell, Docker Desktop, or a copied `.env`. Windows keeps the existing
 PowerShell entrypoints.
 
@@ -64,7 +64,7 @@ release folders can retain rollback artifacts, but must not supply dependencies
 that are missing from Git.
 
 Before a UI change, reproduce the current production assets from the intended
-baseline with `VITE_API_BASE_URL='' npm run build --workspace @wwpdw/web`. This
+baseline with `VITE_API_BASE_URL='' pnpm --filter @wwpdw/web run build`. This
 check prevents a successful deployment from replacing a newer UI with an older
 checkout. Keep unrelated local edits out of release commits.
 

@@ -53,7 +53,7 @@ node --test tools/lib/film-media-runtime.test.mjs tools/lib/film-encode-job.test
   tools/film-output-ledger-audit.test.mjs
 WWP_MEDIA_INTEGRATION=1 node --test \
   .codex/plugins/wwp-film-workflow/scripts/transcode-integration.test.mjs
-npm run typecheck
+pnpm run typecheck
 ```
 
 真实 FFmpeg 矩阵覆盖 Apple HEVC、CPU 编码、HDR10、ASS/附件字体、中文特殊路径、GBK、PGS 提前结束、5.1 AAC、覆盖拒绝、封装失败后的断点恢复与 QC。当前回归命令 360 项通过，1 项实机集成默认跳过；显式启用的 FFmpeg 矩阵另有 13 项全部通过。全项目 TypeScript 检查通过。单元验证包括锁竞争、计划变更、哈希发布、强制超时与不推进的进度信息。Windows 路径兼容有回归测试；本轮没有 Windows/NVIDIA 实机验证。

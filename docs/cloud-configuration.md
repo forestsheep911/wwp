@@ -35,17 +35,17 @@ high-frequency runtime lookup service.
 
 ## New Windows or macOS machine
 
-Install Git, Node.js 24, and Azure CLI. Windows infrastructure scripts use
+Install Git, Node.js 24, pnpm (or `corepack enable`), and Azure CLI. Windows infrastructure scripts use
 PowerShell 7 (`pwsh`); macOS can use the native zsh entrypoints without PowerShell.
 Clone the repository, then run these same commands on either OS:
 
 ```text
 az login
 az account set --subscription e9219db7-f600-43c5-8d42-9c63aae09138
-npm ci
-npm run config:check
-npm run config:secrets
-npm run dev:api
+pnpm install --frozen-lockfile
+pnpm run config:check
+pnpm run config:secrets
+pnpm run dev:api
 ```
 
 No `.env` needs to be copied or created. `config:check` reports counts and public
@@ -76,7 +76,7 @@ authentication, missing-label and quota failures stop startup. There is no hidde
 fallback to the old `.env`. To apply cloud changes immediately:
 
 ```text
-npm run config:refresh
+pnpm run config:refresh
 ```
 
 Stop owned foreground processes with Ctrl+C; configuration loading starts no daemon
@@ -116,7 +116,7 @@ configuration checks do not deploy or rotate anything.
 For other commands that need an inherited cloud environment:
 
 ```text
-npm run config:run -- node --import tsx <script>
+pnpm run config:run -- node --import tsx <script>
 ```
 
 ## Maintaining values and migration

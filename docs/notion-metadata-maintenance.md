@@ -183,31 +183,31 @@ For `--apply`, the write integration must be shared with the target Notion libra
 1. Preview current coverage:
 
    ```bash
-   npm run notion:metadata -- --limit=2000 --block-depth=1 --block-limit=120 --report=.local-data/notion-metadata-dryrun-full.json
+   pnpm run notion:metadata -- --limit=2000 --block-depth=1 --block-limit=120 --report=.local-data/notion-metadata-dryrun-full.json
    ```
 
 2. Add the managed schema only:
 
    ```bash
-   npm run notion:metadata -- --apply --schema-only --report=.local-data/notion-metadata-schema-apply.json
+   pnpm run notion:metadata -- --apply --schema-only --report=.local-data/notion-metadata-schema-apply.json
    ```
 
 3. Verify one known page:
 
    ```bash
-   npm run notion:metadata -- --apply --page-url=https://wwpdw.notion.site/Citizen-Kane-1941-7fd72dd225f241d68fb2c984f0902ed0 --report=.local-data/notion-metadata-citizen-kane-apply.json
+   pnpm run notion:metadata -- --apply --page-url=https://wwpdw.notion.site/Citizen-Kane-1941-7fd72dd225f241d68fb2c984f0902ed0 --report=.local-data/notion-metadata-citizen-kane-apply.json
    ```
 
 4. Write only pages with a parsed external ID:
 
    ```bash
-   npm run notion:metadata -- --apply --limit=2000 --only-with-external-ids --report=.local-data/notion-metadata-apply-full.json
+   pnpm run notion:metadata -- --apply --limit=2000 --only-with-external-ids --report=.local-data/notion-metadata-apply-full.json
    ```
 
 5. Run metadata sync so the site sees the structured fields:
 
    ```bash
-   npm run sync:meta --workspace @wwpdw/api -- --mode=full
+   pnpm --filter @wwpdw/api run sync:meta -- --mode=full
    ```
 
 ## Current Baseline

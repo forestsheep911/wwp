@@ -12,9 +12,10 @@
     "@azure/identity": "^4.10.2",
     "@azure/storage-blob": "^12.27.0",
     "@azure/storage-queue": "^12.26.0",
-    "@wwpdw/shared": "file:../shared"
+    "@wwpdw/shared": "workspace:*"
   },
   "devDependencies": {
+    "@azure/core-rest-pipeline": "^1.24.0",
     "@types/node": "^24.0.4",
     "typescript": "^5.8.3"
   }

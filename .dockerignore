@@ -10,6 +10,7 @@ cache
 tmp
 temp
 artifacts
+**/node_modules
 node_modules
 apps/*/dist
 dist

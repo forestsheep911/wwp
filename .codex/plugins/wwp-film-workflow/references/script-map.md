@@ -142,7 +142,7 @@ Use plugin helper scripts for generic media mechanics and existing repository to
 - `node tools/film-ledger.mjs retry-production --variant <id> --failure-detail "corrected filter or source decision"`
   - Reopens a `qc_failed` or deferred production candidate as `selected` after the failure cause has been corrected. It preserves the failure event and does not erase QC evidence.
 
-- `npx tsx apps/api/src/notion-metadata-maintenance.ts --schema-only`
+- `pnpm exec tsx apps/api/src/notion-metadata-maintenance.ts --schema-only`
   - Preview managed metadata schema changes without scanning work pages. With `--apply`, rename legacy `Issue` to `Human Issue` in place and add missing managed fields including `AI Issue`, `Last AI Check Time`, `Workflow Status`, and `Workflow Note`. If both `Issue` and `Human Issue` already exist, preserve both for manual reconciliation instead of guessing.
 
 - `node tools/notion-workflow-handoff.mjs schema|scan|claim|set|reconcile`
@@ -299,11 +299,11 @@ Use plugin helper scripts for generic media mechanics and existing repository to
   - Dry-runs official RT/Metacritic search candidate discovery from the page title/year when IDs and direct critic URLs are missing. `--discover-search` also works when the page has an IMDb ID: the tool still passes title/year so official search can cover missing Wikidata external IDs. The report's `searchDiscovery` block gives candidate official page URLs only; it does not write Notion score fields. After identity/scope confirmation, rerun with `--rotten-url <confirmed-url>` or `--metacritic-url <confirmed-url>`.
 - `node tools/notion-critic-rating-enrichment.mjs --page-id <page> --url-hints <search-result-html-or-text> --search-only`
   - Dry-runs generic official URL hint extraction for a Notion page. Use this with saved search result/browser text when direct RT/Metacritic discovery fails. The report's `urlHints` block gives candidate official page URLs only; apply remains blocked until a confirmed official page or trusted structured evidence yields a parsed score.
-- `npx tsx apps/api/src/notion-metadata-maintenance.ts --page-id <page> --pages --limit 1 --report <json>`
+- `pnpm exec tsx apps/api/src/notion-metadata-maintenance.ts --page-id <page> --pages --limit 1 --report <json>`
   - Initialize/repair identity fields such as `WW Work ID`, parsed external IDs, schema, match/status/source/confidence, and title-derived fields. Use `--apply` only after dry-run. It promotes `Metadata Status` to `verified` only after core identity, descriptive, poster, and AI advisory fields are present and issue fields are empty. Optional absent values such as TMDb, critic ratings, box office, regional titles, unmapped genres, and manual age overrides do not permanently force `partial`.
-- `npx tsx apps/api/src/notion-omdb-enrichment.ts --page-id <page> --limit 1 --max-updates 1 --report <json>`
-  - OMDb enrichment path for Notion metadata: ratings, `分级`, Metascore, Rotten Tomatoes, box office fields, and English structured metadata. Respect quota and environment requirements. Use direct `npx tsx` form when passing flags; root npm forwarding may treat flags as npm config.
-- `npx tsx apps/api/src/notion-family-age-enrichment.ts --page-id <page> --limit 1 --max-updates 1 [--content-evidence <exact-page evidence>] --report <json>`
+- `pnpm exec tsx apps/api/src/notion-omdb-enrichment.ts --page-id <page> --limit 1 --max-updates 1 --report <json>`
+  - OMDb enrichment path for Notion metadata: ratings, `分级`, Metascore, Rotten Tomatoes, box office fields, and English structured metadata. Respect quota and environment requirements. Use direct `pnpm exec tsx` form when passing flags so package-manager forwarding does not intercept script arguments.
+- `pnpm exec tsx apps/api/src/notion-family-age-enrichment.ts --page-id <page> --limit 1 --max-updates 1 [--content-evidence <exact-page evidence>] --report <json>`
   - AI advisory enrichment for `AI建议最低年龄`, `AI年龄建议置信度`, `内容风险标签`, and `AI年龄建议理由`. Run after sourced metadata exists. Use `--apply` only after preview; pass the preview report again as `--plan <json>` when applying so the model is not called a second time and the applied result is identical to the reviewed preview.
   - `--content-evidence` is restricted to one explicit `--page-id` run. Supply concise evidence from exact, attributable pages such as an official classification reason or the exact IMDb parents guide; include source URLs in the operator report. The prompt receives current and release dates, must not call an already released work unreleased, and must summarize English evidence in Chinese rather than copying it.
   - After stronger metadata is added, rerun one exact page with `--page-id <page> --refresh`; broad refresh is rejected. A successful refresh may clear only the tool's own resolved `AI 年龄建议待复核` issue and never touches `Human Issue` or unrelated AI findings.

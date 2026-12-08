@@ -20,14 +20,14 @@ the Azure site keeps its existing credit rules.
 From the repository root:
 
 ```powershell
-npm run home:build
-npm run home:start
+pnpm run home:build
+pnpm run home:start
 ```
 
 Or build and start in one foreground command:
 
 ```powershell
-npm run home:serve
+pnpm run home:serve
 ```
 
 Local checks:
@@ -200,13 +200,13 @@ fewer than 500 entries, it performs a full rebuild first.
 Run an incremental sync manually with:
 
 ```powershell
-npm run home:sync-index
+pnpm run home:sync-index
 ```
 
 Run a complete Notion rebuild after a large catalog or schema change with:
 
 ```powershell
-npm run home:sync-index -- full
+pnpm run home:sync-index -- full
 ```
 
 Normal browse and search read the local index immediately. Synchronization

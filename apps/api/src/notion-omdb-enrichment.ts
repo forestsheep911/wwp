@@ -564,7 +564,7 @@ function planUpdates(
 
 async function main() {
   if (process.argv.includes("--help") || process.argv.includes("-h")) {
-    console.log("Usage: npx tsx apps/api/src/notion-omdb-enrichment.ts [--page-id <id>] [--limit 25] [--max-updates 5] [--delay-ms 250] [--report <json>] [--apply]");
+    console.log("Usage: pnpm exec tsx apps/api/src/notion-omdb-enrichment.ts [--page-id <id>] [--limit 25] [--max-updates 5] [--delay-ms 250] [--report <json>] [--apply]");
     return;
   }
   const options = parseArgs();

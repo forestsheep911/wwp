@@ -73,7 +73,7 @@ function printHelp() {
   console.log(`Usage:
   node tools/notion-series-structure-audit.mjs --manifest .local-data/notion-media-assets-batch-round22.json --limit 20 --report .local-data/series-audit.json
   node tools/notion-series-structure-audit.mjs --manifest .local-data/notion-media-assets-batch-round22.json --skip-targets 20 --limit 20 --report .local-data/series-audit-next.json
-  npm run notion:series-audit -- .local-data/notion-media-assets-batch-round22.json .local-data/series-audit.json
+  pnpm run notion:series-audit -- .local-data/notion-media-assets-batch-round22.json .local-data/series-audit.json
   node tools/notion-series-structure-audit.mjs --page-id <notion-page-id> --report .local-data/series-audit.json
   node tools/notion-series-structure-audit.mjs --page-id <notion-page-id> --episode-from 3 --episode-to 10 --report .local-data/series-audit-e03-e10.json
 

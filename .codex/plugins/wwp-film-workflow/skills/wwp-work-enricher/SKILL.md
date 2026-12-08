@@ -21,7 +21,7 @@ completion are different outcomes. Missing optional enrichment never retracts
 an already verified playable release.
 
 Save each bounded batch as `{ "works": [...] }`, then run
-`npx tsx tools/work-enrichment-audit.ts --input <batch.json> --json`. Its report
+`pnpm exec tsx tools/work-enrichment-audit.ts --input <batch.json> --json`. Its report
 must retain every blocked work's exact missing fields and next action, plus a
 separate list of human-confirmation reasons. “No ready work” is not a complete
 report while either list is non-empty.

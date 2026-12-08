@@ -49,7 +49,7 @@ function parseArgs() {
 function printHelp() {
   console.log(`Usage:
   node tools/notion-media-assets-leftovers-report.mjs --manifest .local-data/notion-media-assets-batch-round22.json --markdown .local-data/notion-media-assets-leftovers.md
-  npm run notion:asset-leftovers -- .local-data/notion-media-assets-batch-round22.json .local-data/notion-media-assets-leftovers.json .local-data/notion-media-assets-leftovers.md
+  pnpm run notion:asset-leftovers -- .local-data/notion-media-assets-batch-round22.json .local-data/notion-media-assets-leftovers.json .local-data/notion-media-assets-leftovers.md
 
 This is local-only. It summarizes a generated Media Assets batch manifest after
 the broad migration path has run out of safe candidates. It reads historical

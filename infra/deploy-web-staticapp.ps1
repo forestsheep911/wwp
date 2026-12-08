@@ -93,7 +93,7 @@ try {
 
     Push-Location $repoRoot
     try {
-        npm run build --workspace @wwpdw/web
+        pnpm --filter @wwpdw/web run build
         if ($LASTEXITCODE -ne 0) {
             throw "Web build failed."
         }
@@ -149,7 +149,7 @@ if (-not $deploymentToken) {
     throw "Could not read Static Web App deployment token."
 }
 
-npx -y @azure/static-web-apps-cli deploy `
+pnpm dlx @azure/static-web-apps-cli deploy `
     (Join-Path $repoRoot "apps\web\dist") `
     --api-location (Join-Path $repoRoot "api") `
     --api-language node `

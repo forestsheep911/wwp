@@ -30,12 +30,12 @@ Configuration is loaded from Azure App Configuration and Key Vault; no `.env`
 file is required. Start with [cloud configuration and machine handoff](docs/cloud-configuration.md).
 
 ```powershell
-npm install
+pnpm install
 az login
-npm run config:check
-npm run dev:api
-npm run dev:worker
-npm run dev:web
+pnpm run config:check
+pnpm run dev:api
+pnpm run dev:worker
+pnpm run dev:web
 ```
 
 The local default cache backend is `CACHE_BACKEND=local`, backed by `.local-data/cache-state.json`.
@@ -131,8 +131,8 @@ The cleanup job removes idle-expired cache assets on a daily schedule. Member pa
 ## Verification
 
 ```powershell
-npm run typecheck
-npm run build
+pnpm run typecheck
+pnpm run build
 ```
 
 ## License

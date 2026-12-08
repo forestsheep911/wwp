@@ -84,8 +84,8 @@ Hand-rolled components are still fine for static cards, grids, and domain-specif
 For future changes touching these boundaries, run:
 
 ```powershell
-npm run typecheck
-npm run build
+pnpm run typecheck
+pnpm run build
 ```
 
 For UI changes, start the local site and capture at least desktop and mobile screenshots of the changed surface before deployment.

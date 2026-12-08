@@ -23,7 +23,7 @@ const localOrigins = [
 ].filter(Boolean);
 
 if (!existsSync(path.join(webDistDirectory, "index.html"))) {
-  throw new Error(`Home web build was not found at ${webDistDirectory}. Run "npm run home:build" first.`);
+  throw new Error(`Home web build was not found at ${webDistDirectory}. Run "pnpm run home:build" first.`);
 }
 
 process.env.API_PORT = port;

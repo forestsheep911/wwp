@@ -4,7 +4,7 @@ function Get-CloudConfigValue {
     if ($null -eq $script:WwpCloudConfig) {
         $loader = Join-Path $PSScriptRoot "../tools/cloud-config.mjs"
         $json = & node $loader export
-        if ($LASTEXITCODE -ne 0) { throw "Cloud configuration load failed. Run az login and npm run config:check." }
+        if ($LASTEXITCODE -ne 0) { throw "Cloud configuration load failed. Run az login and pnpm run config:check." }
         $script:WwpCloudConfig = $json | ConvertFrom-Json
     }
     foreach ($name in $Names) {
