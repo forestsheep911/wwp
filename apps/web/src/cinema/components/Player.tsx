@@ -322,6 +322,7 @@ export interface PlayerEpisodeItem {
 
 export function Player({
   playback,
+  freePlayback = false,
   orientation,
   initialSeekSeconds,
   playlist,
@@ -333,6 +334,7 @@ export function Player({
   onRenewPlayback
 }: {
   playback: PlaybackResponse;
+  freePlayback?: boolean;
   orientation?: "portrait" | "landscape";
   initialSeekSeconds?: number;
   playlist?: PlayerEpisodeItem[];
@@ -420,6 +422,7 @@ export function Player({
           <div className="min-w-0">
             <p className="text-xs font-semibold text-emerald-300">
               {copy.player.nowPlaying}
+              {freePlayback ? " · 免费直连" : ""}
               {currentEpisode?.episodeNumber !== undefined ? ` · 第 ${currentEpisode.episodeNumber} 集` : ""}
             </p>
             <h1 className="mt-1 line-clamp-3 text-xl font-semibold text-slate-50 sm:text-2xl">{playback.title}</h1>

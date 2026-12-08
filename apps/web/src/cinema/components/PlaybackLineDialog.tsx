@@ -1,4 +1,4 @@
-import { CheckCircle2, Download, ExternalLink, Globe2, Loader2, MapPin, Play } from "lucide-react";
+import { CheckCircle2, Download, Globe2, Loader2, MapPin, Play } from "lucide-react";
 import type { CacheAssetLookupResponse, PlaybackLine } from "@wwpdw/shared";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
@@ -100,10 +100,10 @@ export function PlaybackLineDialog({
             <span className="grid min-w-0 gap-1">
               <span className="flex flex-wrap items-center justify-between gap-2">
                 <strong className="text-base font-semibold text-slate-100">免费在线播放</strong>
-                <ExternalLink className="h-4 w-4 text-emerald-300" aria-hidden="true" />
+                <Badge variant="muted">免费</Badge>
               </span>
               <span className="text-xs text-slate-400">
-                {choice?.openingFreePlayback ? "正在获取播放地址…" : choice?.canFreePlay ? "通过 Notion 在新标签页打开" : "此规格暂无 Notion 播放地址"}
+                {choice?.openingFreePlayback ? "正在获取播放地址…" : choice?.canFreePlay ? "使用站内播放器直连 Notion 播放" : "此规格暂无 Notion 播放地址"}
               </span>
             </span>
           </button>

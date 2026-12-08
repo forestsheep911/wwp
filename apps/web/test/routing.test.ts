@@ -34,7 +34,7 @@ test("home is the default and old browse links resolve to categories", () => {
   assert.equal(serialize("/home"), "/");
 });
 test("watch links preserve an explicitly selected line across authentication and canonicalization", () => {
- for (const line of ["domestic", "international"] as const) {
+ for (const line of ["domestic", "international", "free"] as const) {
   const route = parse(`/?play=notion-video-1&line=${line}`);
   assert.equal(route.playerAssetKey, "notion-video-1");
   assert.equal(route.playerLine, line);

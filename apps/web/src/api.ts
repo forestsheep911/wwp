@@ -546,12 +546,13 @@ export function ensureCache(result: SearchResult, line?: PlaybackLine) {
   });
 }
 
-export function getDirectDownload(result: SearchResult) {
+export function getDirectDownload(target: SearchResult | { assetKey: string; result?: SearchResult }) {
+  const result = "sourceUrl" in target ? target : target.result;
   return request<DirectDownloadResponse>(apiUrl("/api/direct-download"), {
     method: "POST",
     body: JSON.stringify({
-      assetKey: result.assetKey,
-      result
+      assetKey: target.assetKey,
+      ...(result ? { result } : {})
     })
   });
 }

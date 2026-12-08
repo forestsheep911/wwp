@@ -136,7 +136,8 @@ import {
   routeFromLocation,
   routeUrl,
   sameRoute,
-  type CinemaRoute
+  type CinemaRoute,
+  type RoutePlaybackLine
 } from "./cinema/routing";
 import {
   favoriteStorageKey,
@@ -215,6 +216,14 @@ type PlaybackLineDialogState = PlaybackLineChoice & {
   after?: "historyRecache";
   options?: { syncHistory?: boolean; target?: "newTab" | "currentTab" };
 };
+
+type ActivePlayback = PlaybackResponse & {
+  freePlayback?: {
+    result?: SearchResult;
+  };
+};
+
+const freePlaybackExpiresFallbackMs = 55 * 60 * 1000;
 
 const StatisticsDashboard = lazy(() => import("./cinema/components/StatisticsDashboard").then((module) => ({
   default: module.StatisticsDashboard
@@ -318,7 +327,7 @@ function CinemaApp() {
   const [job, setJob] = useState<CacheJob | undefined>();
   const [asset, setAsset] = useState<CacheAsset | undefined>();
   const [trackedItems, setTrackedItems] = useState<TrackedCacheItem[]>([]);
-  const [playback, setPlayback] = useState<PlaybackResponse | undefined>();
+  const [playback, setPlayback] = useState<ActivePlayback | undefined>();
   const playbackOwnershipRef = useRef(createPlaybackOwnership(async id => { await releasePlaybackAdmission(id); }));
   const playbackRenewRequestRef = useRef(0);
   const creditActionRequestRef = useRef(0);
@@ -326,7 +335,6 @@ function CinemaApp() {
   const signOutBusyRef = useRef(false);
   const playbackLineRequestRef = useRef(0);
   const downloadWindowsRef = useRef(new Set<Window>());
-  const freePlaybackWindowRef = useRef<Window | undefined>(undefined);
   const [playbackOpening, setPlaybackOpening] = useState(Boolean(initialRoute.playerAssetKey));
   const [playbackQueue, setPlaybackQueue] = useState<{
     admission: PlaybackAdmissionResponse;
@@ -733,7 +741,7 @@ function CinemaApp() {
       personId,
       detailAssetKey,
       playerAssetKey: playback?.assetKey,
-      playerLine: playback?.line,
+      playerLine: playback?.freePlayback ? "free" : playback?.line,
       ...overrides
     };
   }
@@ -1411,8 +1419,6 @@ function CinemaApp() {
 
   function closePlaybackLineDialog() {
     playbackLineRequestRef.current += 1;
-    freePlaybackWindowRef.current?.close();
-    freePlaybackWindowRef.current = undefined;
     setPlaybackLineChoice(undefined);
   }
 
@@ -1498,40 +1504,91 @@ function CinemaApp() {
       : current);
   }
 
+  function buildFreePlayback(
+    response: { assetKey: string; title: string; downloadUrl: string; expiresAt?: string },
+    result?: SearchResult,
+    title?: string
+  ): ActivePlayback {
+    return {
+      assetKey: response.assetKey,
+      title: title || result?.title || response.title,
+      playbackUrl: directPlaybackUrl(response.downloadUrl),
+      expiresAt: response.expiresAt ?? new Date(Date.now() + freePlaybackExpiresFallbackMs).toISOString(),
+      videoCodec: variantVideoCodec(result, response.assetKey),
+      freePlayback: { result }
+    };
+  }
+
+  async function enterFreePlayback(
+    assetKey: string,
+    result?: SearchResult,
+    options: { syncHistory?: boolean; title?: string } = {}
+  ) {
+    const owner = playbackOwnershipRef.current;
+    const token = owner.begin({ assetKey, line: "free" });
+    playbackRenewRequestRef.current += 1;
+    setPlayback(undefined);
+    setPlaybackQueue(undefined);
+    setPlaybackOpening(true);
+    try {
+      const response = await getDirectDownload(result ? result : { assetKey });
+      if (!owner.isCurrent(token)) return;
+      if (!isNotionPlaybackUrl(response.downloadUrl)) {
+        throw new Error("此规格暂时没有可播放的 Notion 地址。");
+      }
+      const nextPlayback = buildFreePlayback(response, result, options.title);
+      setPlaybackInitialSeekSeconds(pendingSeekSecondsRef.current);
+      pendingSeekSecondsRef.current = undefined;
+      setPlayback(nextPlayback);
+      setPlaybackOpening(false);
+      rememberPlayback(nextPlayback, result);
+      if (options.syncHistory !== false) {
+        writeRoute(routeForCurrentView({
+          playerAssetKey: nextPlayback.assetKey,
+          playerLine: "free"
+        }), "push");
+      }
+    } catch (playbackError) {
+      if (!owner.isCurrent(token)) return;
+      resetPlayback(false);
+      handleRequestError(playbackError, "暂时无法获取 Notion 播放地址。");
+    }
+  }
+
   async function openFreePlayback() {
     const choice = playbackLineChoice;
-    if (!choice?.canFreePlay || !choice.result || freePlaybackWindowRef.current) return;
-
-    const playbackWindow = window.open("about:blank", "_blank");
-    if (!playbackWindow) {
-      setPlaybackLineChoice({ ...choice, error: "浏览器拦截了新标签页，请允许弹出窗口后再试。" });
-      return;
-    }
+    if (!choice?.canFreePlay || !choice.result || choice.openingFreePlayback) return;
 
     const requestId = playbackLineRequestRef.current;
     const epoch = accountRequestEpochRef.current;
     const isCurrent = () => requestId === playbackLineRequestRef.current
       && epoch === accountRequestEpochRef.current;
-    playbackWindow.opener = null;
-    freePlaybackWindowRef.current = playbackWindow;
-    downloadWindowsRef.current.add(playbackWindow);
     setPlaybackLineChoice({ ...choice, openingFreePlayback: true, error: undefined });
 
     try {
       const response = await getDirectDownload(choice.result);
-      if (!isCurrent()) {
-        playbackWindow.close();
-        return;
-      }
+      if (!isCurrent()) return;
       if (!isNotionPlaybackUrl(response.downloadUrl)) {
         throw new Error("此规格暂时没有可播放的 Notion 地址。");
       }
-      if (playbackWindow.closed) throw new Error("播放标签页已关闭，请再试一次。");
-      playbackWindow.location.replace(directPlaybackUrl(response.downloadUrl));
+      playbackOwnershipRef.current.begin({ assetKey: response.assetKey, line: "free" });
+      playbackRenewRequestRef.current += 1;
+      const nextPlayback = buildFreePlayback(response, choice.result, choice.title);
       setPlaybackLineChoice(undefined);
       playbackLineRequestRef.current += 1;
+      setPlaybackQueue(undefined);
+      setPlaybackOpening(false);
+      setPlaybackInitialSeekSeconds(pendingSeekSecondsRef.current);
+      pendingSeekSecondsRef.current = undefined;
+      setPlayback(nextPlayback);
+      rememberPlayback(nextPlayback, choice.result);
+      if (choice.options?.syncHistory !== false) {
+        writeRoute(routeForCurrentView({
+          playerAssetKey: nextPlayback.assetKey,
+          playerLine: "free"
+        }), "push");
+      }
     } catch (playbackError) {
-      playbackWindow.close();
       if (!isCurrent()) return;
       if (isUnauthorizedError(playbackError)) {
         closePlaybackLineDialog();
@@ -1543,9 +1600,6 @@ function CinemaApp() {
         openingFreePlayback: false,
         error: errorMessage(playbackError, "暂时无法获取 Notion 播放地址。")
       });
-    } finally {
-      if (freePlaybackWindowRef.current === playbackWindow) freePlaybackWindowRef.current = undefined;
-      downloadWindowsRef.current.delete(playbackWindow);
     }
   }
 
@@ -1852,12 +1906,39 @@ function CinemaApp() {
     }
   }
 
-  async function renewCurrentPlayback(assetKey: string, line = playback?.line ?? preferredPlaybackLine) {
+  async function renewCurrentPlayback(
+    assetKey: string,
+    line: RoutePlaybackLine = playback?.freePlayback ? "free" : (playback?.line ?? preferredPlaybackLine)
+  ) {
     const owner = playbackOwnershipRef.current;
     const token = owner.current();
     if (!token || token.assetKey !== assetKey || token.line !== line) return undefined;
     const requestId = ++playbackRenewRequestRef.current;
     const isCurrent = () => owner.isCurrent(token) && requestId === playbackRenewRequestRef.current;
+    if (line === "free") {
+      try {
+        const freeResult = playback?.assetKey === assetKey ? playback.freePlayback?.result : undefined;
+        const response = await getDirectDownload(freeResult ? freeResult : { assetKey });
+        if (!isCurrent()) return undefined;
+        if (!isNotionPlaybackUrl(response.downloadUrl)) return undefined;
+        const renewed = buildFreePlayback(
+          response,
+          freeResult,
+          playback?.assetKey === assetKey ? playback.title : undefined
+        );
+        setPlayback((currentPlayback) => (
+          currentPlayback?.assetKey === assetKey && currentPlayback.freePlayback
+            ? { ...renewed, title: currentPlayback.title, videoCodec: currentPlayback.videoCodec }
+            : currentPlayback
+        ));
+        rememberPlayback(renewed, freeResult);
+        return renewed;
+      } catch (renewError) {
+        if (!isCurrent()) return undefined;
+        handleRequestError(renewError, "暂时无法刷新 Notion 播放地址。");
+        return undefined;
+      }
+    }
     try {
       const preview = await previewCreditAction({
         kind: "playback",
@@ -3569,7 +3650,9 @@ function CinemaApp() {
     if (initialPermittedRoute.playerAssetKey) {
       // A new player tab must resume the explicit selection from its URL.
       // A bare watch link still asks for a line in this tab.
-      if (initialPermittedRoute.playerLine) {
+      if (initialPermittedRoute.playerLine === "free") {
+        void enterFreePlayback(initialPermittedRoute.playerAssetKey, undefined, { syncHistory: false });
+      } else if (initialPermittedRoute.playerLine) {
         void openPlayer(initialPermittedRoute.playerAssetKey, undefined, {
           target: "currentTab",
           syncHistory: false,
@@ -3643,8 +3726,11 @@ function CinemaApp() {
         void refreshHistoryAssetStatus();
       }
 
-      if (nextRoute.playerAssetKey && (nextRoute.playerAssetKey !== playback?.assetKey || nextRoute.playerLine !== playback?.line)) {
-        if (nextRoute.playerLine) {
+      const currentPlaybackLine: RoutePlaybackLine | undefined = playback?.freePlayback ? "free" : playback?.line;
+      if (nextRoute.playerAssetKey && (nextRoute.playerAssetKey !== playback?.assetKey || nextRoute.playerLine !== currentPlaybackLine)) {
+        if (nextRoute.playerLine === "free") {
+          void enterFreePlayback(nextRoute.playerAssetKey, undefined, { syncHistory: false });
+        } else if (nextRoute.playerLine) {
           void openPlayer(nextRoute.playerAssetKey, undefined, {
             target: "currentTab",
             syncHistory: false,
@@ -3659,7 +3745,7 @@ function CinemaApp() {
 
     window.addEventListener("popstate", applyRouteFromHistory);
     return () => window.removeEventListener("popstate", applyRouteFromHistory);
-  }, [role, adminUnlocked, history.length, playback?.assetKey, playback?.line]);
+  }, [role, adminUnlocked, history.length, playback?.assetKey, playback?.freePlayback, playback?.line]);
 
   useEffect(() => {
     if (activeTab === "admin" && adminUnlocked) {
@@ -3993,6 +4079,16 @@ function CinemaApp() {
     const targetVariant = activePlaybackWork.variants?.find((variant) => variant.assetKey === episode.assetKey);
     if (!targetVariant) return;
     pendingSeekSecondsRef.current = episode.startSeconds;
+    if (playback?.freePlayback) {
+      const target = variantToCacheTarget(activePlaybackWork, targetVariant);
+      if (isNotionPlaybackUrl(target.sourceUrl)) {
+        void enterFreePlayback(episode.assetKey, target, {
+          syncHistory: true,
+          title: `${activePlaybackWork.title} / ${variantSpecText(activePlaybackWork.title, targetVariant)}`
+        });
+        return;
+      }
+    }
     const line = playback?.line ?? preferredPlaybackLine;
     const isReadyOnLine = targetVariant.cache?.status === "ready"
       || trackedByAssetKey.get(episode.assetKey)?.asset?.status === "ready";
@@ -4034,6 +4130,7 @@ function CinemaApp() {
       <>
         <Player
           playback={playback}
+          freePlayback={Boolean(playback.freePlayback)}
           orientation={activePlaybackWork?.metadata?.aspectOrientation}
           initialSeekSeconds={playbackInitialSeekSeconds}
           playlist={activePlayerPlaylist}
@@ -4042,7 +4139,10 @@ function CinemaApp() {
           onSelectEpisode={handleSelectPlayerEpisode}
           onClose={closePlayer}
           onPlaybackEnded={handlePlayerPlaybackEnded}
-          onRenewPlayback={() => renewCurrentPlayback(playback.assetKey, playback.line ?? preferredPlaybackLine)}
+          onRenewPlayback={() => renewCurrentPlayback(
+            playback.assetKey,
+            playback.freePlayback ? "free" : (playback.line ?? preferredPlaybackLine)
+          )}
         />
         {creditConfirmDialog}
         {searchSurface}

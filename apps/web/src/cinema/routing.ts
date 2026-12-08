@@ -2,6 +2,8 @@ import { entityPath, resolveIdentity, websitePeopleAvailable } from "./public-id
 import type { PlaybackLine } from "@wwpdw/shared";
 import type { AppTab, BrowseChannel, BrowseViewId } from "./types";
 
+export type RoutePlaybackLine = PlaybackLine | "free";
+
 export interface CinemaRoute {
   page?: "list" | "work" | "person" | "graph" | "search" | "watch" | "thread" | "notFound";
   graph?: boolean;
@@ -16,7 +18,7 @@ export interface CinemaRoute {
   personId?: string;
   detailAssetKey?: string;
   playerAssetKey?: string;
-  playerLine?: PlaybackLine;
+  playerLine?: RoutePlaybackLine;
 }
 
 interface CinemaHistoryState {
@@ -125,7 +127,7 @@ export function routeFromUrl(url: URL): CinemaRoute {
     personId: peopleEnabled && personKey ? resolveIdentity("person", personKey)?.key ?? personKey : undefined,
     detailAssetKey: workKey ? resolveIdentity("work", workKey)?.key ?? workKey : undefined,
     playerAssetKey: videoKey ? resolveIdentity("video", videoKey)?.key ?? videoKey : undefined,
-    playerLine: videoKey && ["domestic", "international"].includes(params.get("line") ?? "") ? params.get("line") as PlaybackLine : undefined,
+    playerLine: videoKey && ["domestic", "international", "free"].includes(params.get("line") ?? "") ? params.get("line") as RoutePlaybackLine : undefined,
     params: Object.fromEntries([...params.entries()].filter(([key]) => ["kind", "decade", "rating", "genres", "availability", "seed", "depth", "limit", "branches"].includes(key))) };
 }
 export function historyStateRoute(state: unknown): CinemaRoute | undefined {

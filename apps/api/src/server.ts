@@ -2651,9 +2651,12 @@ async function handleDirectDownload(
 ) {
   const startedAt = Date.now();
   const body = await readBody<DirectDownloadRequest>(request);
-  const candidate = body.result?.assetKey === body.assetKey
+  let candidate = body.result?.assetKey === body.assetKey
     ? body.result
     : recentResults.get(body.assetKey);
+  if (!candidate && body.assetKey) {
+    candidate = findSearchResultByAssetKey(await searchIndex.search(body.assetKey, 8), body.assetKey);
+  }
 
   if (!candidate) {
     logWarn("api.direct_download.asset_not_found", {

@@ -35,3 +35,15 @@ test("domestic playback does not require a service worker before opening", () =>
   assert.ok(executeOpenPlayer);
   assert.doesNotMatch(executeOpenPlayer, /ensureOssPlaybackServiceWorker/);
 });
+
+test("free Notion playback plays inside the built-in player instead of navigating a tab to a raw media URL", () => {
+  const openFreePlayback = appSource.match(
+    /async function openFreePlayback\([\s\S]*?\n  async function choosePlaybackLine/,
+  )?.[0];
+
+  assert.ok(openFreePlayback);
+  assert.doesNotMatch(openFreePlayback, /window\.open\(/);
+  assert.doesNotMatch(openFreePlayback, /\.location\.replace\(/);
+  assert.match(openFreePlayback, /setPlayback\(nextPlayback\)/);
+  assert.match(openFreePlayback, /playerLine:\s*"free"/);
+});

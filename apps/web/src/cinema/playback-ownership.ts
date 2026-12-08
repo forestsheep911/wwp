@@ -1,9 +1,11 @@
 import type { PlaybackLine } from "@wwpdw/shared";
 
+export type PlaybackOwnershipLine = PlaybackLine | "free";
+
 export interface PlaybackOwnershipToken {
   readonly id: number;
   readonly assetKey: string;
-  readonly line: PlaybackLine;
+  readonly line: PlaybackOwnershipLine;
 }
 
 export function createPlaybackOwnership(releaseTicket: (id: string) => Promise<void> | void) {
@@ -31,7 +33,7 @@ export function createPlaybackOwnership(releaseTicket: (id: string) => Promise<v
     if (previous?.ticketId) release(previous.token, previous.ticketId);
   }
 
-  function begin(input: { assetKey: string; line: PlaybackLine }): PlaybackOwnershipToken {
+  function begin(input: { assetKey: string; line: PlaybackOwnershipLine }): PlaybackOwnershipToken {
     invalidate();
     const token = Object.freeze({ id: ++sequence, assetKey: input.assetKey, line: input.line });
     active = { token };
