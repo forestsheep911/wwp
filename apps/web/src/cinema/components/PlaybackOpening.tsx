@@ -14,11 +14,10 @@ export function PlaybackOpening({ restoringSession = false, onCancel }: {
         </div>
         <div className="grid gap-4" role="status" aria-live="polite">
           <LoaderCircle className="h-8 w-8 animate-spin text-emerald-300 motion-reduce:animate-none" aria-hidden="true" />
-          <h2 className="text-xl font-semibold text-slate-100">{restoringSession ? "正在恢复登录状态" : "正在确认播放席位"}</h2>
-          <p className="text-sm leading-6 text-slate-400">完成后将自动进入播放器。你也可以取消本次打开，返回继续浏览。</p>
+          <h2 className="text-xl font-semibold text-slate-100">{restoringSession ? "正在恢复登录状态" : "正在获取播放地址"}</h2>
+          <p className="text-sm leading-6 text-slate-400">完成后会在本站播放器中打开。你也可以取消本次打开，返回继续浏览。</p>
         </div>
         {onCancel ? <Button className="min-h-11 w-full" variant="outline" onClick={onCancel}>取消并返回</Button> : null}
-        <p className="text-xs leading-5 text-slate-400">取消本次打开不会删除已准备的影片。</p>
       </section>
     </main>
   );

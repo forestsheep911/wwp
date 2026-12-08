@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Database, Loader2, Play, RefreshCw, Route } from "lucide-react";
+import { Database, Loader2, Play, RefreshCw } from "lucide-react";
 import type { CacheAsset, CreditPolicyResponse, SearchResult } from "@wwpdw/shared";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
@@ -170,12 +170,12 @@ function PreparingList({
             </div>
             {job.status !== "failed" ? <Progress value={job.progress} indeterminate={jobProgressIndeterminate(job)} /> : null}
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="font-semibold text-slate-200">{job.status !== "failed" ? jobProgressLabel(job) : "需要重新选择线路"}</span>
+              <span className="font-semibold text-slate-200">{job.status !== "failed" ? jobProgressLabel(job) : "可以直接播放"}</span>
               <span className="text-slate-500">{formatDateTime(job.lastRequestedAt ?? job.createdAt)}</span>
             </div>
             {job.error ? <p className="text-xs font-semibold text-rose-300">{cacheErrorLabel(job.error)}</p> : null}
             {asset?.media ? <details className="text-sm text-slate-400"><summary className="min-h-11 cursor-pointer py-3">查看媒体诊断</summary><MediaDiagnosticsView media={asset.media} /></details> : null}
-            {job.status === "failed" ? <Button className="justify-self-start" variant="outline" onClick={() => onOpenPlayer(job.assetKey, result)}>重新选择线路</Button> : null}
+            {job.status === "failed" ? <Button className="justify-self-start" variant="outline" onClick={() => onOpenPlayer(job.assetKey, result)}>直接播放</Button> : null}
             {asset?.status === "ready" ? (
               <Button className="w-full sm:w-auto" type="button" size="sm" onClick={() => onOpenPlayer(asset.assetKey, result)}>
                 <Play className="h-4 w-4" />
@@ -224,8 +224,8 @@ function ReadyAssetList({
               </div>
             </div>
             <Button className="w-full shrink-0 sm:w-auto" type="button" onClick={() => onOpen(asset.assetKey)}>
-              <Route className="h-4 w-4" />
-              选择线路播放
+              <Play className="h-4 w-4" />
+              播放
             </Button>
           </CardContent>
         </Card>

@@ -1,4 +1,4 @@
-import { CheckCircle2, Database, Film, Loader2, RefreshCw, Route } from "lucide-react";
+import { CheckCircle2, Database, Film, Loader2, Play, RefreshCw } from "lucide-react";
 import type { CacheAsset, CreditPolicyResponse } from "@wwpdw/shared";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
@@ -52,7 +52,7 @@ export function CachedShelf({
             <div className="min-w-0">
               <h2 className="text-lg font-black text-slate-50">已准备片库</h2>
               <p className="mt-1 text-sm leading-6 text-slate-400">
-                所有已准备内容都在这里。开始播放时，再按当前网络选择线路。
+                这些是以前转到播放线路上的文件。现在点播放会在本站播放器里直接打开片源。
               </p>
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <Badge variant="default">
@@ -85,10 +85,10 @@ export function CachedShelf({
                 <PreparedLineBadges asset={asset} />
               </div>
               <div className="flex flex-col gap-2 border-t border-slate-800 pt-3 sm:flex-row sm:items-center sm:justify-between">
-                <span className="text-xs font-semibold text-slate-500">选择线路后确认播放花费</span>
+                <span className="text-xs font-semibold text-slate-500">在本站播放器中打开</span>
                 <Button className="w-full shrink-0 sm:w-auto" type="button" onClick={() => onOpen(asset)}>
-                  <Route className="h-4 w-4" />
-                  选择线路播放
+                  <Play className="h-4 w-4" />
+                  播放
                 </Button>
               </div>
             </CardContent>

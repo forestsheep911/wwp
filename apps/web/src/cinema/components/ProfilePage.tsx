@@ -93,7 +93,7 @@ export function ProfilePage({
 
       <ProfileSection title="我的片库">
         <ProfileAction icon={<Library />} label="我的片单" detail="喜欢、想看和已经看过的影片" href="/favorites" onClick={onOpenFavorites} />
-        <ProfileAction icon={<Clock3 />} label="播放历史" detail="接着看或重新准备" href="/history" onClick={onOpenHistory} />
+        <ProfileAction icon={<Clock3 />} label="播放历史" detail="接着看" href="/history" onClick={onOpenHistory} />
         <ProfileAction icon={<Database />} label="已准备影片" detail="当前可以直接播放的资源" href="/cached" onClick={onOpenCached} />
       </ProfileSection>
 

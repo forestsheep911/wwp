@@ -40,6 +40,11 @@ async function scenario(name, run, { billingEnabled = false, blockPopup = false 
     else if (path.includes("/playback-admission/")) body = {
       assetKey, title, status: "admitted", capacity: { enabled: false, active: 0, maximum: 1, queued: 0 }
     };
+    else if (path.endsWith("/direct-download")) body = {
+      assetKey, title,
+      downloadUrl: "https://file.notion.so/movie.mp4",
+      expiresAt: "2099-01-01T00:00:00.000Z"
+    };
     else if (path.includes("/playback/")) body = {
       assetKey, title, line: url.searchParams.get("line"), playbackUrl: "mock://playback-test",
       expiresAt: "2099-01-01T00:00:00Z"
@@ -62,59 +67,31 @@ async function scenario(name, run, { billingEnabled = false, blockPopup = false 
   }
 }
 
-async function expectPlayer(page, calls, line) {
+async function expectDirectPlayer(page, calls) {
   await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
-  await expect(page.getByRole("dialog", { name: "选择使用方式" })).toHaveCount(0);
-  assert.deepEqual(calls.filter(({ path }) => path.includes("/playback-admission/")).map((call) => call.line), [line]);
-  assert.deepEqual(calls.filter(({ path }) => path.includes("/playback/")).map((call) => call.line), [line]);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  assert.equal(calls.filter(({ path }) => path.includes("/playback-admission/")).length, 0);
+  assert.equal(calls.filter(({ path }) => path.endsWith("/direct-download")).length > 0, true);
+  await page.waitForURL("**/watch/v_test?line=free");
 }
 
 try {
-  for (const line of ["domestic", "international"]) {
-    await scenario(`selected ${line} line survives new-tab login restoration`, async ({ context, page, calls }) => {
-      await page.goto(`${origin}/cached`);
-      await page.getByRole("button", { name: "选择线路播放", exact: true }).click();
-      const popup = context.waitForEvent("page");
-      await page.getByRole("button", { name: line === "domestic" ? /国内线路/ : /国际线路/ }).click();
-      const player = await popup;
-      await player.waitForURL(`**/watch/v_test?line=${line}`);
-      await expectPlayer(player, calls, line);
-      assert.equal(context.pages().length, 2);
-      await player.reload();
-      await expect(player.getByRole("heading", { name: title, exact: true })).toBeVisible();
-      assert.deepEqual(calls.filter(({ path }) => path.includes("/playback-admission/")).map((call) => call.line), [line, line]);
-      assert.deepEqual(calls.filter(({ path }) => path.includes("/playback/")).map((call) => call.line), [line, line]);
-      assert.equal(context.pages().length, 2);
-    });
-  }
-  await scenario("watch link without a line selects and plays in the same tab", async ({ context, page, calls }) => {
-    await page.goto(`${origin}/watch/v_test`);
-    await expect(page.getByRole("dialog", { name: "选择使用方式" })).toBeVisible();
-    assert.equal(calls.filter(({ path }) => path.includes("/playback-admission/")).length, 0);
-    await page.getByRole("button", { name: /国内线路/ }).click();
-    await expectPlayer(page, calls, "domestic");
+  await scenario("cached play opens the site player without a line chooser", async ({ context, page, calls }) => {
+    await page.goto(`${origin}/cached`);
+    await page.getByRole("button", { name: "播放", exact: true }).click();
+    await expectDirectPlayer(page, calls);
     assert.equal(context.pages().length, 1);
   });
-  await scenario("blocked popup falls back to the chosen line in the same tab", async ({ context, page, calls }) => {
-    await page.goto(`${origin}/cached`);
-    await page.getByRole("button", { name: "选择线路播放", exact: true }).click();
-    await page.getByRole("button", { name: /国内线路/ }).click();
-    await expectPlayer(page, calls, "domestic");
+  await scenario("watch link plays in the same tab", async ({ context, page, calls }) => {
+    await page.goto(`${origin}/watch/v_test`);
+    await expectDirectPlayer(page, calls);
     assert.equal(context.pages().length, 1);
-    await page.goBack();
-    await expect(page.getByRole("button", { name: "选择线路播放", exact: true })).toBeVisible();
-    await page.goForward();
-    await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
-    assert.deepEqual(calls.filter(({ path }) => path.includes("/playback/")).map((call) => call.line), ["domestic", "domestic"]);
-    assert.equal(context.pages().length, 1);
-  }, { blockPopup: true });
-  await scenario("explicit line still requires the existing credit confirmation", async ({ page, calls }) => {
+  });
+  await scenario("old paid watch links play free without a credit confirmation", async ({ page, calls }) => {
     await page.goto(`${origin}/watch/v_test?line=domestic`);
-    await expect(page.getByRole("dialog", { name: "确认花费" })).toBeVisible();
-    assert.equal(calls.filter(({ path }) => path.includes("/playback-admission/")).length, 0);
-    assert.equal(calls.find(({ path }) => path.endsWith("/credit-preview")).body.line, "domestic");
-    await page.getByRole("button", { name: "继续", exact: true }).click();
-    await expectPlayer(page, calls, "domestic");
+    await expect(page.getByRole("dialog", { name: "确认花费" })).toHaveCount(0);
+    await expectDirectPlayer(page, calls);
+    assert.equal(calls.filter(({ path }) => path.endsWith("/credit-preview")).length, 0);
   }, { billingEnabled: true });
 } finally {
   await browser.close();

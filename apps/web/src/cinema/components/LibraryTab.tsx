@@ -2171,8 +2171,8 @@ function VariantButtons({
           type="button"
           variant={displayAsset?.status === "ready" ? "default" : "secondary"}
           onClick={() => onSelect(result, variant)}
-          title={displayStatus ? `${variantLabel} / ${displayStatus}` : `${variantLabel} / 打开使用方式`}
-          aria-label={displayStatus ? `${variantLabel} / ${displayStatus}` : `${variantLabel} / 打开使用方式`}
+          title={displayStatus ? `${variantLabel} / ${displayStatus}` : `${variantLabel} / 播放`}
+          aria-label={displayStatus ? `${variantLabel} / ${displayStatus}` : `${variantLabel} / 播放`}
         >
           {tracked ? (
             <span
@@ -2224,8 +2224,8 @@ function VariantButtons({
         variant="outline"
         key={variant.assetKey}
         onClick={() => onSelect(result, variant)}
-        title={displayStatus ? `${episodeLabel} / ${displayStatus}` : `${episodeLabel} / 打开使用方式`}
-        aria-label={displayStatus ? `${episodeLabel} / ${displayStatus}` : `${episodeLabel} / 打开使用方式`}
+        title={displayStatus ? `${episodeLabel} / ${displayStatus}` : `${episodeLabel} / 播放`}
+        aria-label={displayStatus ? `${episodeLabel} / ${displayStatus}` : `${episodeLabel} / 播放`}
         data-episode-tile={variant.assetKey}
       >
         {tracked ? (
@@ -2790,7 +2790,7 @@ function MovieDetailView({
         {explicitBrowseKind(result) === "tv" ? <CollectionMarkButton active={Boolean(collectionEntry?.watchingAt)} mark="watching" onClick={() => onUpdateCollectionMark(result, "watching")} /> : null}
         <CollectionMarkButton active={Boolean(collectionEntry?.watchedAt)} mark="watched" onClick={() => onUpdateCollectionMark(result, "watched")} />
       </div>
-      <div className="cinema-detail-play"><DetailPlaybackSelection key={result.assetKey} result={result} pendingAssetKeys={pendingAssetKeys} pendingDownloadAssetKeys={pendingDownloadAssetKeys} trackedByAssetKey={trackedByAssetKey} onSelect={onSelect} onDownload={onDownload} /></div>
+      <div className="cinema-detail-play"><DetailPlaybackSelection key={result.assetKey} result={result} pendingDownloadAssetKeys={pendingDownloadAssetKeys} onSelect={onSelect} onDownload={onDownload} /></div>
       <Tabs value={infoTab} onValueChange={setInfoTab} className="cinema-detail-secondary" aria-label="作品资料">
         <TabsList className="cinema-detail-tabs" aria-label="作品资料分类">{[["intro", "简介"], ["credits", "主创演员"], ["ratings", "评分详情"], ...(websitePeopleAvailable() ? [["relations", "影视关系"]] : [])].map(([value, label]) => <TabsTrigger value={value} key={value}>{label}</TabsTrigger>)}</TabsList>
         <TabsContent value={infoTab} className="cinema-detail-tabpanel">
@@ -2804,11 +2804,9 @@ function MovieDetailView({
   </section>;
 }
 
-function DetailPlaybackSelection({ result, pendingAssetKeys, pendingDownloadAssetKeys, trackedByAssetKey, onSelect, onDownload }: {
+function DetailPlaybackSelection({ result, pendingDownloadAssetKeys, onSelect, onDownload }: {
   result: ResultWithCache;
-  pendingAssetKeys: string[];
   pendingDownloadAssetKeys: string[];
-  trackedByAssetKey: Map<string, TrackedCacheItem>;
   onSelect: (result: ResultWithCache, variant: MediaVariant, startSeconds?: number) => void;
   onDownload: (result: ResultWithCache, variant: MediaVariant) => void;
 }) {
@@ -2817,14 +2815,6 @@ function DetailPlaybackSelection({ result, pendingAssetKeys, pendingDownloadAsse
   const groupedAssetKeys = new Set(groups.flatMap(group => group.variants.map(variant => variant.assetKey)));
   const standaloneVariants = variants.filter(variant => !groupedAssetKeys.has(variant.assetKey));
   const includeDefaultEdition = variantsNeedDefaultEditionLabel(variants);
-
-  function statusLabel(variant: MediaVariant) {
-    const tracked = trackedByAssetKey.get(variant.assetKey);
-    const asset = latestVariantAsset(variant, tracked);
-    if (pendingAssetKeys.includes(variant.assetKey)) return pendingCacheStatusLabel();
-    if (tracked && tracked.job.status !== "ready") return `${jobStatusLabel(tracked.job.status)} ${jobProgressLabel(tracked.job)}`;
-    return asset?.status === "ready" ? "已准备" : asset ? cacheLabel(asset) : "待准备";
-  }
 
   function downloadButton(variant: MediaVariant, label: string, compact = false) {
     const pending = pendingDownloadAssetKeys.includes(variant.assetKey);
@@ -2840,7 +2830,7 @@ function DetailPlaybackSelection({ result, pendingAssetKeys, pendingDownloadAsse
     <section className="cinema-play-selection" aria-label="播放资源">
       <h2>{groups.length > 0 ? "可用剧集" : "可用版本"}</h2>
       {variants.length > 0 ? (
-        <p className="cinema-play-note">确认前会展示本次消耗。资源尚未准备时，会先进入准备流程。</p>
+        <p className="cinema-play-note">点播放会在本站播放器中打开。下载原始文件用旁边的按钮。</p>
       ) : (
         <p className="cinema-play-note">这部作品暂时没有可用片源，可以先加入想看。</p>
       )}
@@ -2854,14 +2844,12 @@ function DetailPlaybackSelection({ result, pendingAssetKeys, pendingDownloadAsse
             {group.variants.map(variant => {
               const episode = variantEpisodeLabel(variant) ?? "正片";
               const label = `${group.label} · ${episode}`;
-              const status = statusLabel(variant);
               return (
                 <div className="cinema-episode-entry" key={variant.assetKey}>
                   <button type="button" className="cinema-episode-play" data-episode-tile={variant.assetKey}
-                    aria-label={`播放 · ${label} · ${status}`} disabled={pendingAssetKeys.includes(variant.assetKey)}
+                    aria-label={`播放 · ${label}`}
                     onClick={() => onSelect(result, variant)}>
                     <strong>{episode}</strong>
-                    <span>{status}</span>
                   </button>
                   {downloadButton(variant, label, true)}
                 </div>
@@ -2874,18 +2862,16 @@ function DetailPlaybackSelection({ result, pendingAssetKeys, pendingDownloadAsse
         <div className="cinema-version-list">
           {standaloneVariants.map(variant => {
             const label = variantSpecText(result.title, variant, { compact: false, includeDefaultEdition });
-            const pending = pendingAssetKeys.includes(variant.assetKey);
             const details = [variant.metadata?.audioCodec, variant.metadata?.audioChannelLayout,
               variant.metadata?.videoCodec, variant.metadata?.noSubtitles ? "无硬字幕" : ""].filter(Boolean).join(" · ");
             return (
               <article className="cinema-version-card" key={variant.assetKey} aria-label={label}>
                 <VariantSpecTags title={result.title} variant={variant} includeDefaultEdition={includeDefaultEdition} />
                 {details ? <p className="cinema-version-status">{details}</p> : null}
-                <span className="cinema-version-status">{statusLabel(variant)}</span>
                 <div className="cinema-version-actions">
                   <Button className="cinema-play-primary" type="button" aria-label={`播放 · ${label}`}
-                    disabled={pending} onClick={() => onSelect(result, variant)}>
-                    {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
+                    onClick={() => onSelect(result, variant)}>
+                    <Play className="h-4 w-4" />
                     播放
                   </Button>
                   {downloadButton(variant, label)}
