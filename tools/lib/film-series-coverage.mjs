@@ -26,7 +26,7 @@ function isSample(row) {
 
 export function normalizeSeriesSpecTitle(value) {
   return String(value ?? "")
-    .replace(/\s*\/\s*(?:Episode|EP)\s*\d{1,4}(?:\s*[-–]\s*\d{1,4})?\s*$/iu, "")
+    .replace(/\s*\/?\s*(?:Episode|EP)\s*\d{1,4}(?:\s*[-–]\s*\d{1,4})?\s*$/iu, "")
     .replace(/\s*\/\s*第?\s*\d{1,4}(?:\s*[-–]\s*\d{1,4})?\s*集\s*$/u, "")
     .trim()
     // Historical entries used both orders for dubbed-track labels. Treat

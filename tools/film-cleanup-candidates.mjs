@@ -396,7 +396,9 @@ function countMediaFiles(directory, sourceKind = null) {
     for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
       const entryPath = path.join(current, entry.name);
       if (entry.isDirectory()) pending.push(entryPath);
-      else if (!isSampleArtifact(entryPath) && /\.(?:mkv|mp4|m2ts|ts|avi|mov|webm)$/iu.test(entry.name)) count += 1;
+      else if (!entry.name.startsWith("._")
+        && !isSampleArtifact(entryPath)
+        && /\.(?:mkv|mp4|m2ts|ts|avi|mov|webm)$/iu.test(entry.name)) count += 1;
     }
   }
   return count;
@@ -466,15 +468,19 @@ export function collectSourceCleanupCandidates(db) {
                AND workflow_tasks.task_type='intake'
                AND workflow_tasks.status NOT IN ('done','cancelled')) AS open_intake_task_count,
            SUM(CASE WHEN variants.id IS NOT NULL
-             AND (variants.failure_code IS NULL OR variants.failure_code <> 'superseded_by_episode_targets') THEN 1 ELSE 0 END) AS linked_variant_count,
+             AND (variants.failure_code IS NULL OR (variants.failure_code <> 'superseded_by_episode_targets'
+               AND variants.failure_code NOT GLOB 'superseded_by_variant_[0-9]*')) THEN 1 ELSE 0 END) AS linked_variant_count,
            SUM(CASE WHEN variants.id IS NOT NULL
-             AND (variants.failure_code IS NULL OR variants.failure_code <> 'superseded_by_episode_targets')
+             AND (variants.failure_code IS NULL OR (variants.failure_code <> 'superseded_by_episode_targets'
+               AND variants.failure_code NOT GLOB 'superseded_by_variant_[0-9]*'))
              THEN CASE WHEN variants.publication_state='sync_ready' THEN 1 ELSE 0 END ELSE 0 END) AS sync_ready_count,
            SUM(CASE WHEN variants.id IS NOT NULL
-             AND (variants.failure_code IS NULL OR variants.failure_code <> 'superseded_by_episode_targets')
+             AND (variants.failure_code IS NULL OR (variants.failure_code <> 'superseded_by_episode_targets'
+               AND variants.failure_code NOT GLOB 'superseded_by_variant_[0-9]*'))
              THEN CASE WHEN variants.publication_state IN ('sync_ready','cancelled') THEN 1 ELSE 0 END ELSE 0 END) AS closed_variant_count,
            SUM(CASE WHEN variants.id IS NOT NULL
-             AND (variants.failure_code IS NULL OR variants.failure_code <> 'superseded_by_episode_targets')
+             AND (variants.failure_code IS NULL OR (variants.failure_code <> 'superseded_by_episode_targets'
+               AND variants.failure_code NOT GLOB 'superseded_by_variant_[0-9]*'))
              THEN CASE WHEN variants.production_state IN ('encoding','evaluated','selected')
                OR variants.publication_state NOT IN ('sync_ready','cancelled') THEN 1 ELSE 0 END ELSE 0 END) AS active_variant_count
     FROM sources

@@ -272,7 +272,7 @@ test("buildReplacementProperties changes only explicitly allowed technical field
     originalFileName: "Galaxy.Heroes.1988.E001.mp4",
     sourcePageId: "episode-page",
     mediaBlockId: "media-block",
-    replaceExistingFields: ["Display Label", "Subtitle Languages"],
+    replaceExistingFields: ["Subtitle Languages"],
     metadata: { episodeNumber: 1, subtitleLanguages: ["zh-Hans"] }
   };
   const existingPage = {
@@ -288,12 +288,10 @@ test("buildReplacementProperties changes only explicitly allowed technical field
   const patch = buildReplacementProperties(mediaAssetsDataSource, existingPage, candidate);
 
   assert.deepEqual(patch, {
-    "Display Label": {
-      rich_text: [{ text: { content: "银河英雄传说 简 H.265 0.08-0.44GB/集 / Episode 01" } }]
-    },
     "Subtitle Languages": { multi_select: [{ name: "zh-Hans" }] }
   });
   assert.equal(patch.Name, undefined);
+  assert.equal(patch["Display Label"], undefined);
   assert.equal(patch.Work, undefined);
   assert.equal(patch["Playback Verified"], undefined);
   assert.equal(patch["Hide from Website"], undefined);
@@ -328,20 +326,34 @@ test("buildReplacementProperties rejects protected fields", () => {
 });
 
 test("buildReplacementProperties is idempotent after the correction is present", () => {
-  const displayLabel = "银河英雄传说 简 H.265 0.08-0.44GB/集 / Episode 01";
+  const displayLabel = "银河英雄传说 简 H.265 0.08-0.44GB/集";
   const patch = buildReplacementProperties(mediaAssetsDataSource, {
     properties: {
+      Name: { type: "title", title: [{ plain_text: displayLabel }] },
       "Display Label": { type: "rich_text", rich_text: [{ plain_text: displayLabel }] },
       "Subtitle Languages": { type: "multi_select", multi_select: [{ name: "zh-Hans" }] }
     }
   }, {
-    name: "银河英雄传说 / Episode 01",
+    name: displayLabel,
+    canonicalSpecTitle: displayLabel,
     displayLabel,
-    replaceExistingFields: ["Display Label", "Subtitle Languages"],
+    replaceExistingFields: ["Name", "Display Label", "Subtitle Languages"],
     metadata: { subtitleLanguages: ["zh-Hans"] }
   });
 
   assert.deepEqual(patch, {});
+});
+
+test("buildReplacementProperties rejects partial title corrections", () => {
+  for (const field of ["Name", "Display Label"]) {
+    assert.throws(() => buildReplacementProperties(mediaAssetsDataSource, { properties: {} }, {
+      name: "规格标题",
+      displayLabel: "规格标题",
+      canonicalSpecTitle: "规格标题",
+      replaceExistingFields: [field],
+      metadata: {}
+    }), /must replace Name and Display Label together/u);
+  }
 });
 
 test("series writer consumes a bounded manual organizer report without another episode scan", () => {

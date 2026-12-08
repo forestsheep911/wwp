@@ -11,7 +11,7 @@ test("parses physical direct access and the explicit timestamp recovery switch",
   assert.equal(options.skipMetadataUpdatedAt, true);
 });
 
-test("metadata gate reports exact missing core fields", () => {
+test("AI age-advisory fields do not block complete core metadata", () => {
   const properties = pageWithProperties({
     "Simplified Chinese Title": filledRichText("测试片"),
     "Release Year": { type: "number", number: 2021 },
@@ -31,8 +31,8 @@ test("metadata gate reports exact missing core fields", () => {
     "AI年龄建议理由": { type: "rich_text", rich_text: [] }
   }).properties;
   const gate = metadataGateSnapshot(properties, {});
-  assert.deepEqual(gate.missingCoreFields, ["AI建议最低年龄", "AI年龄建议置信度", "内容风险标签", "AI年龄建议理由"]);
-  assert.equal(gate.eligible, false);
+  assert.deepEqual(gate.missingCoreFields, []);
+  assert.equal(gate.eligible, true);
 });
 
 test("derives the structured Chinese title from a verified Douban display title", () => {

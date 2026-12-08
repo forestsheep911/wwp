@@ -165,7 +165,9 @@ async function main() {
   const job = claimEncodeJob(output, path.dirname(output), { sources: [videoSource, audioSource].map(file => ({ file, size: fs.statSync(file).size, mtime: fs.statSync(file).mtimeMs })), options: Object.fromEntries(Object.entries(options).filter(([key]) => !["restart", "recoverLock"].includes(key))) }, options);
   try {
   const part = path.join(job.directory, "delivery.part.mp4");
-  await runMedia(options.ffmpeg, ["-progress", "pipe:1", ...buildFfmpegArgs(options, videoSource, audioSource, part)], "remux-audio-variant", job);
+  await runMedia(options.ffmpeg, ["-progress", "pipe:1", ...buildFfmpegArgs(options, videoSource, audioSource, part)], "remux-audio-variant", job, {
+    noProgressTimeoutMs: 1_800_000
+  });
   const size = fs.statSync(part).size;
   if (size > options.maxBytes) {
     throw new Error(`output exceeds max-bytes: ${size} > ${options.maxBytes}`);

@@ -142,7 +142,20 @@ function parseArgs(argv) {
 let boundedJobTimeoutMs = 0;
 
 async function run(ffmpeg, args, label, onProgress) {
-  return runMedia(ffmpeg, args, label, activeJob, { onProgress, timeoutMs: boundedJobTimeoutMs });
+  // MP4 faststart's second pass relocates the moov atom by rewriting the
+  // completed file. On network storage this can take several minutes without
+  // advancing media timestamps. Observe the target file's size and mtime so
+  // sustained NAS writes count as progress while a true I/O stall stays bounded.
+  const noProgressTimeoutMs = label === "remux-mp4" ? 900_000 : 180_000;
+  const progressProbe = label === "remux-mp4" ? async () => {
+    try {
+      const stat = await fs.promises.stat(args.at(-1), { bigint: true });
+      return `${stat.size}:${stat.mtimeNs}`;
+    } catch {
+      return undefined;
+    }
+  } : undefined;
+  return runMedia(ffmpeg, args, label, activeJob, { onProgress, progressProbe, timeoutMs: boundedJobTimeoutMs, noProgressTimeoutMs });
 }
 
 function smokeFailureArgs(duration, allowDecoderRecovery = false) {
@@ -233,7 +246,7 @@ function probeSubtitleCodec(input, subtitleStream) {
 function assertBrowserPlayableMp4(output, expectSdr = false) {
   const result = spawnSync(probeBinary, [
     "-v", "error", "-show_entries",
-    "stream=codec_type,codec_name,codec_tag_string,channels,channel_layout,color_space,color_transfer,color_primaries,color_range",
+    "stream=codec_type,codec_name,codec_tag_string,channels,channel_layout,color_space,color_transfer,color_primaries,color_range:stream_side_data=side_data_type",
     "-of", "json", output
   ], { encoding: "utf8", windowsHide: true, timeout: 30000, maxBuffer: 16 * 1024 * 1024 });
   if (result.error) throw result.error;
@@ -243,6 +256,11 @@ function assertBrowserPlayableMp4(output, expectSdr = false) {
   if (expectSdr && (video?.color_space !== "bt709" || video?.color_transfer !== "bt709"
     || video?.color_primaries !== "bt709" || video?.color_range !== "tv")) {
     throw new Error("HDR-to-SDR output must carry BT.709 primaries/transfer/matrix and limited range");
+  }
+  const staleHdrMetadata = (video?.side_data_list ?? []).filter(({ side_data_type: type }) =>
+    type === "Mastering display metadata" || type === "Content light level metadata");
+  if (expectSdr && staleHdrMetadata.length > 0) {
+    throw new Error("HDR-to-SDR output must not retain mastering-display or content-light metadata");
   }
   if (video?.codec_name === "hevc" && video.codec_tag_string !== "hvc1") {
     throw new Error("final HEVC MP4 is missing the required hvc1 sample entry");
@@ -259,7 +277,7 @@ async function prepareSubtitleFonts(input, options, directory) {
   fs.mkdirSync(fonts, { recursive: true });
   if (options.fontsDir) {
     for (const entry of fs.readdirSync(options.fontsDir, { withFileTypes: true })) {
-      if (entry.isFile() && /\.(ttf|otf|ttc)$/iu.test(entry.name)) {
+      if (entry.isFile() && !entry.name.startsWith("._") && /\.(ttf|otf|ttc)$/iu.test(entry.name)) {
         fs.copyFileSync(path.join(options.fontsDir, entry.name), path.join(fonts, `user-${fs.readdirSync(fonts).length}${path.extname(entry.name)}`));
       }
     }
@@ -381,7 +399,7 @@ async function main() {
   const bitmapSubtitleOffset = 0;
   if (embeddedTextSubtitle && !options.resume) {
     // A bounded smoke test must not extract subtitles for the entire episode first.
-    await run(options.ffmpeg, ["-hide_banner", "-loglevel", "error", "-nostats", ...smokeFailureArgs(options.duration, options.allowDecoderRecovery), "-y", ...seekArgs, "-i", input, ...durationArgs, "-map", `0:s:${options.subtitleStream}`, "-c:s", ["ass", "ssa"].includes(subtitleCodec) ? "ass" : "srt", extractedSubtitle], "extract-text-subtitle");
+    await run(options.ffmpeg, ["-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-stats_period", "5", ...smokeFailureArgs(options.duration, options.allowDecoderRecovery), "-y", ...seekArgs, "-i", input, ...durationArgs, "-map", `0:s:${options.subtitleStream}`, "-c:s", ["ass", "ssa"].includes(subtitleCodec) ? "ass" : "srt", extractedSubtitle], "extract-text-subtitle");
   }
   const resizeFilter = options.scale == null ? null
     : `scale=${options.scale.width}:${options.scale.height}:force_original_aspect_ratio=decrease:force_divisible_by=2`;
@@ -398,13 +416,14 @@ async function main() {
     ? `scale_cuda=w=${options.scale.width}:h=${options.scale.height}:force_original_aspect_ratio=decrease:format=p010,hwdownload,format=p010le`
     : null;
   const hdrPreScale = gpuHdrPreScale ?? resizeFilter ?? "null";
+  const sdrSideDataCleanup = "sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA,sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL";
   const hdrPostScale = options.toneMapSdr && options.scale != null
     ? `,pad=${options.scale.width}:${options.scale.height}:(ow-iw)/2:(oh-ih)/2:color=black`
     : "";
   const baseVideo = options.toneMapLibplacebo
-    ? `[0:v:${options.videoStream}]format=yuv420p10le,hwupload,libplacebo=${libplaceboDimensions}:format=yuv420p10le:colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv:tonemapping=mobius:apply_dolbyvision=1,hwdownload,format=yuv420p10le,zscale=range=limited:dither=ordered,format=yuv420p,${rebuildTimeline}[base]`
+    ? `[0:v:${options.videoStream}]format=yuv420p10le,hwupload,libplacebo=${libplaceboDimensions}:format=yuv420p10le:colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv:tonemapping=mobius:apply_dolbyvision=1,hwdownload,format=yuv420p10le,zscale=range=limited:dither=ordered,format=yuv420p,${sdrSideDataCleanup},${rebuildTimeline}[base]`
     : options.toneMapSdr
-    ? `[0:v:${options.videoStream}]${hdrPreScale},zscale=transfer=linear:npl=100,format=gbrpf32le,tonemap=hable,zscale=primaries=bt709:transfer=bt709:matrix=bt709:range=limited:dither=ordered,format=yuv420p${hdrPostScale},${rebuildTimeline}[base]`
+    ? `[0:v:${options.videoStream}]${hdrPreScale},zscale=transfer=linear:npl=100,format=gbrpf32le,tonemap=hable,zscale=primaries=bt709:transfer=bt709:matrix=bt709:range=limited:dither=ordered,format=yuv420p${hdrPostScale},${sdrSideDataCleanup},${rebuildTimeline}[base]`
     : `[0:v:${options.videoStream}]${scaleFilter ?? "null"},${rebuildTimeline}[base]`;
   const effectiveSubtitleFile = options.subtitleFile ?? (embeddedTextSubtitle ? extractedSubtitle : null);
   let subtitleFilePath = null;
@@ -415,6 +434,7 @@ async function main() {
     if (process.platform === "darwin" && subtitleFilePath === "burn.ass" && !options.subtitleFont) {
       const families = [];
       for (const file of fs.readdirSync(path.join(activeJob.directory, "fonts"))) {
+        if (file.startsWith("._")) continue;
         if (!/\.(ttf|otf|ttc)$/iu.test(file)) continue;
         const info = capture("fc-query", ["--format", "%{family}\t%{lang}\n", path.join(activeJob.directory, "fonts", file)]);
         for (const face of info.trim().split("\n")) {

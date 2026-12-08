@@ -76,11 +76,12 @@ export function classifySourceDisposition({ source, variants = [], tasks = [], c
   const pendingIntakeTask = tasks.find((task) => task.task_type === "intake" && ["pending", "in_progress"].includes(task.status));
   const subtitleHumanTask = tasks.find((task) => task.task_type === "subtitle_acquisition" && task.status === "waiting_user");
   const subtitlePendingTask = tasks.find((task) => task.task_type === "subtitle_acquisition" && ["pending", "in_progress"].includes(task.status));
-  const supersededPlaceholder = (variant) => variant.failure_code === "superseded_by_episode_targets";
+  const supersededVariant = (variant) => variant.failure_code === "superseded_by_episode_targets"
+    || /^superseded_by_variant_\d+$/u.test(String(variant.failure_code ?? ""));
   const openVariants = variants.filter((variant) =>
-    !supersededPlaceholder(variant) && !CLOSED_PUBLICATION_STATES.has(variant.publication_state));
+    !supersededVariant(variant) && !CLOSED_PUBLICATION_STATES.has(variant.publication_state));
   const variantNextReviewAt = (variant) => variant.next_review_at ?? variant.publication_next_check_at;
-  const futureVariant = variants.find((variant) => !supersededPlaceholder(variant) && futureDate(variantNextReviewAt(variant), now));
+  const futureVariant = variants.find((variant) => !supersededVariant(variant) && futureDate(variantNextReviewAt(variant), now));
   const sourceDiscoveredAt = Date.parse(source.discovered_at ?? "");
   const nowAt = Date.parse(now);
   const recentlyDiscoveredWithoutVariant = variants.length === 0
@@ -88,13 +89,13 @@ export function classifySourceDisposition({ source, variants = [], tasks = [], c
     && Number.isFinite(nowAt)
     && nowAt - sourceDiscoveredAt <= 7 * 24 * 60 * 60 * 1000;
   const dueVariant = variants.find((variant) =>
-    !supersededPlaceholder(variant) && variant.production_state === "deferred" && !futureDate(variantNextReviewAt(variant), now));
+    !supersededVariant(variant) && variant.production_state === "deferred" && !futureDate(variantNextReviewAt(variant), now));
   // Successful variants often retain QC notes in failure_detail for auditability.
   // Only an open failed/deferred variant should block source disposition.
   const failedVariant = variants.find((variant) =>
     (variant.production_state === "qc_failed" || variant.production_state === "deferred")
     && (variant.failure_code || variant.failure_detail)
-    && !supersededPlaceholder(variant)
+    && !supersededVariant(variant)
     && !CLOSED_PUBLICATION_STATES.has(variant.publication_state));
   const quarantineFailure = latestFailure(events);
   const collectionMembersAlreadyTracked = explicitCollectionTracking || (source.work_id == null && tasks.some((task) =>
@@ -254,8 +255,8 @@ export function classifySourceDisposition({ source, variants = [], tasks = [], c
     actionableNow = true;
     nextTrigger = "AI 重新评估延期规格";
   } else if (workflowStatus === "暂缓"
-    && variants.some((variant) => !supersededPlaceholder(variant))
-    && variants.filter((variant) => !supersededPlaceholder(variant))
+    && variants.some((variant) => !supersededVariant(variant))
+    && variants.filter((variant) => !supersededVariant(variant))
       .every((variant) => variant.production_state === "qc_passed" && variant.publication_state === "sync_ready")
     && /(?:触发条件|下一触发条件|恢复条件|recovery trigger)[:：]/iu.test(source.workflow_note ?? "")) {
     disposition = "deferred_without_review_time";

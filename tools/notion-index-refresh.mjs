@@ -29,6 +29,8 @@ async function main() {
     options.backend = "local";
     const path = await import("node:path");
     process.env.WWPDW_LOCAL_DATA_DIR = path.resolve(process.env.WWPDW_HOME_DATA_DIR || ".local-data/home-site");
+    process.env.CACHE_BACKEND = process.env.WWPDW_HOME_CACHE_BACKEND ?? "filesystem";
+    process.env.WWPDW_MEDIA_ROOT ??= path.resolve(".local-data/media");
   }
   if (options.resolveIp) process.env.NOTION_API_RESOLVE_IP = options.resolveIp;
   if (options.localAddress) process.env.NOTION_API_LOCAL_ADDRESS = options.localAddress;
@@ -51,7 +53,12 @@ async function main() {
   const pageId = `${options.pageId}`.trim();
   const assetKey = `${options.assetKey ?? `notion-page-${pageId}`}`.trim();
   const searchIndex = createSearchIndexStore();
-  const posterCache = createCacheStore(searchIndex.backend === "azure" ? "azure" : process.env.CACHE_BACKEND === "filesystem" ? "filesystem" : "local");
+  const posterCacheBackend = searchIndex.backend === "azure"
+    ? "azure"
+    : options.home
+      ? process.env.CACHE_BACKEND
+      : process.env.CACHE_BACKEND === "filesystem" ? "filesystem" : "local";
+  const posterCache = createCacheStore(posterCacheBackend);
   const source = new NotionSearchSource();
   const incoming = await source.refreshAsset({
     assetKey,

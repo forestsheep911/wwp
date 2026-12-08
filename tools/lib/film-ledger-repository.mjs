@@ -724,6 +724,31 @@ export function createLedgerRepository(db, { now = () => new Date().toISOString(
     });
   }
 
+  function rescheduleProductionReview(variantId, details = {}) {
+    const reviewAt = Date.parse(String(details.nextReviewAt ?? ""));
+    const reason = String(details.failureDetail ?? "").trim();
+    if (!Number.isFinite(reviewAt)) throw new Error("nextReviewAt must be a valid timestamp");
+    if (reviewAt <= Date.now()) throw new Error("nextReviewAt must be in the future");
+    if (!reason) throw new Error("failureDetail is required to reschedule a production review");
+    const nextReviewAt = new Date(reviewAt).toISOString();
+
+    return withTransaction(db, () => {
+      const current = getVariant.get(variantId);
+      if (!current) throw new Error(`variant not found: ${variantId}`);
+      if (current.production_state !== "deferred") {
+        throw new Error(`production review reschedule requires deferred state; current=${current.production_state}`);
+      }
+      if (current.next_review_at === nextReviewAt && current.failure_detail === reason) return current;
+
+      const at = timestamp();
+      db.prepare("UPDATE variants SET next_review_at=?, failure_detail=?, updated_at=? WHERE id=?")
+        .run(nextReviewAt, reason, at, variantId);
+      insertEvent.run("variant", variantId, "production_review_rescheduled",
+        stableJson({ previousNextReviewAt: current.next_review_at, nextReviewAt, reason }), at);
+      return getVariant.get(variantId);
+    });
+  }
+
   function reopenRejectedVariant(variantId, details = {}) {
     return withTransaction(db, () => {
       const current = getVariant.get(variantId);
@@ -1154,7 +1179,7 @@ export function createLedgerRepository(db, { now = () => new Date().toISOString(
     return db.prepare(`SELECT variants.*, works.priority_score, works.canonical_title
       FROM variants JOIN works ON works.id=variants.work_id
       LEFT JOIN notion_targets ON notion_targets.variant_id=variants.id
-      WHERE variants.production_state='qc_passed' AND variants.publication_state<>'sync_ready'
+      WHERE variants.production_state='qc_passed' AND variants.publication_state NOT IN ('sync_ready','cancelled')
         AND (notion_targets.variant_id IS NULL OR notion_targets.next_check_at IS NULL OR notion_targets.next_check_at <= ?)
       ORDER BY works.priority_score DESC, variants.created_at ASC LIMIT ?`)
       .all(timestamp(), normalizeLimit(limit, 3, 20));
@@ -1169,7 +1194,7 @@ export function createLedgerRepository(db, { now = () => new Date().toISOString(
       JOIN works ON works.id=variants.work_id
       JOIN notion_targets ON notion_targets.variant_id=variants.id
       WHERE variants.production_state='qc_passed'
-        AND variants.publication_state<>'sync_ready'
+        AND variants.publication_state NOT IN ('sync_ready','cancelled')
         AND variants.output_path IS NOT NULL
         AND notion_targets.media_verified_at IS NULL
       ORDER BY works.priority_score DESC, variants.created_at ASC LIMIT ?`)
@@ -1342,7 +1367,7 @@ export function createLedgerRepository(db, { now = () => new Date().toISOString(
         works.id AS work_id, works.canonical_title, works.work_type
       FROM notion_targets JOIN variants ON variants.id=notion_targets.variant_id
       JOIN works ON works.id=variants.work_id
-      WHERE variants.production_state='qc_passed' AND variants.publication_state<>'sync_ready'
+      WHERE variants.production_state='qc_passed' AND variants.publication_state NOT IN ('sync_ready','cancelled')
         ` + dueClause + variantClause + `
       ORDER BY notion_targets.updated_at ASC, notion_targets.variant_id ASC LIMIT ?`)
       .all(...(ids.length > 0 ? [] : [dueAt]), ...ids, normalizeLimit(limit, 3, 3));
@@ -1524,7 +1549,7 @@ export function createLedgerRepository(db, { now = () => new Date().toISOString(
     });
   }
 
-  return { upsertInputRoot, setInputRootEnabled, setWorkScopeState, upsertDiscoveredSource, bindSourceToWork, correctSourceWork, markDuplicateSource, markCompanionSource, markNonFilmSource, updateSourceEvidence, splitSourceCollection, reconcileCollectionIntake: reconcileDeferredCollectionParents, ensureWork, fillMissingWorkYear, renameWork, ensureVariant, attachVariantSource, correctVariantSource, transitionProduction, reopenRejectedVariant,
+  return { upsertInputRoot, setInputRootEnabled, setWorkScopeState, upsertDiscoveredSource, bindSourceToWork, correctSourceWork, markDuplicateSource, markCompanionSource, markNonFilmSource, updateSourceEvidence, splitSourceCollection, reconcileCollectionIntake: reconcileDeferredCollectionParents, ensureWork, fillMissingWorkYear, renameWork, ensureVariant, attachVariantSource, correctVariantSource, transitionProduction, rescheduleProductionReview, reopenRejectedVariant,
     refreshProductionEvidence,
     transitionPublication, registerNotionTarget, resetNotionTargetEvidence, listProductionCandidates, listProductionSourceCandidates, listProductionQueue, listSeriesCoverageGaps, listPublicationCandidates, listManualUploadHandoffs,
     getStatusSummary, getEvents, listSourcesForRoot, markSourceMissing, closeQuarantinedSourceIntakeTasks, listDueNotionTargets,

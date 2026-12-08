@@ -27,7 +27,7 @@ function parseArgs(args) {
   }
   if (!options.pageId?.trim()) throw new Error("--page-id is required.");
   if (!Number.isInteger(options.previewLimit) || options.previewLimit < 1) throw new Error("--preview-limit must be a positive integer.");
-  if (options.live && !options.title?.trim()) throw new Error("--live requires --title for a bounded website search.");
+  if (options.live && !options.title?.trim()) throw new Error("--live requires --title to verify the exact work page identity.");
   if (options.recordLedger && !options.live) throw new Error("--record-ledger requires --live; local index evidence is not publication proof.");
   return options;
 }
@@ -44,7 +44,19 @@ export function liveSearchIndexDocument(payload, pageId) {
   return { entries: result ? { [assetKey]: { result } } : {} };
 }
 
-async function fetchLiveSearch(options) {
+export function liveLibraryAssetIndexDocument(payload, pageId, expectedTitle) {
+  const result = payload?.result;
+  if (!result || normalizedPageId(result.sourcePageId) !== normalizedPageId(pageId)) {
+    throw new Error("Live library detail did not return the exact requested work page.");
+  }
+  if (String(result.title ?? "").trim() !== String(expectedTitle ?? "").trim()) {
+    throw new Error("Live library detail title does not match --title.");
+  }
+  const assetKey = `notion-page-${pageId.trim()}`;
+  return { entries: { [assetKey]: { result } } };
+}
+
+async function fetchLiveLibraryAsset(options) {
   const origin = String(options.origin ?? process.env.WWPDW_HOME_PUBLIC_ORIGIN ?? "").trim();
   const passcode = String(process.env.WWPDW_ADMIN_KEY ?? "").trim();
   if (!origin) throw new Error("WWPDW_HOME_PUBLIC_ORIGIN or --origin is required for --live.");
@@ -62,10 +74,10 @@ async function fetchLiveSearch(options) {
   const cookie = setCookies.map((value) => value.split(";", 1)[0]).join("; ");
   if (!cookie) throw new Error("Live website login did not return a session cookie.");
 
-  const searchUrl = new URL("/api/search", origin);
-  searchUrl.searchParams.set("q", options.title.trim());
-  const response = await fetch(searchUrl, { headers: { cookie } });
-  if (!response.ok) throw new Error(`Live website search failed: HTTP ${response.status}`);
+  const assetKey = `notion-page-${options.pageId.trim()}`;
+  const detailUrl = new URL(`/api/library-assets/${encodeURIComponent(assetKey)}`, origin);
+  const response = await fetch(detailUrl, { headers: { cookie } });
+  if (!response.ok) throw new Error(`Live library detail read failed: HTTP ${response.status}`);
   return { payload: await response.json(), origin };
 }
 
@@ -138,8 +150,8 @@ async function main() {
   let indexDocument;
   let indexDescription;
   if (options.live) {
-    const live = await fetchLiveSearch(options);
-    indexDocument = liveSearchIndexDocument(live.payload, options.pageId);
+    const live = await fetchLiveLibraryAsset(options);
+    indexDocument = liveLibraryAssetIndexDocument(live.payload, options.pageId, options.title);
     indexDescription = `live:${live.origin}`;
   } else {
     indexDocument = JSON.parse(fs.readFileSync(options.index, "utf8"));

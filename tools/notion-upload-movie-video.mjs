@@ -22,6 +22,7 @@ function parseArgs() {
     pageId: "",
     file: "",
     targetPageId: "",
+    uploadStateKey: "",
     targetTitle: "",
     targetOnly: false,
     partMiB: DEFAULT_PART_MIB,
@@ -44,6 +45,7 @@ function parseArgs() {
     }
     else if (arg === "--file") options.file = args[++index];
     else if (arg === "--target-page-id") options.targetPageId = args[++index];
+    else if (arg === "--upload-state-key") options.uploadStateKey = args[++index];
     else if (arg === "--target-only") options.targetOnly = true;
     else if (arg === "--target-title") options.targetTitle = args[++index];
     else if (arg === "--part-mib") options.partMiB = Number(args[++index]);
@@ -71,6 +73,9 @@ function parseArgs() {
     throw new Error("--resolve-ip requires --local-address <physical-lan-ip> and --no-proxy; refusing an unsafe raw-IP route.");
   }
   if (options.file) options.file = path.resolve(options.file);
+  if (options.uploadStateKey && !/^[a-z0-9][a-z0-9-]{0,63}$/.test(options.uploadStateKey)) {
+    throw new Error("--upload-state-key must be a 1-64 character lowercase alphanumeric/hyphen key.");
+  }
   if (options.prepareOnly && !options.targetPageId && !options.targetTitle) {
     throw new Error("--prepare-only requires --target-title or --target-page-id.");
   }
@@ -92,6 +97,8 @@ Options:
   --replace-existing-video
                   Explicitly replace all video blocks on the selected spec page. The replacement file is uploaded completely before old blocks are deleted.
   --target-only   Use an already prepared target spec page directly. This is for cases where the parent work page is temporarily unavailable to the integration; it never creates or discovers a different destination.
+  --upload-state-key <key>
+                  Isolate durable upload state when the same work page uploads multiple variants with an identical filename. Reuse the same key to resume that variant.
   --resolve-ip <ip>
                    Override api.notion.com DNS for route-specific Notion API failures.
   --local-address <ip>
@@ -426,7 +433,8 @@ async function main() {
   }
 
   if (targetTitle) await updatePageTitle(notion, target.id, targetTitle, options.apply);
-  const manifestPath = path.join(".local-data", `notion-movie-video-upload-${options.pageId.replace(/-/g, "")}.json`);
+  const manifestSuffix = options.uploadStateKey ? `-${options.uploadStateKey}` : "";
+  const manifestPath = path.join(".local-data", `notion-movie-video-upload-${options.pageId.replace(/-/g, "")}${manifestSuffix}.json`);
   const manifest = readManifest(manifestPath);
   const trafficMonitor = createVpnTrafficMonitor({
     envLookup: dotenv,

@@ -743,6 +743,7 @@ function buildMissingProperties(dataSource, existingPage, candidate) {
 }
 
 const SAFE_REPLACE_EXISTING_FIELDS = new Set([
+  "Name",
   "Display Label",
   "Episode Number",
   "Resolution",
@@ -767,11 +768,22 @@ function normalizeReplaceExistingFields(value, label = "metadata override") {
   if (disallowed.length > 0) {
     throw new Error(`${label} cannot replace protected or unknown fields: ${disallowed.join(", ")}`);
   }
+  const correctsTitle = fields.includes("Name") || fields.includes("Display Label");
+  if (correctsTitle && (!fields.includes("Name") || !fields.includes("Display Label"))) {
+    throw new Error(`${label} must replace Name and Display Label together.`);
+  }
   return fields;
 }
 
 function propertyMatchesPayload(existingProperty, payload) {
   if (!existingProperty || !payload) return false;
+  if (existingProperty.type === "title") {
+    const next = (payload.title ?? [])
+      .map((item) => item.plain_text ?? item.text?.content ?? "")
+      .join("")
+      .trim();
+    return propertyPlainText(existingProperty) === next;
+  }
   if (existingProperty.type === "select") {
     return (existingProperty.select?.name ?? "") === (payload.select?.name ?? "");
   }
@@ -781,6 +793,13 @@ function propertyMatchesPayload(existingProperty, payload) {
     return JSON.stringify(current) === JSON.stringify(next);
   }
   if (existingProperty.type === "number") return existingProperty.number === payload.number;
+  if (existingProperty.type === "checkbox") return existingProperty.checkbox === payload.checkbox;
+  if (existingProperty.type === "url") return existingProperty.url === payload.url;
+  if (existingProperty.type === "relation") {
+    const current = (existingProperty.relation ?? []).map((item) => item.id).sort();
+    const next = (payload.relation ?? []).map((item) => item.id).sort();
+    return JSON.stringify(current) === JSON.stringify(next);
+  }
   if (existingProperty.type === "rich_text") {
     const next = (payload.rich_text ?? [])
       .map((item) => item.plain_text ?? item.text?.content ?? "")
@@ -793,6 +812,16 @@ function propertyMatchesPayload(existingProperty, payload) {
 
 function buildReplacementProperties(dataSource, existingPage, candidate) {
   const fields = normalizeReplaceExistingFields(candidate.replaceExistingFields, candidate.name);
+  const correctsTitle = fields.includes("Name") || fields.includes("Display Label");
+  if (correctsTitle && (
+    !fields.includes("Name")
+    || !fields.includes("Display Label")
+    || !candidate.canonicalSpecTitle
+    || candidate.name !== candidate.canonicalSpecTitle
+    || candidate.displayLabel !== candidate.canonicalSpecTitle
+  )) {
+    throw new Error(`Series title repair must update Name and Display Label together to the exact spec title for ${candidate.mediaBlockId}.`);
+  }
   const candidateProperties = buildAssetProperties(dataSource, candidate);
   const existingProperties = existingPage.properties ?? {};
   const patch = {};
@@ -830,6 +859,11 @@ async function correctExisting(notion, dataSource, existingPage, candidate, appl
     return { action: "would_correct_existing", pageId: existingPage.id, candidate, fields, properties: patch };
   }
   await notion.pages.update({ page_id: existingPage.id, properties: patch });
+  const readback = await notion.pages.retrieve({ page_id: existingPage.id });
+  const mismatches = fields.filter((name) => !propertyMatchesPayload(readback.properties?.[name], patch[name]));
+  if (mismatches.length > 0) {
+    throw new Error(`Media Assets correction readback failed for ${existingPage.id}: ${mismatches.join(", ")}`);
+  }
   return { action: "corrected_existing", pageId: existingPage.id, candidate, fields };
 }
 
@@ -922,15 +956,16 @@ export function candidatesFromOrganizerPage(page, metadataOverrides = []) {
     const episodeRange = episodeRangeFromLabel(episode.title);
     const episodeLabel = canonicalEpisodeLabel(episode.title);
     const variantSuffix = mediaPerEpisode.get(episode.pageId) > 1 ? ` / ${media.name || media.blockId}` : "";
-    const displayLabel = `${spec.title} / ${episodeLabel}${variantSuffix}`;
+    const displayLabel = spec.title;
     const workTitle = publicWorkTitle(page.title);
     candidates.push({
       workPageId: page.pageId,
       specPageId: spec.pageId,
+      canonicalSpecTitle: spec.title,
       workTitle,
       sourcePageId: episode.pageId,
       mediaBlockId: media.blockId,
-      name: `${workTitle} / ${displayLabel}`,
+      name: spec.title,
       displayLabel,
       originalFileName: media.name,
       metadata: parseAssetMetadata(
@@ -950,26 +985,40 @@ function normalizeMetadataOverrides(manifestPath) {
   const defaults = raw.defaults ?? {};
   const items = Array.isArray(raw) ? raw : raw.items;
   if (!Array.isArray(items)) throw new Error("Metadata manifest must be an array or an object with an items array.");
-  return items.map((item, index) => ({
-    label: item.label || item.originalFileName || item.mediaBlockId || `item-${index + 1}`,
-    originalFileName: item.originalFileName,
-    mediaBlockId: item.mediaBlockId,
-    sourcePageId: item.sourcePageId,
-    workPageId: item.workPageId,
-    specPageId: item.specPageId,
-    workTitle: item.workTitle,
-    developerMemo: item.developerMemo ?? defaults.developerMemo,
-    hideFromWebsite: item.hideFromWebsite ?? defaults.hideFromWebsite,
-    visibilityReason: item.visibilityReason ?? defaults.visibilityReason,
-    replaceExistingFields: normalizeReplaceExistingFields(
+  return items.map((item, index) => {
+    const label = item.label || item.originalFileName || item.mediaBlockId || `item-${index + 1}`;
+    const replaceExistingFields = normalizeReplaceExistingFields(
       item.replaceExistingFields ?? defaults.replaceExistingFields,
-      item.label || item.originalFileName || item.mediaBlockId || `item-${index + 1}`
-    ),
-    metadata: {
-      ...(defaults.metadata ?? {}),
-      ...(item.metadata ?? {})
+      label
+    );
+    const correctsTitle = replaceExistingFields.includes("Name") || replaceExistingFields.includes("Display Label");
+    if (correctsTitle && (
+      !item.workPageId
+      || !item.specPageId
+      || !item.sourcePageId
+      || !item.mediaBlockId
+      || !item.originalFileName
+    )) {
+      throw new Error(`${label} title repair requires exact Work, spec, Episode, Media Block, and filename guards.`);
     }
-  }));
+    return {
+      label,
+      originalFileName: item.originalFileName,
+      mediaBlockId: item.mediaBlockId,
+      sourcePageId: item.sourcePageId,
+      workPageId: item.workPageId,
+      specPageId: item.specPageId,
+      workTitle: item.workTitle,
+      developerMemo: item.developerMemo ?? defaults.developerMemo,
+      hideFromWebsite: item.hideFromWebsite ?? defaults.hideFromWebsite,
+      visibilityReason: item.visibilityReason ?? defaults.visibilityReason,
+      replaceExistingFields,
+      metadata: {
+        ...(defaults.metadata ?? {}),
+        ...(item.metadata ?? {})
+      }
+    };
+  });
 }
 
 export function comparableUploadFileName(value = "") {
@@ -980,16 +1029,14 @@ export function comparableUploadFileName(value = "") {
 }
 
 export function metadataOverrideMatches(candidate, override) {
-  if (override.mediaBlockId && candidate.mediaBlockId === override.mediaBlockId) return true;
-  if (override.sourcePageId && override.originalFileName) {
-    return candidate.sourcePageId === override.sourcePageId
-      && (
-        candidate.originalFileName === override.originalFileName
-        || comparableUploadFileName(candidate.originalFileName) === comparableUploadFileName(override.originalFileName)
-      );
-  }
-  if (override.originalFileName && candidate.originalFileName === override.originalFileName) return true;
-  return false;
+  const identityFields = ["workPageId", "specPageId", "sourcePageId", "mediaBlockId"];
+  if (![...identityFields, "originalFileName"].some((field) => Boolean(override[field]))) return false;
+  if (override.workPageId && candidate.workPageId !== override.workPageId) return false;
+  if (override.specPageId && candidate.specPageId !== override.specPageId) return false;
+  if (override.sourcePageId && candidate.sourcePageId !== override.sourcePageId) return false;
+  if (override.mediaBlockId && candidate.mediaBlockId !== override.mediaBlockId) return false;
+  if (override.originalFileName && comparableUploadFileName(candidate.originalFileName) !== comparableUploadFileName(override.originalFileName)) return false;
+  return true;
 }
 
 function applyMetadataOverrides(candidates, overrides) {
@@ -1066,15 +1113,16 @@ async function candidatesForSeriesPage(notion, page, options = {}) {
           const rangeKey = `${episodeRange.start}-${episodeRange.end}`;
           directEpisodeNumbers.set(rangeKey, (directEpisodeNumbers.get(rangeKey) ?? 0) + 1);
           const episodeLabel = canonicalEpisodeLabel(fileName);
-          const displayLabel = `${spec.title} / ${episodeLabel} / ${fileName || mediaBlock.id}`;
+          const displayLabel = spec.title;
           directCandidates.push({
             workPageId: page.pageId,
             specPageId: spec.pageId,
+            canonicalSpecTitle: spec.title,
             workTitle,
             sourcePageId: spec.pageId,
             mediaBlockId: mediaBlock.id,
-            name: `${workTitle} / ${displayLabel}`,
-            displayLabel,
+            name: spec.title,
+            displayLabel: spec.title,
             originalFileName: fileName,
             assetUrl: isExternalMediaUrl(mediaBlock) ? mediaUrl(mediaBlock) : undefined,
             metadata: parseAssetMetadata(`${spec.title} ${episodeLabel}`, fileName, episodeNumber, episodeRange.end)
@@ -1128,15 +1176,16 @@ async function candidatesForSeriesPage(notion, page, options = {}) {
           continue;
         }
         const variantSuffix = playable.length > 1 ? ` / ${fileName || mediaBlock.id}` : "";
-        const displayLabel = `${spec.title} / ${episodeLabel}${variantSuffix}`;
+        const displayLabel = spec.title;
         const workTitle = publicWorkTitle(page.title);
         candidates.push({
           workPageId: page.pageId,
           specPageId: spec.pageId,
+          canonicalSpecTitle: spec.title,
           workTitle,
           sourcePageId: episode.pageId,
           mediaBlockId: mediaBlock.id,
-          name: `${workTitle} / ${displayLabel}`,
+          name: spec.title,
           displayLabel,
           originalFileName: fileName,
           assetUrl: isExternalMediaUrl(mediaBlock) ? mediaUrl(mediaBlock) : undefined,
@@ -1178,6 +1227,14 @@ async function processCandidate(
     return { action: "would_create", candidate, properties: buildAssetProperties(dataSource, candidate) };
   }
   const created = await createAsset(notion, dataSource, candidate);
+  const expectedProperties = buildAssetProperties(dataSource, candidate);
+  const readback = await notion.pages.retrieve({ page_id: created.id });
+  const mismatches = Object.entries(expectedProperties)
+    .filter(([name, value]) => !propertyMatchesPayload(readback.properties?.[name], value))
+    .map(([name]) => name);
+  if (mismatches.length > 0) {
+    throw new Error(`Media Assets create readback failed for ${created.id}: ${mismatches.join(", ")}`);
+  }
   existingLookup?.remember(created);
   return { action: "created", pageId: created.id, candidate };
 }
@@ -1244,7 +1301,10 @@ async function main() {
           episodeFrom: options.episodeFrom,
           episodeTo: options.episodeTo
         });
-    const candidatesWithLocalSizes = applyLocalFileSizes(candidates, options.mediaRoot);
+    const candidatesInEpisodeRange = candidates.filter((candidate) =>
+      episodeWithinRange(candidate.metadata?.episodeNumber, options.episodeFrom, options.episodeTo)
+    );
+    const candidatesWithLocalSizes = applyLocalFileSizes(candidatesInEpisodeRange, options.mediaRoot);
     const selected = candidatesWithLocalSizes.slice(0, remainingAssets);
     remainingAssets -= selected.length;
     const pageIssues = [...issues];

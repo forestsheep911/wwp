@@ -30,11 +30,7 @@ const METADATA_CORE_FIELDS = [
   "Runtime Minutes",
   "Directors",
   "Cast",
-  "Poster URL",
-  "AI建议最低年龄",
-  "AI年龄建议置信度",
-  "内容风险标签",
-  "AI年龄建议理由"
+  "Poster URL"
 ];
 const NON_CONTENT_METADATA_FIELDS = new Set([
   "Metadata Updated At",
@@ -56,6 +52,7 @@ const genreOptions = new Set([
   "科幻",
   "动画",
   "浪漫",
+  "同性",
   "武侠",
   "古装",
   "悬疑",

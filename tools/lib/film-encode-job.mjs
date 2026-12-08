@@ -49,7 +49,7 @@ export function claimEncodeJob(output, tempDir, plan, { resume = false, restart 
   }
 }
 
-export async function runMedia(command, args, label, job, { onProgress, timeoutMs = 0, noProgressTimeoutMs = 180_000, killGraceMs = 5000 } = {}) {
+export async function runMedia(command, args, label, job, { onProgress, progressProbe, timeoutMs = 0, noProgressTimeoutMs = 180_000, killGraceMs = 5000 } = {}) {
   console.log(`${label}: ${command} ${args.map(value => JSON.stringify(value)).join(" ")}`);
   const log = fs.openSync(path.join(job.directory, "ffmpeg.log"), "a");
   fs.writeSync(log, `\n${label}: ${JSON.stringify(args)}\n`);
@@ -60,6 +60,16 @@ export async function runMedia(command, args, label, job, { onProgress, timeoutM
         env: fs.existsSync(fontConfig) ? { ...process.env, FONTCONFIG_FILE: fontConfig } : process.env });
       let tail = "", diagnostic = null, progressBuffer = "", signal = null;
       let lastProgress = Date.now(), lastTime = -1, escalation;
+      let probeInFlight = false;
+      const readProgressProbe = async () => {
+        if (probeInFlight) return undefined;
+        if (!progressProbe) return undefined;
+        probeInFlight = true;
+        try { return await progressProbe(); }
+        catch { return undefined; }
+        finally { probeInFlight = false; }
+      };
+      let lastProgressProbe;
       const terminate = received => {
         child.kill(received);
         escalation ??= setTimeout(() => child.kill("SIGKILL"), killGraceMs);
@@ -69,7 +79,12 @@ export async function runMedia(command, args, label, job, { onProgress, timeoutM
         diagnostic = new Error(`${label}: exceeded bounded job timeout (${timeoutMs} ms)`);
         terminate("SIGTERM");
       }, timeoutMs) : null;
-      const watchdog = noProgressTimeoutMs > 0 ? setInterval(() => {
+      const watchdog = noProgressTimeoutMs > 0 ? setInterval(async () => {
+        const probeValue = await readProgressProbe();
+        if (probeValue !== undefined && probeValue !== lastProgressProbe) {
+          if (lastProgressProbe !== undefined) lastProgress = Date.now();
+          lastProgressProbe = probeValue;
+        }
         if (!diagnostic && Date.now() - lastProgress > noProgressTimeoutMs) {
           diagnostic = new Error(`${label}: no advancing media progress for ${noProgressTimeoutMs} ms; inspect source/subtitle interval`);
           terminate("SIGTERM");

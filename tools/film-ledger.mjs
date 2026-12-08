@@ -237,6 +237,12 @@ async function main() {
         failureDetail: requireOption(options, "failure_detail", "--failure-detail"),
         nextReviewAt: options.next_review_at
       }), options.json, `variant ${id}: deferred`);
+    } else if (command === "reschedule-production-review") {
+      const id = asId(requireOption(options, "variant", "--variant"));
+      output(repo.rescheduleProductionReview(id, {
+        nextReviewAt: requireOption(options, "next_review_at", "--next-review-at"),
+        failureDetail: requireOption(options, "failure_detail", "--failure-detail")
+      }), options.json, `variant ${id}: production review rescheduled`);
     } else if (command === "retry-production") {
       const id = asId(requireOption(options, "variant", "--variant"));
       const variant = variantRecord(db, id);
@@ -371,7 +377,7 @@ async function main() {
         failureDetail: ["Source evidence accepted and variant selected for production", compactDecisionDetail].filter(Boolean).join(". ")
       });
       if (selected.production_state === "evaluated") selected = repo.transitionProduction(selected.id, "selected", {
-        failureDetail: ["Production target and destination structure prepared", compactDecisionDetail].filter(Boolean).join(". ")
+        failureDetail: ["Production variant selected", compactDecisionDetail].filter(Boolean).join(". ")
       });
       if (!["selected", "qc_passed"].includes(selected.production_state)) {
         throw new Error(`select-variant requires discovered, evaluated, selected, or qc_passed state; current=${selected.production_state}`);
