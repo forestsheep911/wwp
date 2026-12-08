@@ -7,7 +7,7 @@ import { HttpsProxyAgent } from "https-proxy-agent";
 import nodeFetch from "node-fetch";
 
 import { config as loadProjectSecrets, projectEnv } from "./lib/project-secrets.mjs";
-import { uploadPosterAttachment, uploadProjectAttachment } from "./lib/notion-attachment-transport.mjs";
+import { createCoordinatedNotionFetch, uploadPosterAttachment, uploadProjectAttachment } from "./lib/notion-attachment-transport.mjs";
 import {
   buildShortDramaProperties,
   planShortDramaPublish,
@@ -107,7 +107,7 @@ function installDnsOverride() {
   };
 }
 
-function createNotionClient(token, noProxy = false) {
+async function createNotionClient(token, noProxy = false) {
   const proxyUrl = noProxy
     ? ""
     : projectEnv("NOTION_PROXY_URL") || projectEnv("HTTPS_PROXY") || projectEnv("HTTP_PROXY");
@@ -115,22 +115,12 @@ function createNotionClient(token, noProxy = false) {
     auth: token,
     timeoutMs: Number(projectEnv("NOTION_REQUEST_TIMEOUT_MS") || 30000)
   };
-  let lastRequestStartedAt = 0;
-  let queue = Promise.resolve();
-  options.fetch = (...args) => {
-    const req = queue.then(async () => {
-      const waitMs = Math.max(0, 650 - (Date.now() - lastRequestStartedAt));
-      if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
-      lastRequestStartedAt = Date.now();
-      return nodeFetch(...args);
-    });
-    queue = req.then(() => undefined, () => undefined);
-    return req;
-  };
+  const coordinated = await createCoordinatedNotionFetch(nodeFetch);
+  options.fetch = coordinated.fetch;
   if (proxyUrl) {
     options.agent = new HttpsProxyAgent(proxyUrl, { keepAlive: false });
   }
-  return new Client(options);
+  return { notion: new Client(options), close: coordinated.close };
 }
 
 async function listPageChildren(notion, pageId) {
@@ -146,6 +136,18 @@ async function listPageChildren(notion, pageId) {
     cursor = page.has_more ? page.next_cursor : undefined;
   } while (cursor);
   return blocks;
+}
+
+export async function refreshPublishedPage(notion, pageId, expectedTitle) {
+  const page = await notion.pages.retrieve({ page_id: pageId });
+  const title = page.properties?.["剧名"]?.title
+    ?.map((part) => part.plain_text ?? part.text?.content ?? "").join("");
+  if (title !== expectedTitle) throw new Error("Short drama title changed during publication; parent refresh stopped.");
+  // Child media edits may not advance the timestamp used by incremental indexing.
+  return notion.pages.update({
+    page_id: pageId,
+    properties: { 剧名: { title: splitRichText(expectedTitle) } }
+  });
 }
 
 function posterContentType(filePath) {
@@ -192,205 +194,219 @@ async function main() {
     : (projectEnv("NOTION_READ_ONLY_TOKEN") || projectEnv("NOTION_WRITE_TOKEN") || projectEnv("NOTION_TOKEN"));
 
   installDnsOverride();
-  const notion = token ? createNotionClient(token, opts.noProxy) : null;
+  const client = token ? await createNotionClient(token, opts.noProxy) : null;
+  const notion = client?.notion;
+  try {
 
-  const title = String(opts.metadata.title ?? manifest.name ?? "").trim();
-  if (!manifest.notionPageId && notion && extrasDataSourceId && title) {
-    const existing = await notion.dataSources.query({
-      data_source_id: extrasDataSourceId,
-      page_size: 5,
-      filter: { property: "剧名", title: { equals: title } }
+    const title = String(opts.metadata.title ?? manifest.name ?? "").trim();
+    if (!manifest.notionPageId && notion && extrasDataSourceId && title) {
+      const existing = await notion.dataSources.query({
+        data_source_id: extrasDataSourceId,
+        page_size: 5,
+        filter: { property: "剧名", title: { equals: title } }
+      });
+      if ((existing.results?.length ?? 0) > 1) {
+        throw new Error(`Multiple Short Dramas pages match ${title}; pass --page-id to choose the intended page.`);
+      }
+      if (existing.results?.[0]) {
+        manifest.notionPageId = existing.results[0].id;
+        if (existing.results[0].url) manifest.notionUrl = existing.results[0].url;
+      }
+    }
+
+    const existingBlocks = manifest.notionPageId && notion
+      ? await listPageChildren(notion, manifest.notionPageId)
+      : [];
+
+    const plan = planShortDramaPublish(manifest, existingBlocks);
+
+    for (const segment of plan.segmentsToUpload) {
+      const filePath = path.resolve(segment.outputPath ?? path.join(path.dirname(manifestPath), segment.fileName));
+      if (!fs.existsSync(filePath)) {
+        throw new Error(`Segment file missing on disk: ${filePath}`);
+      }
+    }
+
+    const previewProperties = buildShortDramaProperties(manifest, opts.metadata, {
+      isCreate: plan.pageAction === "create"
     });
-    if (existing.results?.[0]) {
-      manifest.notionPageId = existing.results[0].id;
-      if (existing.results[0].url) manifest.notionUrl = existing.results[0].url;
+
+    if (!opts.apply) {
+      console.log(JSON.stringify({
+        mode: "dry-run",
+        manifestPath,
+        pageAction: plan.pageAction,
+        notionPageId: plan.notionPageId,
+        properties: previewProperties,
+        poster: opts.poster ? path.resolve(opts.poster) : null,
+        segmentsToSkip: plan.segmentsToSkip.map((item) => ({
+          label: item.segment.label,
+          reason: item.reason,
+          notionBlockId: item.notionBlockId
+        })),
+        segmentsToUpload: plan.segmentsToUpload.map((seg) => ({
+          label: seg.label,
+          fileName: seg.fileName,
+          byteSize: seg.byteSize,
+          episodeCount: seg.episodeCount
+        })),
+        blocksToDeleteAfterUpload: plan.blocksToDelete
+      }, null, 2));
+      return;
     }
-  }
 
-  const existingBlocks = manifest.notionPageId && notion
-    ? await listPageChildren(notion, manifest.notionPageId)
-    : [];
-
-  const plan = planShortDramaPublish(manifest, existingBlocks);
-
-  for (const segment of plan.segmentsToUpload) {
-    const filePath = path.resolve(segment.outputPath ?? path.join(path.dirname(manifestPath), segment.fileName));
-    if (!fs.existsSync(filePath)) {
-      throw new Error(`Segment file missing on disk: ${filePath}`);
+    if (!token || !notion) {
+      throw new Error("NOTION_WRITE_TOKEN or NOTION_TOKEN is required for --apply.");
     }
-  }
 
-  const previewProperties = buildShortDramaProperties(manifest, opts.metadata, {
-    isCreate: plan.pageAction === "create"
-  });
-
-  if (!opts.apply) {
-    console.log(JSON.stringify({
-      mode: "dry-run",
-      manifestPath,
-      pageAction: plan.pageAction,
-      notionPageId: plan.notionPageId,
-      properties: previewProperties,
-      poster: opts.poster ? path.resolve(opts.poster) : null,
-      segmentsToSkip: plan.segmentsToSkip.map((item) => ({
-        label: item.segment.label,
-        reason: item.reason,
-        notionBlockId: item.notionBlockId
-      })),
-      segmentsToUpload: plan.segmentsToUpload.map((seg) => ({
-        label: seg.label,
-        fileName: seg.fileName,
-        byteSize: seg.byteSize,
-        episodeCount: seg.episodeCount
-      })),
-      blocksToDeleteAfterUpload: plan.blocksToDelete
-    }, null, 2));
-    return;
-  }
-
-  if (!token || !notion) {
-    throw new Error("NOTION_WRITE_TOKEN or NOTION_TOKEN is required for --apply.");
-  }
-
-  // Reconcile any skipped segments that matched an existing block on Notion.
-  for (const skipped of plan.segmentsToSkip) {
-    if (!skipped.segment.notionBlockId && skipped.notionBlockId) {
-      skipped.segment.notionBlockId = skipped.notionBlockId;
+    // Reconcile any skipped segments that matched an existing block on Notion.
+    for (const skipped of plan.segmentsToSkip) {
+      if (!skipped.segment.notionBlockId && skipped.notionBlockId) {
+        skipped.segment.notionBlockId = skipped.notionBlockId;
+      }
     }
-  }
 
-  let posterUploadId;
-  let posterFilename;
-  if (opts.poster) {
-    const posterPath = path.resolve(opts.poster);
-    if (!fs.existsSync(posterPath)) {
-      throw new Error(`Poster file not found: ${posterPath}`);
+    let posterUploadId;
+    let posterFilename;
+    if (opts.poster) {
+      const posterPath = path.resolve(opts.poster);
+      if (!fs.existsSync(posterPath)) {
+        throw new Error(`Poster file not found: ${posterPath}`);
+      }
+      posterFilename = path.basename(posterPath);
+      const posterResult = await uploadPosterAttachment({
+        bytes: fs.readFileSync(posterPath),
+        filename: posterFilename,
+        contentType: posterContentType(posterPath)
+      });
+      posterUploadId = posterResult.id;
     }
-    posterFilename = path.basename(posterPath);
-    const posterResult = await uploadPosterAttachment({
-      bytes: fs.readFileSync(posterPath),
-      filename: posterFilename,
-      contentType: posterContentType(posterPath)
+
+    const properties = buildShortDramaProperties(manifest, opts.metadata, {
+      isCreate: plan.pageAction === "create",
+      posterUploadId,
+      posterFilename
     });
-    posterUploadId = posterResult.id;
-  }
 
-  const properties = buildShortDramaProperties(manifest, opts.metadata, {
-    isCreate: plan.pageAction === "create",
-    posterUploadId,
-    posterFilename
-  });
-
-  if (!manifest.notionPageId) {
-    let createdPage;
-    try {
-      if (!extrasDataSourceId) throw new Error("No data_source_id configured");
-      createdPage = await notion.pages.create({
-        parent: { data_source_id: extrasDataSourceId },
+    if (!manifest.notionPageId) {
+      let createdPage;
+      try {
+        if (!extrasDataSourceId) throw new Error("No data_source_id configured");
+        createdPage = await notion.pages.create({
+          parent: { data_source_id: extrasDataSourceId },
+          properties
+        });
+      } catch (error) {
+        if (!extrasDatabaseId || (extrasDataSourceId && error.code !== "validation_error")) throw error;
+        console.error(`[publish] data_source parent failed (${error.message}); retrying with database_id`);
+        createdPage = await notion.pages.create({
+          parent: { database_id: extrasDatabaseId },
+          properties
+        });
+      }
+      manifest.notionPageId = createdPage.id;
+      if (createdPage.url) manifest.notionUrl = createdPage.url;
+      saveManifest(manifestPath, manifest);
+    } else {
+      const updatedPage = await notion.pages.update({
+        page_id: manifest.notionPageId,
         properties
       });
-    } catch (error) {
-      if (!extrasDatabaseId) throw error;
-      console.error(`[publish] data_source parent failed (${error.message}); retrying with database_id`);
-      createdPage = await notion.pages.create({
-        parent: { database_id: extrasDatabaseId },
-        properties
-      });
+      if (updatedPage.url) manifest.notionUrl = updatedPage.url;
+      saveManifest(manifestPath, manifest);
     }
-    manifest.notionPageId = createdPage.id;
-    if (createdPage.url) manifest.notionUrl = createdPage.url;
-    saveManifest(manifestPath, manifest);
-  } else {
-    const updatedPage = await notion.pages.update({
-      page_id: manifest.notionPageId,
-      properties
-    });
-    if (updatedPage.url) manifest.notionUrl = updatedPage.url;
-    saveManifest(manifestPath, manifest);
-  }
 
-  if (!manifest.uploads || typeof manifest.uploads !== "object") {
-    manifest.uploads = {};
-  }
+    if (!manifest.uploads || typeof manifest.uploads !== "object") {
+      manifest.uploads = {};
+    }
 
-  const uploadedSummary = [];
-  for (const segment of plan.segmentsToUpload) {
-    const filePath = path.resolve(segment.outputPath ?? path.join(path.dirname(manifestPath), segment.fileName));
-    const stat = fs.statSync(filePath);
-    console.error(`[publish] uploading ${segment.label} (${segment.fileName}, ${(stat.size / (1024 * 1024)).toFixed(1)} MiB)...`);
-    const fileUploadId = await uploadProjectAttachment({
-      file: {
-        name: segment.fileName,
-        path: filePath,
-        size: stat.size
-      },
-      options: { partMiB: opts.partMiB },
-      manifest,
-      manifestPath,
-      token,
-      contentType: "video/mp4"
-    });
+    const uploadedSummary = [];
+    for (const segment of plan.segmentsToUpload) {
+      const filePath = path.resolve(segment.outputPath ?? path.join(path.dirname(manifestPath), segment.fileName));
+      const stat = fs.statSync(filePath);
+      console.error(`[publish] uploading ${segment.label} (${segment.fileName}, ${(stat.size / (1024 * 1024)).toFixed(1)} MiB)...`);
+      const fileUploadId = await uploadProjectAttachment({
+        file: {
+          name: segment.fileName,
+          path: filePath,
+          size: stat.size
+        },
+        options: { partMiB: opts.partMiB },
+        manifest,
+        manifestPath,
+        token,
+        contentType: "video/mp4"
+      });
 
-    const captionText = segment.notionCaption || segment.label || segment.fileName;
-    const appended = await notion.blocks.children.append({
-      block_id: manifest.notionPageId,
-      children: [
-        {
-          type: "video",
-          video: {
-            type: "file_upload",
-            file_upload: { id: fileUploadId },
-            caption: splitRichText(captionText)
+      const captionText = segment.notionCaption || segment.label || segment.fileName;
+      const appended = await notion.blocks.children.append({
+        block_id: manifest.notionPageId,
+        children: [
+          {
+            type: "video",
+            video: {
+              type: "file_upload",
+              file_upload: { id: fileUploadId },
+              caption: splitRichText(captionText)
+            }
           }
-        }
-      ]
-    });
-    const createdBlock = appended.results?.find((block) => block.type === "video");
-    segment.fileUploadId = fileUploadId;
-    if (createdBlock?.id) {
-      segment.notionBlockId = createdBlock.id;
+        ]
+      });
+      const createdBlock = appended.results?.find((block) => block.type === "video");
+      // Shared transport reloads the manifest while resuming, replacing segment objects.
+      const savedSegment = manifest.segments.find((item) => item.fileName === segment.fileName);
+      if (!savedSegment) throw new Error(`Uploaded segment is missing from manifest: ${segment.fileName}`);
+      savedSegment.fileUploadId = fileUploadId;
+      if (createdBlock?.id) {
+        savedSegment.notionBlockId = createdBlock.id;
+      }
+      savedSegment.publishedAt = new Date().toISOString();
+      saveManifest(manifestPath, manifest);
+      uploadedSummary.push({
+        label: segment.label,
+        fileName: segment.fileName,
+        fileUploadId,
+        notionBlockId: savedSegment.notionBlockId ?? null
+      });
     }
-    segment.publishedAt = new Date().toISOString();
+
+    const deletedBlocks = [];
+    const remainingPendingDeletes = [];
+    for (const item of plan.blocksToDelete) {
+      try {
+        console.error(`[publish] deleting replaced tail block ${item.notionBlockId} (${item.label ?? item.fileName ?? ""})...`);
+        await notion.blocks.delete({ block_id: item.notionBlockId });
+        deletedBlocks.push(item);
+      } catch (error) {
+        console.error(`[publish] failed to delete replaced block ${item.notionBlockId}: ${error.message}`);
+        remainingPendingDeletes.push(item);
+      }
+    }
+    if (remainingPendingDeletes.length > 0) {
+      manifest.pendingBlockDeletes = remainingPendingDeletes;
+    } else {
+      delete manifest.pendingBlockDeletes;
+    }
+    if (uploadedSummary.length > 0 || deletedBlocks.length > 0) {
+      await refreshPublishedPage(notion, manifest.notionPageId, title);
+    }
     saveManifest(manifestPath, manifest);
-    uploadedSummary.push({
-      label: segment.label,
-      fileName: segment.fileName,
-      fileUploadId,
-      notionBlockId: segment.notionBlockId ?? null
-    });
-  }
 
-  const deletedBlocks = [];
-  const remainingPendingDeletes = [];
-  for (const item of plan.blocksToDelete) {
-    try {
-      console.error(`[publish] deleting replaced tail block ${item.notionBlockId} (${item.label ?? item.fileName ?? ""})...`);
-      await notion.blocks.delete({ block_id: item.notionBlockId });
-      deletedBlocks.push(item);
-    } catch (error) {
-      console.error(`[publish] failed to delete replaced block ${item.notionBlockId}: ${error.message}`);
-      remainingPendingDeletes.push(item);
-    }
+    console.log(JSON.stringify({
+      mode: "applied",
+      manifestPath,
+      notionPageId: manifest.notionPageId,
+      notionUrl: manifest.notionUrl ?? null,
+      skippedCount: plan.segmentsToSkip.length,
+      uploadedCount: uploadedSummary.length,
+      deletedReplacedCount: deletedBlocks.length,
+      uploaded: uploadedSummary,
+      deletedBlocks,
+      nextSyncCommand: "pnpm --filter @wwpdw/api run sync:meta -- --section=extras"
+    }, null, 2));
+  } finally {
+    client?.close();
   }
-  if (remainingPendingDeletes.length > 0) {
-    manifest.pendingBlockDeletes = remainingPendingDeletes;
-  } else {
-    delete manifest.pendingBlockDeletes;
-  }
-  saveManifest(manifestPath, manifest);
-
-  console.log(JSON.stringify({
-    mode: "applied",
-    manifestPath,
-    notionPageId: manifest.notionPageId,
-    notionUrl: manifest.notionUrl ?? null,
-    skippedCount: plan.segmentsToSkip.length,
-    uploadedCount: uploadedSummary.length,
-    deletedReplacedCount: deletedBlocks.length,
-    uploaded: uploadedSummary,
-    deletedBlocks,
-    nextSyncCommand: "pnpm --filter @wwpdw/api run sync:meta -- --section=extras"
-  }, null, 2));
 }
 
 if (process.argv[1] && pathToFileURL(fs.realpathSync(process.argv[1])).href.toLowerCase() === import.meta.url.toLowerCase()) {

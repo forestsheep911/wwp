@@ -13,6 +13,22 @@ export async function uploadProjectAttachment(input) {
   return uploadProjectFile(input);
 }
 
+export async function createCoordinatedNotionFetch(fetchImpl) {
+  const { Coordinator } = await import(transportUrl("lib/coordinator.mjs"));
+  const coordinator = new Coordinator();
+  return {
+    fetch: (...args) => coordinator.api(async () => {
+      const response = await fetchImpl(...args);
+      if (response.status === 429) {
+        const retryAfter = Number(response.headers.get("retry-after") || 60);
+        coordinator.pause("api", Math.max(1000, (Number.isFinite(retryAfter) ? retryAfter : 60) * 1000));
+      }
+      return response;
+    }),
+    close: () => coordinator.close()
+  };
+}
+
 // Retain fetched poster bytes locally and hand the durable file to shared transport.
 export async function uploadPosterAttachment({ bytes, filename, contentType }) {
   const fs = await import("node:fs");
