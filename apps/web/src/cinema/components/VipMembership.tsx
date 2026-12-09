@@ -1,10 +1,13 @@
-import { type FormEvent, useState } from "react";
+import { X } from "lucide-react";
+import { type FormEvent, useId, useLayoutEffect, useRef, useState } from "react";
 import { VIP_MAX_DURATION_DAYS, VIP_TYPES, type AuthCheckResponse, type VipType } from "@wwpdw/shared";
 import { errorMessage, issueVipCode, redeemVipCode } from "../../api";
 import { Button } from "../../components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../../components/ui/dialog";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
+import { installPenTapCompatibility } from "../../components/ui/pen-tap";
+
+let activeVipDialog: HTMLDialogElement | undefined;
 
 export function VipMembershipDialog({ open, onOpenChange, member, onRedeemed }: {
   open: boolean;
@@ -16,6 +19,28 @@ export function VipMembershipDialog({ open, onOpenChange, member, onRedeemed }: 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const descriptionId = useId();
+
+  function dismiss() {
+    dialogRef.current?.close();
+    onOpenChange(false);
+  }
+
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (!open || !dialog) return;
+    if (activeVipDialog !== dialog) activeVipDialog?.close();
+    dialog.showModal();
+    activeVipDialog = dialog;
+    const removePenTap = installPenTapCompatibility(dialog);
+    return () => {
+      removePenTap();
+      dialog.close();
+      if (activeVipDialog === dialog) activeVipDialog = undefined;
+    };
+  }, [open]);
 
   async function redeem(event: FormEvent) {
     event.preventDefault();
@@ -37,14 +62,24 @@ export function VipMembershipDialog({ open, onOpenChange, member, onRedeemed }: 
 
   const memberships = VIP_TYPES.filter((type) => member.vipTypes?.includes(type.id));
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{member.canPlay ? "VIP 会员" : "升级为 VIP"}</DialogTitle>
-          <DialogDescription>
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      aria-describedby={descriptionId}
+      className="fixed inset-x-0 top-auto bottom-0 m-0 max-h-[calc(100dvh-0.75rem)] w-full max-w-none overflow-y-auto overscroll-contain rounded-t-2xl border border-slate-800 bg-slate-950 text-slate-100 shadow-2xl backdrop:bg-black/70 backdrop:backdrop-blur-sm sm:m-auto sm:top-0 sm:w-[min(92vw,520px)] sm:rounded-lg"
+      onCancel={event => { event.preventDefault(); dismiss(); }}
+      onClick={event => { if (event.target === event.currentTarget) dismiss(); }}
+    >
+      <div className="relative grid gap-4 p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:p-6">
+        <header className="grid gap-1.5 pr-10">
+          <h2 id={titleId} className="text-lg font-semibold">{member.canPlay ? "VIP 会员" : "升级为 VIP"}</h2>
+          <p id={descriptionId} className="text-sm leading-6 text-slate-400">
             {memberships.length ? "可兑换新类型或为已有的限时 VIP 续期。" : "当前账号可以浏览片库。输入运营方发放的兑换码后即可观看对应片源。"}
-          </DialogDescription>
-        </DialogHeader>
+          </p>
+        </header>
+        <Button type="button" size="icon" variant="ghost" className="absolute right-3 top-3 text-slate-500 sm:right-4 sm:top-4" aria-label="关闭" onClick={dismiss}>
+          <X className="h-4 w-4" />
+        </Button>
         {memberships.length > 0 && (
           <ul className="grid gap-1 text-sm">
             {memberships.map(({ id, label }) => (
@@ -59,8 +94,8 @@ export function VipMembershipDialog({ open, onOpenChange, member, onRedeemed }: 
           {notice && <p role="status" className="text-sm text-emerald-300">{notice}</p>}
           <Button type="submit" disabled={loading}>{loading ? "正在兑换…" : "兑换"}</Button>
         </form>
-      </DialogContent>
-    </Dialog>
+      </div>
+    </dialog>
   );
 }
 

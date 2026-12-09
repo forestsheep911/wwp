@@ -12,8 +12,10 @@ const redesignStyles = read("../src/cinema/redesign.css");
 test("touch navigation keeps labelled search and groups secondary destinations", () => {
   assert.match(layout, /aria-label="搜索影片"/);
   assert.match(layout, /aria-label="更多功能"/);
-  for (const label of ["浏览与发现", "我的观影", "服务与账户"]) assert.ok(layout.includes(label));
-  assert.match(layout, /label: "个人中心"[\s\S]*?onActiveTabChange\("profile"\)/);
+  for (const label of ["浏览与发现", "我的观影", "帮助与设置"]) assert.ok(layout.includes(label));
+  assert.match(layout, /onOpenCenter=\{\(\) => onActiveTabChange\("profile"\)\}/);
+  const account = layout.slice(layout.indexOf("function AccountMenu("));
+  assert.doesNotMatch(account, /onOpen(?:Favorites|Forum|History|NowPlaying)/);
   assert.match(layout, /aria-label="手机快捷导航"/);
   assert.match(redesignStyles, /@media \(max-width: 1023px\)[\s\S]*?\.cinema-desktop-nav, \.cinema-header-search\s*\{\s*display: none/);
 });

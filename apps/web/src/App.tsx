@@ -1417,8 +1417,12 @@ function CinemaApp() {
     options: { syncHistory?: boolean; title?: string } = {}
   ) {
     if (!canPlay) {
-      pendingSeekSecondsRef.current = undefined;
-      setPlaybackOpening(false);
+      if (options.syncHistory === false) {
+        closePlayer();
+      } else {
+        pendingSeekSecondsRef.current = undefined;
+        setPlaybackOpening(false);
+      }
       setVipOpen(true);
       return;
     }
@@ -3470,7 +3474,7 @@ function CinemaApp() {
       if (nextRoute.playerAssetKey && (nextRoute.playerAssetKey !== playback?.assetKey || !playback?.freePlayback)) {
         void enterFreePlayback(nextRoute.playerAssetKey, undefined, { syncHistory: false });
       }
-      if (nextRoute.playerAssetKey && nextRoute.playerLine !== "free") {
+      if (canPlay && nextRoute.playerAssetKey && nextRoute.playerLine !== "free") {
         writeRoute({ ...nextRoute, playerLine: "free" }, "replace");
       }
     }
