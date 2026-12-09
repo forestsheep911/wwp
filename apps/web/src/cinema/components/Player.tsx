@@ -146,7 +146,7 @@ function ArtPlayerView({
       autoplay: false,
       autoSize: true,
       autoPlayback: initialSeekRef.current === undefined,
-      highlight: highlights?.length ? highlights : undefined,
+      highlight: highlights ?? [],
       hotkey: true,
       mutex: true,
       setting: true,
