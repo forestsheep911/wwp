@@ -10,7 +10,7 @@ import {
   DialogTitle
 } from "../../components/ui/dialog";
 import { directDownloadName, triggerDirectDownload } from "../download";
-import { formatLongDate } from "../format";
+import { formatDateTime } from "../format";
 import { copy } from "../i18n";
 
 export interface DirectDownloadDialogState {
@@ -90,7 +90,7 @@ export function DirectDownloadDialog({
               <p className="line-clamp-2 font-semibold leading-6 text-slate-100">{state.title}</p>
               <p className="mt-1 break-all text-xs leading-5 text-slate-500">{fileName}</p>
               {state.expiresAt ? (
-                <p className="mt-2 text-xs text-amber-200">{copy.download.expiresAt(formatLongDate(state.expiresAt))}</p>
+                <p className="mt-2 text-xs text-amber-200">{copy.download.expiresAt(formatDateTime(state.expiresAt))}</p>
               ) : null}
             </div>
             <Button className="w-full" size="lg" type="button" onClick={onDownloadAgain}>

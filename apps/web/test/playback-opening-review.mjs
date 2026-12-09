@@ -140,6 +140,12 @@ try {
     await player.goto(`${origin}/watch/v_test?line=free&detail=w_test&t=42`);
     await expect(player.getByText("选集 · 第 2 / 2 集", { exact: true })).toBeVisible();
   });
+  await scenario("download dialog shows the local expiry time to the minute", async ({ page }) => {
+    await page.goto(`${origin}/works/w_test`);
+    await page.getByRole("button", { name: "下载原始文件 · 第 1–2 集", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "下载已准备好" });
+    await expect(dialog.getByText(/临时地址有效期至.*08:17/)).toBeVisible();
+  }, { blockPopup: true });
   await scenario("watch link plays in the same tab", async ({ context, page, calls }) => {
     await page.goto(`${origin}/watch/v_test`);
     await expectDirectPlayer(page, calls);
