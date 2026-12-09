@@ -67,8 +67,7 @@ import {
   type BrowseFilterDecade,
   type BrowseFilterKind,
   type BrowseFilterRating,
-  type BrowseFilterState,
-  type BrowseFilterAvailability
+  type BrowseFilterState
 } from "../browse-filter";
 import { copy } from "../i18n";
 import { tspdtImdbIds } from "../tspdt-id-map";
@@ -572,7 +571,6 @@ function LibraryFilter({ filter, open, genres, onOpenChange, onChange }: {
         <FilterChoiceRow label="年代" value={draft.decade} options={[["all", "不限"], ["2020s", "2020 年代"], ["2010s", "2010 年代"], ["2000s", "2000 年代"], ["1990s", "1990 年代"], ["1980s", "1980 年代"], ["1970s", "1970 年代"], ["1960s", "1960 年代"], ["1950s", "1950 年代"], ["pre1950", "1949 年以前"]]} onChange={value => update("decade", value as BrowseFilterDecade)} />
         <FilterChoiceRow label="综合评分 / 100" value={draft.rating} options={[["all", "不限"], ["70", "70+"], ["80", "80+"], ["90", "90+"]]} onChange={value => update("rating", value as BrowseFilterRating)} />
         <FilterMultiChoiceRow label="题材（可多选）" values={draft.genres} options={genres} onChange={value => update("genres", value)} />
-        <FilterChoiceRow label="准备状态" value={draft.availability} options={[["all", "不限"], ["publicPrepared", "即刻播放"]]} onChange={value => update("availability", value as BrowseFilterAvailability)} />
         </div>
       </div>
       <div className="library-filter-footer">

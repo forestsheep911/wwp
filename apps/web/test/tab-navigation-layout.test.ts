@@ -57,3 +57,23 @@ test("the library filter dialog contains keyboard and touch scrolling", () => {
   assert.match(scrollStyles, /scrollbar-gutter: stable/);
   assert.match(redesignStyles, /\.library-filter-scroll:focus-visible/);
 });
+
+test("home page headings use sans-serif Heiti instead of serif fonts", () => {
+  const homePageStyles = readFileSync(
+    new URL("../src/cinema/home-page.css", import.meta.url),
+    "utf8",
+  );
+  assert.doesNotMatch(homePageStyles, /SimSun|Songti SC|Noto Serif/);
+  assert.match(homePageStyles, /--home-display:[^;]*PingFang SC[^;]*Microsoft YaHei[^;]*sans-serif/);
+  assert.match(homePageStyles, /\.cinema-home-feature-copy h2\s*\{[^}]*font-family:\s*var\(--home-display\)/);
+});
+
+test("retired cache preparation entries are hidden from user navigation and filters", () => {
+  const profileSource = readFileSync(
+    new URL("../src/cinema/components/ProfilePage.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.doesNotMatch(layoutSource, /copy\.layout\.tasks|>准备<|onSelect=\{onOpenTasks\}/);
+  assert.doesNotMatch(profileSource, /准备任务|已准备影片/);
+  assert.doesNotMatch(librarySource, /label="准备状态"/);
+});

@@ -6,9 +6,7 @@ import {
   CircleUserRound,
   Clapperboard,
   Clock3,
-  Database,
   Library,
-  ListChecks,
   LogOut,
   MessageCircle,
   MessageSquarePlus,
@@ -33,7 +31,7 @@ interface ProfilePageProps {
   skin: AppSkin;
   onLock: () => void;
   onOpenAdmin: () => void;
-  onOpenCached: () => void;
+  onOpenCached?: () => void;
   onOpenFavorites: () => void;
   onOpenForum: () => void;
   onOpenHelp: () => void;
@@ -43,7 +41,7 @@ interface ProfilePageProps {
   onOpenNowPlaying: () => void;
   onOpenProfile: () => void;
   onOpenSpending: () => void;
-  onOpenTasks: () => void;
+  onOpenTasks?: () => void;
   onToggleTheme: () => void;
   onSkinChange: (skin: AppSkin) => void;
 }
@@ -59,7 +57,6 @@ export function ProfilePage({
   skin,
   onLock,
   onOpenAdmin,
-  onOpenCached,
   onOpenFavorites,
   onOpenForum,
   onOpenHelp,
@@ -69,7 +66,6 @@ export function ProfilePage({
   onOpenNowPlaying,
   onOpenProfile,
   onOpenSpending,
-  onOpenTasks,
   onToggleTheme,
   onSkinChange
 }: ProfilePageProps) {
@@ -94,11 +90,9 @@ export function ProfilePage({
       <ProfileSection title="我的片库">
         <ProfileAction icon={<Library />} label="我的片单" detail="喜欢、想看和已经看过的影片" href="/favorites" onClick={onOpenFavorites} />
         <ProfileAction icon={<Clock3 />} label="播放历史" detail="接着看" href="/history" onClick={onOpenHistory} />
-        <ProfileAction icon={<Database />} label="已准备影片" detail="当前可以直接播放的资源" href="/cached" onClick={onOpenCached} />
       </ProfileSection>
 
       <ProfileSection title="观看动态">
-        <ProfileAction icon={<ListChecks />} label="准备任务" detail="查看准备进度和结果" href="/tasks" onClick={onOpenTasks} />
         <ProfileAction icon={<Clapperboard />} label="最近在看" detail="家庭影院近期播放" href="/now-playing" onClick={onOpenNowPlaying} />
         <ProfileAction icon={<MessageCircle />} label="家庭讨论" detail="分享片单和观后感" href="/forum" onClick={onOpenForum} />
       </ProfileSection>
@@ -116,14 +110,14 @@ export function ProfilePage({
               detail="查看管理员通知"
               href="/profile/notices" onClick={onOpenNotices}
             />
-            <ProfileAction icon={<ReceiptText />} label="代币记录" detail="查看准备和播放消耗" href="/profile/usage" onClick={onOpenSpending} />
+            <ProfileAction icon={<ReceiptText />} label="代币记录" detail="查看历史消费记录" href="/profile/usage" onClick={onOpenSpending} />
             <ProfileAction icon={<Settings2 />} label="账号与设备" detail="姓名、通行码和登录设备" onClick={onOpenProfile} />
           </>
         ) : null}
         {showAdmin ? (
           <ProfileAction icon={<ShieldCheck />} label="管理后台" detail="成员、资源和系统管理" href="/admin" onClick={onOpenAdmin} />
         ) : null}
-        <ProfileAction icon={<BookOpen />} label="使用说明" detail="播放、准备和代币说明" href="/help" onClick={onOpenHelp} />
+        <ProfileAction icon={<BookOpen />} label="使用说明" detail="播放和使用说明" href="/help" onClick={onOpenHelp} />
         <ProfileAction
           icon={theme === "dark" ? <Sun /> : <Moon />}
           label={theme === "dark" ? "切换浅色外观" : "切换深色外观"}
