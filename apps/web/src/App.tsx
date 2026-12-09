@@ -387,6 +387,13 @@ function CinemaApp() {
   const [cacheRequestAssetKeys, setCacheRequestAssetKeys] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [history, setHistory] = useState<PlaybackHistoryEntry[]>(() => readJsonStorage(historyStorageKey, []));
+  useEffect(() => {
+    function syncHistory(event: StorageEvent) {
+      if (event.key === historyStorageKey) setHistory(readJsonStorage<PlaybackHistoryEntry[]>(historyStorageKey, []));
+    }
+    window.addEventListener("storage", syncHistory);
+    return () => window.removeEventListener("storage", syncHistory);
+  }, []);
   const [favorites, setFavorites] = useState<FavoriteEntry[]>([]);
   const [collectionRevision, setCollectionRevision] = useState("0");
   const [collectionUndoId, setCollectionUndoId] = useState<string>();
@@ -1439,7 +1446,8 @@ function CinemaApp() {
         throw new Error("此规格暂时没有可直接播放的文件地址。");
       }
       const nextPlayback = buildFreePlayback(response, result, options.title);
-      setPlaybackInitialSeekSeconds(pendingSeekSecondsRef.current);
+      const startSeconds = pendingSeekSecondsRef.current;
+      setPlaybackInitialSeekSeconds(startSeconds);
       pendingSeekSecondsRef.current = undefined;
       setPlayback(nextPlayback);
       setPlaybackOpening(false);
@@ -1447,7 +1455,8 @@ function CinemaApp() {
       if (options.syncHistory !== false) {
         writeRoute(routeForCurrentView({
           playerAssetKey: nextPlayback.assetKey,
-          playerLine: "free"
+          playerLine: "free",
+          playerStartSeconds: startSeconds
         }), "push");
       }
     } catch (playbackError) {
@@ -1457,10 +1466,33 @@ function CinemaApp() {
     }
   }
 
-  async function selectResult(result: ResultWithCache, variant: MediaVariant, startSeconds?: number) {
-    pendingSeekSecondsRef.current = startSeconds;
+  function openFreePlaybackTab(
+    assetKey: string,
+    result?: SearchResult,
+    options: { workKey?: string; startSeconds?: number; title?: string } = {}
+  ) {
+    if (canPlay) {
+      const playerUrl = routeUrl(routeForCurrentView({
+        detailAssetKey: options.workKey,
+        playerAssetKey: assetKey,
+        playerLine: "free",
+        playerStartSeconds: options.startSeconds
+      }));
+      const playerWindow = window.open(playerUrl, "_blank");
+      if (playerWindow) {
+        playerWindow.opener = null;
+        return;
+      }
+    }
+    pendingSeekSecondsRef.current = options.startSeconds;
+    void enterFreePlayback(assetKey, result, { title: options.title });
+  }
+
+  function selectResult(result: ResultWithCache, variant: MediaVariant, startSeconds?: number) {
     const target = variantToCacheTarget(result, variant);
-    await enterFreePlayback(variant.assetKey, target, {
+    openFreePlaybackTab(variant.assetKey, target, {
+      workKey: result.assetKey,
+      startSeconds,
       title: `${result.title} / ${variantSpecText(result.title, variant)}`
     });
   }
@@ -1603,13 +1635,14 @@ function CinemaApp() {
       result
     };
     setHistory((currentHistory) => {
-      const previous = currentHistory.find(item => item.assetKey === response.assetKey);
+      const latestHistory = readJsonStorage(historyStorageKey, currentHistory);
+      const previous = latestHistory.find(item => item.assetKey === response.assetKey);
       const next = [{
         ...entry,
         result: result ?? previous?.result,
         contentType: entry.contentType ?? previous?.contentType,
         contentLength: entry.contentLength ?? previous?.contentLength
-      }, ...currentHistory.filter((item) => item.assetKey !== response.assetKey)].slice(0, 20);
+      }, ...latestHistory.filter((item) => item.assetKey !== response.assetKey)].slice(0, 20);
       writeJsonStorage(historyStorageKey, next);
       return next;
     });
@@ -3406,6 +3439,7 @@ function CinemaApp() {
     }
 
     if (initialPermittedRoute.playerAssetKey) {
+      pendingSeekSecondsRef.current = initialPermittedRoute.playerStartSeconds;
       void enterFreePlayback(initialPermittedRoute.playerAssetKey, undefined, { syncHistory: false });
     }
   }, [activeTab, initialRoute.playerAssetKey, query, role, unlocked]);
@@ -3472,6 +3506,7 @@ function CinemaApp() {
       }
 
       if (nextRoute.playerAssetKey && (nextRoute.playerAssetKey !== playback?.assetKey || !playback?.freePlayback)) {
+        pendingSeekSecondsRef.current = nextRoute.playerStartSeconds;
         void enterFreePlayback(nextRoute.playerAssetKey, undefined, { syncHistory: false });
       }
       if (canPlay && nextRoute.playerAssetKey && nextRoute.playerLine !== "free") {
@@ -3857,7 +3892,6 @@ function CinemaApp() {
       <>
         <Player
           playback={playback}
-          freePlayback={Boolean(playback.freePlayback)}
           orientation={activePlaybackWork?.metadata?.aspectOrientation}
           initialSeekSeconds={playbackInitialSeekSeconds}
           playlist={activePlayerPlaylist}
@@ -4149,7 +4183,7 @@ function CinemaApp() {
             cachedAssets={cachedAssets}
             creditPolicy={creditPolicy}
             loading={cachedAssetsLoading}
-            onOpen={(cachedAsset) => void enterFreePlayback(cachedAsset.assetKey, undefined, { title: cachedAsset.title })}
+            onOpen={(cachedAsset) => openFreePlaybackTab(cachedAsset.assetKey, undefined, { title: cachedAsset.title })}
             onRefresh={() => void refreshCachedAssets()}
           />
         )}
@@ -4157,7 +4191,7 @@ function CinemaApp() {
           <HistoryPanel
             items={history}
             onClear={clearHistory}
-            onPlay={(assetKey, result) => void enterFreePlayback(assetKey, result)}
+            onPlay={(assetKey, result) => openFreePlaybackTab(assetKey, result)}
           />
         )}
         favorites={(
@@ -4259,7 +4293,7 @@ function CinemaApp() {
             currentMemberId={member?.id}
             loadingCached={cachedAssetsLoading}
             preparingItems={trackedItems}
-            onOpenPlayer={(assetKey, result) => void enterFreePlayback(assetKey, result)}
+            onOpenPlayer={(assetKey, result) => openFreePlaybackTab(assetKey, result)}
             onRefreshCached={() => void refreshCachedAssets()}
           />
         )}
@@ -4310,7 +4344,7 @@ function CinemaApp() {
           <TaskDock
             creditPolicy={creditPolicy}
             items={trackedItems}
-            onOpenPlayer={(assetKey, result) => void enterFreePlayback(assetKey, result)}
+            onOpenPlayer={(assetKey, result) => openFreePlaybackTab(assetKey, result)}
           onOpenTasks={() => navigateToTab("tasks")}
         />
       ) : null}

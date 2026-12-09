@@ -7,7 +7,19 @@ const { chromium, expect } = createRequire(import.meta.url)("playwright/test");
 const origin = process.env.WWP_REVIEW_ORIGIN ?? "http://127.0.0.1:5294";
 const title = "播放线路交接测试";
 const assetKey = "video-test";
-const entries = [{ kind: "video", id: "v_test", key: assetKey, title, path: "/watch/v_test", aliases: [] }];
+const workKey = "work-test";
+const entries = [
+  { kind: "video", id: "v_test", key: assetKey, title, path: "/watch/v_test", aliases: [] },
+  { kind: "work", id: "w_test", key: workKey, title, path: "/works/w_test", aliases: [] }
+];
+const work = {
+  assetKey: workKey, title, source: "notion", summary: "", durationLabel: "", updatedAt: "2026-12-09",
+  metadata: { kind: "tv" },
+  variants: [{
+    assetKey, title, label: "第 1–2 集", kind: "video", summary: "",
+    metadata: { chapters: [{ episodeNumber: 1, startSeconds: 0 }, { episodeNumber: 2, startSeconds: 42 }] }
+  }]
+};
 const asset = { assetKey, title, status: "ready", line: "domestic", preparedLines: ["domestic", "international"] };
 const browser = await chromium.launch({ headless: true, channel: process.env.WWP_REVIEW_BROWSER ?? "chromium" });
 
@@ -28,8 +40,9 @@ async function scenario(name, run, { billingEnabled = false, blockPopup = false 
     const path = url.pathname;
     calls.push({ path, line: url.searchParams.get("line"), body: request.postDataJSON() });
     let body = {};
-    if (path.endsWith("/auth/check")) body = { ok: true, role: "member", member: { id: "test", name: "测试" } };
+    if (path.endsWith("/auth/check")) body = { ok: true, role: "member", csrfToken: "fixture", member: { id: "test", name: "测试" } };
     else if (path.endsWith("/public-routes")) body = { entries };
+    else if (path === `/api/library-assets/${workKey}`) body = { result: work };
     else if (path.endsWith("/credit-policy")) body = { billingEnabled, unitSymbol: "🍀", playbackReplayFreeHours: 168 };
     else if (path.endsWith("/credit-preview")) body = {
       action: "playback", assetKey, title, line: request.postDataJSON().line,
@@ -69,6 +82,7 @@ async function scenario(name, run, { billingEnabled = false, blockPopup = false 
 
 async function expectDirectPlayer(page, calls) {
   await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
+  await expect(page.getByText("正在播放 · 站内播放", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("dialog")).toHaveCount(0);
   assert.equal(calls.filter(({ path }) => path.includes("/playback-admission/")).length, 0);
   assert.equal(calls.filter(({ path }) => path.endsWith("/direct-download")).length > 0, true);
@@ -76,11 +90,30 @@ async function expectDirectPlayer(page, calls) {
 }
 
 try {
-  await scenario("cached play opens the site player without a line chooser", async ({ context, page, calls }) => {
+  await scenario("play opens the site player in a new tab", async ({ context, page, calls }) => {
+    await page.goto(`${origin}/cached`);
+    const playerPage = context.waitForEvent("page");
+    await page.getByRole("button", { name: "播放", exact: true }).click();
+    await expectDirectPlayer(await playerPage, calls);
+    assert.equal(context.pages().length, 2);
+    assert.equal(new URL(page.url()).pathname, "/cached");
+  });
+  await scenario("play falls back to the current tab when popups are blocked", async ({ context, page, calls }) => {
     await page.goto(`${origin}/cached`);
     await page.getByRole("button", { name: "播放", exact: true }).click();
     await expectDirectPlayer(page, calls);
     assert.equal(context.pages().length, 1);
+  }, { blockPopup: true });
+  await scenario("work playback opens a new tab and preserves the episode list", async ({ context, page }) => {
+    await page.goto(`${origin}/works/w_test`);
+    const play = page.getByRole("button", { name: "播放 · 第 1–2 集", exact: true });
+    await expect(play).toBeVisible();
+    const [player] = await Promise.all([context.waitForEvent("page"), play.click()]);
+    await player.waitForURL("**/watch/v_test?line=free&detail=w_test");
+    await expect(player.getByText("选集 · 第 1 / 2 集", { exact: true })).toBeVisible();
+    assert.equal(new URL(page.url()).pathname, "/works/w_test");
+    await player.goto(`${origin}/watch/v_test?line=free&detail=w_test&t=42`);
+    await expect(player.getByText("选集 · 第 2 / 2 集", { exact: true })).toBeVisible();
   });
   await scenario("watch link plays in the same tab", async ({ context, page, calls }) => {
     await page.goto(`${origin}/watch/v_test`);

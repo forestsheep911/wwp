@@ -49,6 +49,19 @@ test("watch links without a valid explicit line still require a line selection",
  assert.equal(parse("/?line=domestic").playerLine, undefined);
  assert.equal(serialize("/?line=domestic"), "/");
 });
+test("watch links preserve the associated work and a requested chapter start", () => {
+  const route = parse("/watch/v_abc?line=free&detail=w_abc&t=42.5");
+  assert.equal(route.detailAssetKey, "notion-page-1");
+  assert.equal(route.playerStartSeconds, 42.5);
+  assert.equal(routeUrl(route, root), "/watch/v_abc?line=free&detail=w_abc&t=42.5");
+  assert.equal(parse("/watch/v_abc?t=-1").playerStartSeconds, undefined);
+  assert.equal(parse("/watch/v_abc?t=0").playerStartSeconds, 0);
+});
+test("watch links still work before a video has a public identity", () => {
+  const route = parse("/library?play=unknown-video&line=free");
+  assert.equal(routeUrl(route, root), "/library?play=unknown-video&line=free");
+  assert.equal(parse(routeUrl(route, root)).playerAssetKey, "unknown-video");
+});
 test("unknown and malformed addresses do not silently become the library", () => {
  assert.equal(parse("/nonsense").page, "notFound"); assert.equal(parse("/%ZZ").page, "notFound");
 });

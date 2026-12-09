@@ -322,7 +322,6 @@ export interface PlayerEpisodeItem {
 
 export function Player({
   playback,
-  freePlayback = false,
   orientation,
   initialSeekSeconds,
   playlist,
@@ -334,7 +333,6 @@ export function Player({
   onRenewPlayback
 }: {
   playback: PlaybackResponse;
-  freePlayback?: boolean;
   orientation?: "portrait" | "landscape";
   initialSeekSeconds?: number;
   playlist?: PlayerEpisodeItem[];
@@ -420,11 +418,9 @@ export function Player({
       <div className="mx-auto grid max-w-6xl gap-4 sm:gap-5">
         <div className="grid gap-3 px-3 pt-4 sm:flex sm:items-center sm:justify-between sm:px-0 sm:pt-0">
           <div className="min-w-0">
-            <p className="text-xs font-semibold text-emerald-300">
-              {copy.player.nowPlaying}
-              {freePlayback ? " · 站内播放" : ""}
-              {currentEpisode?.episodeNumber !== undefined ? ` · 第 ${currentEpisode.episodeNumber} 集` : ""}
-            </p>
+            {currentEpisode?.episodeNumber !== undefined && (
+              <p className="text-xs font-semibold text-emerald-300">第 {currentEpisode.episodeNumber} 集</p>
+            )}
             <h1 className="mt-1 line-clamp-3 text-xl font-semibold text-slate-50 sm:text-2xl">{playback.title}</h1>
           </div>
           <div className="flex flex-wrap items-center gap-2">

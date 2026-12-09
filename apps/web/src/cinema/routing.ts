@@ -19,6 +19,7 @@ export interface CinemaRoute {
   detailAssetKey?: string;
   playerAssetKey?: string;
   playerLine?: RoutePlaybackLine;
+  playerStartSeconds?: number;
 }
 
 interface CinemaHistoryState {
@@ -115,6 +116,8 @@ export function routeFromUrl(url: URL): CinemaRoute {
   const personKey = person?.[1] ?? (legacyPerson ? legacyPerson[1] : undefined) ?? params.get("person") ?? undefined;
   const workKey = work?.[1] ?? legacyWork?.[1] ?? params.get("detail") ?? undefined;
   const videoKey = watch?.[1] ?? params.get("play") ?? undefined;
+  const start = params.get("t");
+  const startSeconds = start?.trim() ? Number(start) : undefined;
   const known = basePath === "/" || isAppTab(pathTab) || basePath === "/search" || work || person || legacyPerson || legacyWork || watch || thread || section;
   const invalidSection = section && !(section[1] === "profile" ? ["notices", "requests", "usage"] : ["cached", "jobs", "passes", "invites", "requests", "notices", "security", "oss-poc"]).includes(section[2]);
   const page = !known || invalidSection ? "notFound" : videoKey ? "watch" : graph ? "graph" : personKey ? "person" : workKey ? "work" : basePath === "/search" || (basePath === "/" && params.has("q")) ? "search" : thread ? "thread" : "list";
@@ -128,6 +131,9 @@ export function routeFromUrl(url: URL): CinemaRoute {
     detailAssetKey: workKey ? resolveIdentity("work", workKey)?.key ?? workKey : undefined,
     playerAssetKey: videoKey ? resolveIdentity("video", videoKey)?.key ?? videoKey : undefined,
     playerLine: videoKey && ["domestic", "international", "free"].includes(params.get("line") ?? "") ? params.get("line") as RoutePlaybackLine : undefined,
+    ...(videoKey && startSeconds !== undefined && Number.isFinite(startSeconds) && startSeconds >= 0
+      ? { playerStartSeconds: startSeconds }
+      : {}),
     params: Object.fromEntries([...params.entries()].filter(([key]) => ["kind", "decade", "rating", "genres", "availability", "seed", "depth", "limit", "branches"].includes(key))) };
 }
 export function historyStateRoute(state: unknown): CinemaRoute | undefined {
@@ -137,13 +143,21 @@ export function historyStateRoute(state: unknown): CinemaRoute | undefined {
 export function routeUrl(route: CinemaRoute, currentHref = window.location.href) {
   const url = new URL(currentHref); url.search = ""; url.hash = "";
   if (route.page === "notFound") return new URL(currentHref).pathname;
-  url.pathname = route.playerAssetKey ? entityPath("video", route.playerAssetKey) ?? `/watch/${encodeURIComponent(route.playerAssetKey)}`
+  const videoPath = route.playerAssetKey && (entityPath("video", route.playerAssetKey)
+    ?? (/^v_[a-zA-Z0-9]+$/.test(route.playerAssetKey) ? `/watch/${route.playerAssetKey}` : undefined));
+  url.pathname = route.playerAssetKey ? videoPath || "/library"
     : route.personId ? entityPath("person", route.personId) ?? `/people/${encodeURIComponent(route.personId)}`
     : route.detailAssetKey ? entityPath("work", route.detailAssetKey) ?? (/^w_[a-zA-Z0-9]+$/.test(route.detailAssetKey) ? `/works/${route.detailAssetKey}` : `/movie/${encodeURIComponent(route.detailAssetKey)}`)
     : route.page === "search" ? "/search" : route.tab === "home" ? "/" : route.tab === "library" ? "/library" : route.tab === "nowPlaying" ? "/now-playing" : `/${route.tab}`;
   if (route.graph && (route.personId || route.detailAssetKey)) url.pathname += "/graph";
   if (route.tab === "forum" && route.threadId) url.pathname += `/${encodeURIComponent(route.threadId)}`;
-  if (route.playerAssetKey && route.playerLine) url.searchParams.set("line", route.playerLine);
+  if (route.playerAssetKey) {
+    if (!videoPath) url.searchParams.set("play", route.playerAssetKey);
+    if (route.playerLine) url.searchParams.set("line", route.playerLine);
+    if (route.detailAssetKey) url.searchParams.set("detail", resolveIdentity("work", route.detailAssetKey)?.id ?? route.detailAssetKey);
+    const start = route.playerStartSeconds;
+    if (start !== undefined && Number.isFinite(start) && start >= 0) url.searchParams.set("t", String(start));
+  }
   if (["admin", "profile"].includes(route.tab) && route.section) url.pathname += `/${encodeURIComponent(route.section)}`;
   if (!route.personId && !route.detailAssetKey && !route.playerAssetKey) {
     if (route.tab === "library" && route.page !== "search") {

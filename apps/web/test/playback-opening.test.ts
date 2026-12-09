@@ -38,7 +38,7 @@ test("domestic playback does not require a service worker before opening", () =>
 
 test("free playback opens inside the built-in player instead of a Notion page or a raw media tab", () => {
   const enterFreePlayback = appSource.match(
-    /async function enterFreePlayback\([\s\S]*?\n  async function selectResult/,
+    /async function enterFreePlayback\([\s\S]*?\n  function openFreePlaybackTab/,
   )?.[0];
 
   assert.ok(enterFreePlayback);

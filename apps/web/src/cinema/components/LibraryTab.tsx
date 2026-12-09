@@ -2828,7 +2828,7 @@ function DetailPlaybackSelection({ result, pendingDownloadAssetKeys, onSelect, o
     <section className="cinema-play-selection" aria-label="播放资源">
       <h2>{groups.length > 0 ? "可用剧集" : "可用版本"}</h2>
       {variants.length > 0 ? (
-        <p className="cinema-play-note">点播放会在本站播放器中打开。下载原始文件用旁边的按钮。</p>
+        <p className="cinema-play-note">点播放会在新标签页打开本站播放器。下载原始文件用旁边的按钮。</p>
       ) : (
         <p className="cinema-play-note">这部作品暂时没有可用片源，可以先加入想看。</p>
       )}
