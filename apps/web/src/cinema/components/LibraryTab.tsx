@@ -8,7 +8,7 @@ import { Play } from "lucide-react";
 import { explicitBrowseKind } from "../browse-channel";
 import { useEffect, useLayoutEffect, useId, useMemo, useRef, useState, type ReactNode, type MouseEvent as ReactMouseEvent } from "react";
 import { loadingGridCount, remainingLoadingCount } from "../loading-grid";
-import { CalendarDays, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Database, Eye, Film, Filter, Flame, LayoutGrid, List, Loader2, ShieldCheck, Sparkles, Star, Shuffle, Trophy, X } from "lucide-react";
+import { CalendarDays, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Database, Download, Eye, Film, Filter, Flame, LayoutGrid, List, Loader2, ShieldCheck, Sparkles, Star, Shuffle, Trophy, X } from "lucide-react";
 import { expandWorkEpisodes, type CreditPolicyResponse, type MediaVariant, type MovieSummaryMode, type MovieSummaryResponse, type SearchResult } from "@wwpdw/shared";
 import { errorMessage, summarizeMovie as requestMovieSummary } from "../../api";
 import {
@@ -2731,9 +2731,9 @@ function DetailPlaybackSelection({ result, pendingDownloadAssetKeys, onSelect, o
   function downloadButton(variant: MediaVariant, label: string, compact = false) {
     const pending = pendingDownloadAssetKeys.includes(variant.assetKey);
     return (
-      <Button type="button" className="cinema-version-download" variant="ghost" size="sm"
-        aria-label={`下载原始文件 · ${label}`} disabled={pending} onClick={() => onDownload(result, variant)}>
-        {pending ? "下载准备中" : compact ? "下载" : "下载原始文件"}
+      <Button type="button" className="cinema-version-download" variant="outline" size={compact ? "sm" : "default"}
+        title="下载原始文件" aria-label={`下载原始文件 · ${label}`} disabled={pending} onClick={() => onDownload(result, variant)}>
+        {pending ? "准备中" : <><Download className="h-4 w-4 shrink-0" aria-hidden="true" />下载</>}
       </Button>
     );
   }

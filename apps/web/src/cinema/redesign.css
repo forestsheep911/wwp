@@ -69,6 +69,7 @@ select option { background: var(--wwp-surface); color: var(--wwp-text); }
 .cinema-version-heading h3 { font-size: 15px; font-weight: 650; overflow-wrap: anywhere; }
 .cinema-version-status { font-size: 12px; line-height: 1.5; color: var(--wwp-secondary); overflow-wrap: anywhere; }
 .cinema-play-primary, .cinema-version-download { min-height: 44px; }
+.cinema-version-download { border: 1px solid color-mix(in srgb, var(--wwp-secondary) 40%, transparent); }
 .cinema-episode-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 88px), 1fr)); gap: 8px; }
 .cinema-episode-entry { display: grid; min-width: 0; gap: 2px; }
 .cinema-episode-play { min-height: 64px; display: grid; align-content: center; justify-items: center; gap: 3px; border-radius: 8px; background: var(--wwp-surface); color: var(--wwp-text); padding: 6px; overflow-wrap: anywhere; }
