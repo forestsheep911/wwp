@@ -2308,7 +2308,7 @@ function DesktopMovieCard({
         <div className="cinema-film-copy">
           <h2 title={result.title}>{primaryFilmTitle(result)}</h2>
           <p className="cinema-film-meta">{[result.metadata?.work?.release?.year ?? result.metadata?.release?.year ?? result.metadata?.year, tags.map(tag => tag.tag).join(" / ")].filter(Boolean).join(" · ") || metadataLine(result)}</p>
-          <p className="cinema-film-score">{compositeRating ? `综合 ${compositeRating.score} / 100` : "暂无综合评分"}</p>
+          <p className="cinema-film-score">{compositeRating?.score ?? "暂无综合评分"}</p>
           {showUpdatedAt ? <p className="cinema-film-updated" title={formatDateTime(result.updatedAt)}>收录 {formatLongDate(result.updatedAt)}</p> : null}
         </div>
       </a>
