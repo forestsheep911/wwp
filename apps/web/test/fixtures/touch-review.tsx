@@ -69,7 +69,7 @@ function Review() {
     onOpenAdmin={noop} onOpenFavorites={() => setTab("favorites")} onOpenHistory={() => setTab("history")}
     onOpenPeople={() => setTab("people")} onOpenStatistics={() => setTab("statistics")} onOpenForum={() => setTab("forum")}
     onOpenHelp={() => setTab("help")} onOpenMovieRequest={noop} onOpenNotices={() => setNoticeOpen(true)}
-    onOpenProfile={noop} onOpenSpending={noop} onLock={noop} onToggleTheme={() => {
+    onOpenProfile={noop} onLock={noop} onToggleTheme={() => {
       const next = theme === "dark" ? "light" : "dark";
       setTheme(next);
       applyAppearance(next, skin);
@@ -79,7 +79,7 @@ function Review() {
     forum={placeholder} history={placeholder} favorites={collection} watchlist={placeholder}
     help={placeholder} profile={profile} tasks={placeholder} showAdmin={false} onActiveTabChange={setTab} onLock={noop}
     onOpenHome={() => setTab("library")} onOpenCategories={() => setTab("library")} onOpenWatchlist={() => setTab("watchlist")}
-    onOpenNotices={() => setNoticeOpen(true)} onOpenProfile={noop} onOpenSpending={noop}
+    onOpenNotices={() => setNoticeOpen(true)}
     onOpenSearch={() => { setAction("搜索已打开"); setTab("help"); }} />
     <Dialog open={noticeOpen} onOpenChange={setNoticeOpen}><DialogContent><DialogTitle>测试站内信</DialogTitle><DialogDescription>验证菜单到对话框的交接。</DialogDescription></DialogContent></Dialog>
     {partial ? <div className="fixed bottom-0 right-0 z-[200] bg-slate-800 p-2">

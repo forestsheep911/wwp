@@ -41,6 +41,7 @@ async function scenario(name, run, { billingEnabled = false, blockPopup = false 
     calls.push({ path, line: url.searchParams.get("line"), body: request.postDataJSON() });
     let body = {};
     if (path.endsWith("/auth/check")) body = { ok: true, role: "member", csrfToken: "fixture", member: { id: "test", name: "测试" } };
+    else if (path.endsWith("/auth/sessions")) body = { sessions: [] };
     else if (path.endsWith("/public-routes")) body = { entries };
     else if (path === `/api/library-assets/${workKey}`) body = { result: work };
     else if (path.endsWith("/credit-policy")) body = { billingEnabled, unitSymbol: "🍀", playbackReplayFreeHours: 168 };
@@ -104,12 +105,19 @@ try {
     await page.keyboard.press("Escape");
     await expect(page.getByRole("button", { name: "更多功能" })).toHaveCount(0);
     await page.getByRole("button", { name: /账号 ·/ }).click();
+    await expect(page.getByRole("menuitem", { name: /账号设置|账号与设备|历史代币记录/ })).toHaveCount(0);
     await page.getByRole("menuitem", { name: "个人中心" }).click();
     await page.waitForURL(`${origin}/profile`);
     await expect(page.getByRole("link", { name: /我的片单/ })).toBeVisible();
     await expect(page.getByRole("link", { name: /播放历史/ })).toBeVisible();
     await expect(page.getByRole("link", { name: /片库统计/ })).toBeVisible();
     await expect(page.locator('a[href="/now-playing"]')).toHaveCount(0);
+    await expect(page.locator('a[href="/profile/usage"]')).toHaveCount(0);
+    await page.getByRole("button", { name: /^账号与设备/ }).click();
+    const accountSettings = page.getByRole("dialog", { name: "账号与设备" });
+    await expect(accountSettings.getByText("已登录的设备", { exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(accountSettings).toHaveCount(0);
     await page.getByRole("link", { name: /^求片/ }).click();
     await expect(page.getByRole("dialog", { name: "求片" }).getByText("告诉 WWP 你想看什么。")).toBeVisible();
     await page.setViewportSize({ width: 390, height: 844 });

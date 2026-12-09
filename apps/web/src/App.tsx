@@ -4060,8 +4060,6 @@ function CinemaApp() {
         /> : null}
         onOpenWatchlist={() => navigateToTab("watchlist")}
         onOpenNotices={openNoticeInbox}
-        onOpenProfile={() => setProfileOpen(true)}
-        onOpenSpending={() => void openOwnCreditUsage()}
         onOpenSearch={openSearchDialog}
         library={locationRoute.page === "search" ? searchSurface : personId && activeTab === "library" ? (
           <PersonDetail
@@ -4249,7 +4247,6 @@ function CinemaApp() {
             onOpenMovieRequest={openMovieRequestDialog}
             onOpenNotices={openNoticeInbox}
             onOpenProfile={() => setProfileOpen(true)}
-            onOpenSpending={() => void openOwnCreditUsage()}
             onOpenTasks={() => navigateToTab("tasks")}
             onToggleTheme={() => setTheme((currentTheme) => (currentTheme === "dark" ? "light" : "dark"))}
           />

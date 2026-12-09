@@ -1,7 +1,7 @@
 import { useLocationRoute } from "../navigation";
 import { followInternalLink } from "../internal-link";
 import { useState, type ReactNode } from "react";
-import { Bell, ChevronDown, Clapperboard, Compass, House, Library, LogOut, ReceiptText, Search, ShieldCheck, SlidersHorizontal, UserCircle } from "lucide-react";
+import { Bell, ChevronDown, Clapperboard, Compass, House, Library, LogOut, Search, ShieldCheck, UserCircle } from "lucide-react";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import {
@@ -46,8 +46,6 @@ interface CinemaLayoutProps {
   onOpenExtras?: () => void;
   onOpenWatchlist: () => void;
   onOpenNotices: () => void;
-  onOpenProfile: () => void;
-  onOpenSpending: () => void;
   onOpenSearch: () => void;
 }
 
@@ -81,8 +79,6 @@ export function CinemaLayout({
   onOpenExtras,
   onOpenWatchlist,
   onOpenNotices,
-  onOpenProfile,
-  onOpenSpending,
   onOpenSearch
 }: CinemaLayoutProps) {
   const locationRoute = useLocationRoute();
@@ -125,7 +121,7 @@ export function CinemaLayout({
                 </Button>
               )}
               <AccountMenu open={accountMenuOpen} accountLabel={accountLabel} accountDetail={accountDetail} canChangePasscode={canChangePasscode} noticeUnreadCount={noticeUnreadCount} showAdmin={showAdmin}
-                onOpenAdmin={() => onActiveTabChange("admin")} onOpenCenter={() => onActiveTabChange("profile")} onOpenNotices={onOpenNotices} onOpenProfile={onOpenProfile} onOpenSpending={onOpenSpending} onLock={onLock} onOpenChange={setAccountMenuOpen} />
+                onOpenAdmin={() => onActiveTabChange("admin")} onOpenCenter={() => onActiveTabChange("profile")} onOpenNotices={onOpenNotices} onLock={onLock} onOpenChange={setAccountMenuOpen} />
             </div>
           </div>
         </header>
@@ -205,8 +201,6 @@ function AccountMenu({
   onOpenAdmin,
   onOpenCenter,
   onOpenNotices,
-  onOpenProfile,
-  onOpenSpending,
   onOpenChange,
   onLock
 }: {
@@ -219,8 +213,6 @@ function AccountMenu({
   onOpenAdmin: () => void;
   onOpenCenter: () => void;
   onOpenNotices: () => void;
-  onOpenProfile: () => void;
-  onOpenSpending: () => void;
   onOpenChange: (open: boolean) => void;
   onLock: () => void;
 }) {
@@ -258,18 +250,6 @@ function AccountMenu({
               站内信
             </span>
             {noticeUnreadCount > 0 ? <Badge variant="warning">{noticeUnreadCount}</Badge> : null}
-          </DropdownMenuItem>
-        ) : null}
-        {canChangePasscode ? (
-          <DropdownMenuItem onSelect={onOpenSpending}>
-            <ReceiptText className="h-4 w-4" />
-            历史代币记录
-          </DropdownMenuItem>
-        ) : null}
-        {canChangePasscode ? (
-          <DropdownMenuItem onSelect={onOpenProfile}>
-            <SlidersHorizontal className="h-4 w-4" />
-            {copy.layout.settings}
           </DropdownMenuItem>
         ) : null}
         <DropdownMenuSeparator />

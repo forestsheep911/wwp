@@ -11,7 +11,6 @@ import {
   MessageCircle,
   MessageSquarePlus,
   Moon,
-  ReceiptText,
   Settings2,
   ShieldCheck,
   Sun,
@@ -42,7 +41,6 @@ interface ProfilePageProps {
   onOpenMovieRequest: () => void;
   onOpenNotices: () => void;
   onOpenProfile: () => void;
-  onOpenSpending: () => void;
   onOpenTasks?: () => void;
   onToggleTheme: () => void;
   onSkinChange: (skin: AppSkin) => void;
@@ -68,7 +66,6 @@ export function ProfilePage({
   onOpenMovieRequest,
   onOpenNotices,
   onOpenProfile,
-  onOpenSpending,
   onToggleTheme,
   onSkinChange
 }: ProfilePageProps) {
@@ -114,8 +111,7 @@ export function ProfilePage({
               detail="查看管理员通知"
               href="/profile/notices" onClick={onOpenNotices}
             />
-            <ProfileAction icon={<ReceiptText />} label="历史代币记录" detail="查看旧版消费明细" href="/profile/usage" onClick={onOpenSpending} />
-            <ProfileAction icon={<Settings2 />} label="账号与设备" detail="姓名、通行码和登录设备" onClick={onOpenProfile} />
+            <ProfileAction icon={<Settings2 />} label="账号与设备" detail="显示名称和已登录设备" onClick={onOpenProfile} />
           </>
         ) : null}
         {showAdmin ? (
