@@ -256,9 +256,17 @@ async function request<T>(url: string, init?: RequestInit, options: { inAuthQueu
 
 async function readAccess(authentication: AuthSnapshot, options: { syncIdentities?: boolean } = {}) {
   assertAuthentication(authentication);
+  const identitiesTask = options.syncIdentities === false
+    ? undefined
+    : fetchPublicIdentities().catch((error) => ({ error }));
   const auth = await request<AuthCheckResponse & { csrfToken?: string }>(apiUrl("/api/auth/check"), undefined, { recoverCsrf: false });
   assertAuthentication(authentication);
-  if (options.syncIdentities !== false) await loadPublicIdentities();
+  if (identitiesTask) {
+    const identities = await identitiesTask;
+    assertAuthentication(authentication);
+    if ("error" in identities) throw identities.error;
+    installPublicIdentities(identities.entries, identities.peopleEnabled);
+  }
   acceptAuthentication(auth, auth.csrfToken, authentication);
   return auth;
 }
@@ -866,13 +874,17 @@ export function markMemberCollection(assetKey: string, mark: string, active: boo
   return request<import("@wwpdw/shared").CollectionResponse>(apiUrl("/api/member/collection/mark"), { method: "POST", body: JSON.stringify({ assetKey, mark, active, revision }) });
 }
 
-export async function loadPublicIdentities() {
+async function fetchPublicIdentities(): Promise<{ entries: PublicIdentity[]; peopleEnabled?: boolean }> {
   try {
-    const response = await request<{ entries: PublicIdentity[]; peopleEnabled?: boolean }>(apiUrl("/api/public-routes"));
-    installPublicIdentities(response.entries, response.peopleEnabled);
+    return await request<{ entries: PublicIdentity[]; peopleEnabled?: boolean }>(apiUrl("/api/public-routes"));
   } catch (error) {
     // Older API revisions do not expose public routes; they are optional for authentication.
     if (!(error instanceof ApiError && error.statusCode === 404)) throw error;
-    installPublicIdentities([]);
+    return { entries: [] };
   }
+}
+
+export async function loadPublicIdentities() {
+  const response = await fetchPublicIdentities();
+  installPublicIdentities(response.entries, response.peopleEnabled);
 }

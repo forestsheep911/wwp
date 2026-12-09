@@ -253,6 +253,8 @@ function normalizeFavorites(entries: FavoriteEntry[]) {
 }
 
 
+const authRestoreWakeDelayMs = 700;
+
 function CinemaApp() {
   const peopleEnabled = websitePeopleAvailable();
   const { showToast } = useToast();
@@ -261,6 +263,7 @@ function CinemaApp() {
   const [hasStoredAccessKey] = useState(false);
   const [unlocked, setUnlocked] = useState(false);
   const [authRestoring, setAuthRestoring] = useState(true);
+  const [authRestoreWakeVisible, setAuthRestoreWakeVisible] = useState(false);
   const [passwordResetToken, setPasswordResetToken] = useState(() =>
     new URLSearchParams(window.location.hash.slice(1)).get("passwordReset") ?? undefined
   );
@@ -3362,6 +3365,21 @@ function CinemaApp() {
 
   useEffect(() => {
     if (!authRestoring) {
+      setAuthRestoreWakeVisible(false);
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      setAuthRestoreWakeVisible(true);
+    }, authRestoreWakeDelayMs);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [authRestoring]);
+
+  useEffect(() => {
+    if (!authRestoring) {
       return;
     }
 
@@ -3730,11 +3748,13 @@ function CinemaApp() {
       return <PlaybackOpening restoringSession onCancel={closePlayer} />;
     }
     return (
-      <ServiceWakeDialog
-        open
-        title={copy.access.restoringSession}
-        onOpenChange={() => undefined}
-      />
+      <div className="min-h-dvh bg-slate-950" aria-busy="true">
+        <ServiceWakeDialog
+          open={authRestoreWakeVisible}
+          title={copy.access.restoringSession}
+          onOpenChange={() => undefined}
+        />
+      </div>
     );
   }
 
