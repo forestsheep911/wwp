@@ -36,16 +36,10 @@ import {
   basicInfoLine,
   bestSummary,
   bestDetailSummary,
-  cacheLabel,
-  cacheVariant,
   directorLine,
   formatDateTime,
   formatLongDate,
   groupEpisodeVariantsBySpec,
-  jobProgressIndeterminate,
-  jobProgressLabel,
-  jobStatusLabel,
-  jobVariant,
   metadataLine,
   peopleTags,
   titleInitial,
@@ -56,7 +50,6 @@ import {
   visibleTags
 } from "../format";
 import { genreBadgeClass } from "../genre-style";
-import { latestVariantAsset, pendingCacheStatusLabel } from "../cache-flow";
 import { shouldOpenDetailInCurrentTab } from "../detail-link";
 import { resultMatchesBrowseChannel } from "../browse-channel";
 import {
@@ -1280,9 +1273,7 @@ function TspdtRankRow({
         compact
         creditPolicy={creditPolicy}
         result={result}
-        pendingAssetKeys={pendingAssetKeys}
         pendingDownloadAssetKeys={pendingDownloadAssetKeys}
-        trackedByAssetKey={trackedByAssetKey}
         onSelect={onSelect}
         onDownload={onDownload}
         onShowAllVariants={() => onOpenDetail(result)}
@@ -2055,8 +2046,6 @@ function PosterActions({
 
 function VariantButtons({
   result,
-  pendingAssetKeys,
-  trackedByAssetKey,
   onSelect,
   onShowAllVariants,
   compact = false,
@@ -2065,9 +2054,7 @@ function VariantButtons({
 }: {
   creditPolicy: CreditPolicyResponse;
   result: ResultWithCache;
-  pendingAssetKeys: string[];
   pendingDownloadAssetKeys: string[];
-  trackedByAssetKey: Map<string, TrackedCacheItem>;
   onSelect: (result: ResultWithCache, variant: MediaVariant, startSeconds?: number) => void;
   onDownload: (result: ResultWithCache, variant: MediaVariant) => void;
   onShowAllVariants?: () => void;
@@ -2139,52 +2126,21 @@ function VariantButtons({
 
   const renderVariantRows = (items: MediaVariant[]) => items.map((variant) => {
     const variantLabel = variantSpecText(result.title, variant, { compact, includeDefaultEdition });
-    const pending = pendingAssetKeys.includes(variant.assetKey);
-    const tracked = trackedByAssetKey.get(variant.assetKey);
-    const displayAsset = latestVariantAsset(variant, tracked);
-    const displayStatus = pending
-      ? pendingCacheStatusLabel()
-      : tracked && tracked.job.status !== "ready"
-        ? `${jobStatusLabel(tracked.job.status)} ${jobProgressLabel(tracked.job)}`
-        : displayAsset && displayAsset.status !== "ready"
-          ? cacheLabel(displayAsset)
-          : undefined;
-    const progress = tracked?.job.progress ?? 0;
-    const progressIndeterminate = tracked ? jobProgressIndeterminate(tracked.job) : false;
-    const progressColor = tracked?.job.status === "failed"
-      ? "bg-rose-500/22"
-      : displayAsset?.status === "ready"
-        ? "bg-emerald-500/24"
-        : "bg-amber-400/20";
-    const badgeVariant = pending
-      ? "warning"
-      : tracked && tracked.job.status !== "ready"
-        ? jobVariant(tracked.job.status)
-        : cacheVariant(displayAsset);
 
     return (
       <div className="grid min-w-0" key={variant.assetKey}>
         <Button
-          className={`relative h-auto min-h-12 min-w-0 flex-col items-start overflow-hidden rounded-lg px-3.5 py-2.5 text-left sm:min-h-10 sm:rounded-md sm:px-3 sm:py-2 sm:flex-row sm:items-center sm:justify-between ${compact ? "" : ""}`}
+          className="h-auto min-h-12 min-w-0 flex-col items-start rounded-lg px-3.5 py-2.5 text-left sm:min-h-10 sm:rounded-md sm:px-3 sm:py-2 sm:flex-row sm:items-center sm:justify-between"
           type="button"
-          variant={displayAsset?.status === "ready" ? "default" : "secondary"}
+          variant="secondary"
           onClick={() => onSelect(result, variant)}
-          title={displayStatus ? `${variantLabel} / ${displayStatus}` : `${variantLabel} / 播放`}
-          aria-label={displayStatus ? `${variantLabel} / ${displayStatus}` : `${variantLabel} / 播放`}
+          title={`${variantLabel} / 播放`}
+          aria-label={`${variantLabel} / 播放`}
         >
-          {tracked ? (
-            <span
-              aria-hidden="true"
-              className={`absolute inset-y-0 left-0 ${progressColor} transition-[width] duration-500 ${progressIndeterminate ? "animate-pulse" : ""}`}
-              style={{ width: `${progressIndeterminate ? 35 : Math.max(4, Math.min(100, progress))}%` }}
-            />
-          ) : null}
           <span className="relative z-10 min-w-0 max-w-full">
             <VariantSpecTags compact={compact} includeDefaultEdition={includeDefaultEdition} title={result.title} variant={variant} />
           </span>
           <span className="relative z-10 flex w-full shrink-0 items-center justify-between gap-2 sm:w-auto sm:justify-start">
-            {pending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-            {displayStatus ? <Badge variant={badgeVariant}>{displayStatus}</Badge> : null}
             <ChevronRight className="h-4 w-4 text-slate-400" />
           </span>
         </Button>
@@ -2197,23 +2153,6 @@ function VariantButtons({
   const showChapterGrid = !variantLimit && chapterEpisodes.some((item) => item.isChapter);
   const renderEpisodeTiles = (items: MediaVariant[]) => items.map((variant) => {
     const episodeLabel = variantEpisodeLabel(variant) ?? variantSpecText(result.title, variant, { compact: true });
-    const pending = pendingAssetKeys.includes(variant.assetKey);
-    const tracked = trackedByAssetKey.get(variant.assetKey);
-    const displayAsset = latestVariantAsset(variant, tracked);
-    const displayStatus = pending
-      ? pendingCacheStatusLabel()
-      : tracked && tracked.job.status !== "ready"
-        ? `${jobStatusLabel(tracked.job.status)} ${jobProgressLabel(tracked.job)}`
-        : displayAsset && displayAsset.status !== "ready"
-          ? cacheLabel(displayAsset)
-          : undefined;
-    const progress = tracked?.job.progress ?? 0;
-    const progressIndeterminate = tracked ? jobProgressIndeterminate(tracked.job) : false;
-    const progressColor = tracked?.job.status === "failed"
-      ? "bg-rose-400"
-      : displayAsset?.status === "ready"
-        ? "bg-emerald-300"
-        : "bg-amber-300";
 
     return (
       <Button
@@ -2222,28 +2161,14 @@ function VariantButtons({
         variant="outline"
         key={variant.assetKey}
         onClick={() => onSelect(result, variant)}
-        title={displayStatus ? `${episodeLabel} / ${displayStatus}` : `${episodeLabel} / 播放`}
-        aria-label={displayStatus ? `${episodeLabel} / ${displayStatus}` : `${episodeLabel} / 播放`}
+        title={`${episodeLabel} / 播放`}
+        aria-label={`${episodeLabel} / 播放`}
         data-episode-tile={variant.assetKey}
       >
-        {tracked ? (
-          <span
-            aria-hidden="true"
-            className={`absolute bottom-0 left-0 h-0.5 ${progressColor} transition-[width] duration-500 ${progressIndeterminate ? "animate-pulse" : ""}`}
-            style={{ width: `${progressIndeterminate ? 35 : Math.max(4, Math.min(100, progress))}%` }}
-          />
-        ) : null}
         <span className="flex w-full flex-1 items-center justify-center text-center text-sm font-bold leading-5 text-white">
           {episodeLabel}
         </span>
-        {displayStatus ? (
-          <span className="flex min-h-4 w-full items-center justify-between gap-1 text-[10px] font-medium text-slate-400">
-            <span className="truncate">{displayStatus}</span>
-            {pending ? <Loader2 className="h-3 w-3 shrink-0 animate-spin text-amber-300" /> : null}
-          </span>
-        ) : (
-          <ChevronRight className="absolute bottom-2.5 right-2.5 h-3.5 w-3.5 text-slate-600 transition group-hover/episode:translate-x-0.5 group-hover/episode:text-emerald-300" />
-        )}
+        <ChevronRight className="absolute bottom-2.5 right-2.5 h-3.5 w-3.5 text-slate-600 transition group-hover/episode:translate-x-0.5 group-hover/episode:text-emerald-300" />
       </Button>
     );
   });
@@ -2268,9 +2193,6 @@ function VariantButtons({
           </div>
           <div className="grid max-h-72 grid-cols-4 gap-2 overflow-y-auto p-3 sm:grid-cols-6 md:grid-cols-8 sm:p-4">
             {chapterEpisodes.map((ep, idx) => {
-              const tracked = trackedByAssetKey.get(ep.variantAssetKey);
-              const displayAsset = latestVariantAsset(ep.variant, tracked);
-              const ready = displayAsset?.status === "ready";
               const label = ep.episodeNumber !== undefined ? `第 ${ep.episodeNumber} 集` : (ep.label || `第 ${idx + 1} 集`);
               return (
                 <button
@@ -2281,7 +2203,6 @@ function VariantButtons({
                   className="flex min-h-10 items-center justify-center gap-1 rounded-lg border border-slate-700 bg-slate-900/80 px-2 text-xs font-semibold text-slate-100 transition hover:border-emerald-300/55 hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
                 >
                   <span className="truncate">{label}</span>
-                  {ready ? <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" aria-label="所在段已准备好" /> : null}
                 </button>
               );
             })}
@@ -2711,9 +2632,7 @@ function MovieListView({
                   <VariantButtons
                     creditPolicy={creditPolicy}
                     result={result}
-                    pendingAssetKeys={pendingAssetKeys}
                     pendingDownloadAssetKeys={pendingDownloadAssetKeys}
-                    trackedByAssetKey={trackedByAssetKey}
                     onSelect={onSelect}
                     onDownload={onDownload}
                     compact

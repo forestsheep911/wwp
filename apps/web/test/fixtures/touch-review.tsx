@@ -37,7 +37,7 @@ function Review() {
   }));
   const collection = <div className="grid min-w-0 gap-4">
     <DoubanImportPanel collection={{entries,revision:"fixture"}} onImport={noop} legacyRecords={[]} disabled />
-    <FavoritesPanel favorites={entries} cachedAssets={[]} creditPolicy={defaultCreditPolicy} onRemove={noop}
+    <FavoritesPanel favorites={entries} onRemove={noop}
       getDetailHref={film => `?detail=${film.assetKey}`} onOpenDetail={film => {setDetail(film);setTab("library");}}
       onSelect={() => setAction("prepare")} />
   </div>;

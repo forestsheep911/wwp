@@ -50,9 +50,9 @@ export function CachedShelf({
               <Film className="h-5 w-5" />
             </span>
             <div className="min-w-0">
-              <h2 className="text-lg font-black text-slate-50">已准备片库</h2>
+              <h2 className="text-lg font-black text-slate-50">历史缓存片库</h2>
               <p className="mt-1 text-sm leading-6 text-slate-400">
-                这些是以前转到播放线路上的文件。现在点播放会在本站播放器里直接打开片源。
+                这里记录以前转到播放线路上的文件。点播放会在新标签页打开本站播放器。
               </p>
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <Badge variant="default">

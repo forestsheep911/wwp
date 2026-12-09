@@ -62,10 +62,14 @@ async function scenario(name, run, { billingEnabled = false, blockPopup = false 
       assetKey, title, line: url.searchParams.get("line"), playbackUrl: "mock://playback-test",
       expiresAt: "2099-01-01T00:00:00Z"
     };
-    else if (path.includes("collection")) body = { entries: [], revision: "0" };
+    else if (path.includes("collection")) body = {
+      entries: [{ assetKey: workKey, title, addedAt: work.updatedAt, wantToWatchAt: work.updatedAt, result: work }],
+      revision: "0"
+    };
     else if (path.includes("notices")) body = { notices: [] };
     else if (path.includes("movie-requests")) body = { requests: [] };
-    else if (path.includes("browse-assets")) body = { results: [], total: 0, hasMore: false };
+    else if (path === "/api/people") body = { people: [], total: 0 };
+    else if (path.includes("browse-assets") || path === "/api/search") body = { results: [work], total: 1, hasMore: false };
     await route.fulfill({ json: body });
   });
   try {
@@ -91,6 +95,26 @@ async function expectDirectPlayer(page, calls) {
 }
 
 try {
+  await scenario("discovery offers play for titles without an old cache", async ({ page, calls }) => {
+    await page.goto(`${origin}/watchlist`);
+    await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "播放", exact: true })).toBeVisible();
+    await expect(page.getByText(/免费播放时间内|最近准备|资费|部已准备/)).toHaveCount(0);
+    assert.equal(calls.some(({ path }) => path === "/api/cached-assets"), false);
+  });
+  await scenario("old cache-filtered search links show the normal catalog results", async ({ page, calls }) => {
+    await page.goto(`${origin}/search?q=${encodeURIComponent(title)}&scope=ready`);
+    await expect(page.getByRole("link", { name: `${title}，查看详情` })).toBeVisible();
+    await expect(page.getByText("已可播放", { exact: true })).toHaveCount(0);
+    assert.equal(calls.some(({ path }) => path === "/api/cached-assets"), false);
+  });
+  await scenario("saved titles without an old cache show a play button", async ({ page, calls }) => {
+    await page.goto(`${origin}/favorites`);
+    await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "播放", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "准备", exact: true })).toHaveCount(0);
+    assert.equal(calls.some(({ path }) => path === "/api/cached-assets"), false);
+  });
   await scenario("play opens the site player in a new tab", async ({ context, page, calls }) => {
     await page.goto(`${origin}/cached`);
     const playerPage = context.waitForEvent("page");

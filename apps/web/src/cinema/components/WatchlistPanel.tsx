@@ -1,55 +1,42 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { CalendarDays, Database, Film, Loader2, Play, RefreshCw, SlidersHorizontal, Sparkles, Star } from "lucide-react";
-import type { CacheAsset, CreditPolicyResponse, MediaVariant, SearchResult } from "@wwpdw/shared";
+import type { MediaVariant, SearchResult } from "@wwpdw/shared";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent } from "../../components/ui/card";
 import {
   bestSummary,
   directorLine,
-  formatBytes,
   formatDateTime,
   metadataLine,
-  variantHasSizeMetadata,
   variantSpecText,
   visibleTags
 } from "../format";
 import { genreBadgeClass } from "../genre-style";
 import { copy } from "../i18n";
-import type { PlaybackHistoryEntry, ResultWithCache } from "../types";
+import type { ResultWithCache } from "../types";
 import { EmptyState } from "./EmptyState";
 
 type WatchCategory = "all" | "movie" | "tv";
-type WatchCost = "all" | "ready" | "freeReplay";
-type WatchSort = "latest" | "rating" | "cached";
+type WatchSort = "latest" | "rating";
 type WatchType = "all" | "action" | "comedy" | "romance" | "scifi" | "crime" | "adventure" | "horror" | "animation" | "war" | "mystery" | "disaster" | "documentary";
 type WatchRegion = "all" | "mainland" | "hongkong" | "taiwan" | "usa" | "japan" | "korea" | "uk" | "france" | "germany" | "italy" | "india" | "other";
 type WatchYear = "all" | "2020s" | "2010s" | "2000s" | "90s" | "80s" | "earlier";
 
 interface WatchCandidate {
   result: ResultWithCache;
-  readyVariant?: MediaVariant;
-  firstVariant?: MediaVariant;
-  cachedAt?: string;
-  replayFree: boolean;
+  variant: MediaVariant;
 }
 
 const sortOptions: Array<{ id: WatchSort; label: string }> = [
   { id: "latest", label: copy.watchlist.sort.latest },
-  { id: "rating", label: copy.watchlist.sort.rating },
-  { id: "cached", label: copy.watchlist.sort.cached }
+  { id: "rating", label: copy.watchlist.sort.rating }
 ];
 
 const categoryOptions: Array<{ id: WatchCategory; label: string }> = [
   { id: "all", label: copy.watchlist.categories.all },
   { id: "movie", label: copy.watchlist.categories.movie },
   { id: "tv", label: copy.watchlist.categories.tv }
-];
-
-const costOptions: Array<{ id: WatchCost; label: string }> = [
-  { id: "all", label: copy.watchlist.costs.all },
-  { id: "ready", label: copy.watchlist.costs.ready },
-  { id: "freeReplay", label: copy.watchlist.costs.freeReplay }
 ];
 
 const typeOptions: Array<{ id: WatchType; label: string; aliases?: string[] }> = [
@@ -99,10 +86,7 @@ export function WatchlistPanel({
   browseLoading,
   browseLoadingMore,
   browseResults,
-  cachedAssets,
-  creditPolicy,
   favoriteAssetKeys,
-  historyItems,
   onLoadMore,
   onRefresh,
   onToggleFavorite,
@@ -112,42 +96,30 @@ export function WatchlistPanel({
   browseLoading: boolean;
   browseLoadingMore: boolean;
   browseResults: ResultWithCache[];
-  cachedAssets: CacheAsset[];
-  creditPolicy: CreditPolicyResponse;
   favoriteAssetKeys: Set<string>;
-  historyItems: PlaybackHistoryEntry[];
   onLoadMore: () => void;
   onRefresh: () => void;
   onToggleFavorite: (result: ResultWithCache) => void;
   onSelect: (result: ResultWithCache, variant: MediaVariant) => void;
 }) {
   const [activeCategory, setActiveCategory] = useState<WatchCategory>("all");
-  const [activeCost, setActiveCost] = useState<WatchCost>("ready");
   const [activeSort, setActiveSort] = useState<WatchSort>("latest");
   const [activeType, setActiveType] = useState<WatchType>("all");
   const [activeRegion, setActiveRegion] = useState<WatchRegion>("all");
   const [activeYear, setActiveYear] = useState<WatchYear>("all");
-  const cachedByAssetKey = useMemo(() => new Map(cachedAssets.map((asset) => [asset.assetKey, asset])), [cachedAssets]);
-  const replayFreeAssetKeys = useMemo(
-    () => replayFreeKeys(historyItems, creditPolicy.playbackReplayFreeHours),
-    [creditPolicy.playbackReplayFreeHours, historyItems]
-  );
-  const candidates = useMemo(
-    () => buildCandidates(browseResults, cachedByAssetKey, replayFreeAssetKeys),
-    [browseResults, cachedByAssetKey, replayFreeAssetKeys]
-  );
+  const candidates = useMemo(() => browseResults.flatMap((result) => {
+    const variant = result.variants?.[0];
+    return variant ? [{ result, variant }] : [];
+  }), [browseResults]);
   const filteredCandidates = useMemo(
     () => sortCandidates(candidates.filter((candidate) => (
       matchesCategory(candidate.result, activeCategory) &&
-      matchesCost(candidate, activeCost) &&
       matchesType(candidate.result, activeType) &&
       matchesRegion(candidate.result, activeRegion) &&
       matchesYear(candidate.result, activeYear)
     )), activeSort),
-    [activeCategory, activeCost, activeRegion, activeSort, activeType, activeYear, candidates]
+    [activeCategory, activeRegion, activeSort, activeType, activeYear, candidates]
   );
-  const readyCount = candidates.filter((candidate) => candidate.readyVariant).length;
-  const replayFreeCount = candidates.filter((candidate) => candidate.replayFree).length;
   const initialLoading = browseLoading && browseResults.length === 0;
 
   if (initialLoading) {
@@ -178,8 +150,6 @@ export function WatchlistPanel({
               {copy.watchlist.available(candidates.length)}
             </Badge>
             <Badge variant="secondary">{copy.watchlist.matched(filteredCandidates.length)}</Badge>
-            <Badge variant="muted">{copy.watchlist.cachedReady(readyCount)}</Badge>
-            {replayFreeCount > 0 ? <Badge variant="warning">{copy.watchlist.costs.freeReplay} {replayFreeCount}</Badge> : null}
           </div>
           <h2 className="mt-3 text-2xl font-semibold leading-tight text-slate-50">{copy.watchlist.title}</h2>
           <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-400">{copy.watchlist.description}</p>
@@ -201,13 +171,6 @@ export function WatchlistPanel({
         <FilterRow label={copy.watchlist.rows.category}>
           {categoryOptions.map((option) => (
             <FilterButton key={option.id} active={activeCategory === option.id} onClick={() => setActiveCategory(option.id)}>
-              {option.label}
-            </FilterButton>
-          ))}
-        </FilterRow>
-        <FilterRow label={copy.watchlist.rows.cost}>
-          {costOptions.map((option) => (
-            <FilterButton key={option.id} active={activeCost === option.id} onClick={() => setActiveCost(option.id)}>
               {option.label}
             </FilterButton>
           ))}
@@ -235,10 +198,6 @@ export function WatchlistPanel({
         </FilterRow>
       </div>
 
-      {activeCost !== "all" ? (
-        <p className="text-xs font-semibold text-slate-500">{copy.watchlist.viewReadyOnlyHint}</p>
-      ) : null}
-
       {filteredCandidates.length === 0 ? (
         <EmptyState icon={<Film className="h-5 w-5" />} title={copy.watchlist.emptyFilter} />
       ) : (
@@ -246,7 +205,6 @@ export function WatchlistPanel({
           {filteredCandidates.map((candidate) => (
             <WatchCandidateCard
               candidate={candidate}
-              creditPolicy={creditPolicy}
               favorite={favoriteAssetKeys.has(candidate.result.assetKey)}
               key={candidate.result.assetKey}
               onToggleFavorite={onToggleFavorite}
@@ -288,37 +246,6 @@ function FilterButton({ active, children, onClick }: { active: boolean; children
   );
 }
 
-function buildCandidates(
-  results: ResultWithCache[],
-  cachedByAssetKey: Map<string, CacheAsset>,
-  replayFreeAssetKeys: Set<string>
-): WatchCandidate[] {
-  return results
-    .map((result) => {
-      const variants = result.variants ?? [];
-      const hydratedVariants = variants.map((variant) => ({
-        ...variant,
-        cache: variant.cache ?? cachedByAssetKey.get(variant.assetKey)
-      }));
-      const readyVariant = hydratedVariants.find((variant) => variant.cache?.status === "ready");
-      const firstVariant = readyVariant ?? hydratedVariants[0];
-      const cachedAt = readyVariant?.cache?.cachedAt ?? result.cache?.cachedAt;
-      const replayFree = hydratedVariants.some((variant) => replayFreeAssetKeys.has(variant.assetKey)) || replayFreeAssetKeys.has(result.assetKey);
-      return {
-        result: {
-          ...result,
-          cache: result.cache ?? cachedByAssetKey.get(result.assetKey),
-          variants: hydratedVariants
-        },
-        readyVariant,
-        firstVariant,
-        cachedAt,
-        replayFree
-      };
-    })
-    .filter((candidate) => candidate.firstVariant);
-}
-
 function sortCandidates(candidates: WatchCandidate[], sort: WatchSort) {
   const sorted = [...candidates];
   sorted.sort((left, right) => {
@@ -326,34 +253,9 @@ function sortCandidates(candidates: WatchCandidate[], sort: WatchSort) {
       return numericRating(right.result) - numericRating(left.result) || resultTime(right.result) - resultTime(left.result);
     }
 
-    if (sort === "cached") {
-      return timestamp(right.cachedAt ?? right.result.cache?.cachedAt) - timestamp(left.cachedAt ?? left.result.cache?.cachedAt) || resultTime(right.result) - resultTime(left.result);
-    }
-
     return resultTime(right.result) - resultTime(left.result);
   });
   return sorted;
-}
-
-function replayFreeKeys(historyItems: PlaybackHistoryEntry[], replayHours: number) {
-  const cutoff = Date.now() - replayHours * 60 * 60 * 1000;
-  const keys = new Set<string>();
-  for (const item of historyItems) {
-    if (timestamp(item.playedAt) >= cutoff) {
-      keys.add(item.assetKey);
-    }
-  }
-  return keys;
-}
-
-function matchesCost(candidate: WatchCandidate, cost: WatchCost) {
-  if (cost === "ready") {
-    return Boolean(candidate.readyVariant);
-  }
-  if (cost === "freeReplay") {
-    return candidate.replayFree;
-  }
-  return true;
 }
 
 function matchesCategory(result: SearchResult, category: WatchCategory) {
@@ -497,20 +399,16 @@ function timestamp(value?: string) {
 
 function WatchCandidateCard({
   candidate,
-  creditPolicy,
   favorite,
   onToggleFavorite,
   onSelect
 }: {
   candidate: WatchCandidate;
-  creditPolicy: CreditPolicyResponse;
   favorite: boolean;
   onToggleFavorite: (result: ResultWithCache) => void;
   onSelect: (result: ResultWithCache, variant: MediaVariant) => void;
 }) {
-  const result = candidate.result;
-  const variant = candidate.readyVariant ?? candidate.firstVariant;
-  const ready = variant?.cache?.status === "ready";
+  const { result, variant } = candidate;
   const tags = [
     ...visibleTags(result.metadata?.genres),
     ...visibleTags(result.metadata?.work?.genres)
@@ -540,8 +438,6 @@ function WatchCandidateCard({
             >
               <Star className={`h-4 w-4 ${favorite ? "fill-amber-300 text-amber-300" : ""}`} />
             </Button>
-            {ready ? <Badge variant="default">{copy.cache.status.ready}</Badge> : <Badge variant="muted">{copy.cache.notCached}</Badge>}
-            {candidate.replayFree ? <Badge variant="warning">{copy.watchlist.replayFree}</Badge> : null}
             {year ? (
               <Badge variant="secondary">
                 <CalendarDays className="h-3.5 w-3.5" />
@@ -563,16 +459,13 @@ function WatchCandidateCard({
 
         <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
           <p className="min-w-0 text-xs font-semibold leading-5 text-slate-500 sm:truncate sm:leading-normal">
-            {variant ? variantSpecText(result.title, variant, { compact: true }) : copy.watchlist.noPlayableVariant}
-            {ready && variant?.cache?.media?.contentLength && !variantHasSizeMetadata(variant) ? ` / ${formatBytes(variant.cache.media.contentLength)}` : ""}
-            {candidate.cachedAt ? ` / ${copy.watchlist.cachedAt(formatDateTime(candidate.cachedAt))}` : ` / ${copy.watchlist.updatedAt(formatDateTime(result.updatedAt))}`}
+            {variantSpecText(result.title, variant, { compact: true })}
+            {result.updatedAt ? ` / ${copy.watchlist.updatedAt(formatDateTime(result.updatedAt))}` : ""}
           </p>
-          {variant ? (
-            <Button className="w-full sm:w-auto" type="button" size="sm" variant={ready ? "default" : "secondary"} onClick={() => onSelect(result, variant)}>
-              <Play className="h-4 w-4" />
-              {ready ? copy.watchlist.play : copy.watchlist.prepare}
-            </Button>
-          ) : null}
+          <Button className="w-full sm:w-auto" type="button" size="sm" onClick={() => onSelect(result, variant)}>
+            <Play className="h-4 w-4" />
+            {copy.watchlist.play}
+          </Button>
         </div>
       </CardContent>
     </Card>

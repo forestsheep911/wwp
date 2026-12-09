@@ -43,14 +43,13 @@ interface SearchDialogProps {
   onSelectPerson: (personId: string) => void;
 }
 
-type SearchScope = "all" | "movie" | "tv" | "animation" | "extras" | "ready";
+type SearchScope = "all" | "movie" | "tv" | "animation" | "extras";
 
 const baseSearchScopes: Array<{ id: SearchScope; label: string }> = [
   { id: "all", label: "全部" },
   { id: "movie", label: "电影" },
   { id: "tv", label: "剧集" },
   { id: "animation", label: "动画" },
-  { id: "ready", label: "已可播放" }
 ];
 
 export function SearchDialog({
@@ -287,10 +286,6 @@ function resultMatchesScope(result: ResultWithCache, scope: string) {
   if (scope === "extras") {
     return isExtrasResult(result);
   }
-  if (scope === "ready") {
-    return result.cache?.status === "ready"
-      || result.variants?.some((variant) => variant.cache?.status === "ready") === true;
-  }
   if (isExtrasResult(result)) {
     return false;
   }
@@ -357,7 +352,6 @@ function SearchResultRow({
             <Badge className={genreBadgeClass(genre)} key={`${result.assetKey}-${genre}`} variant="secondary">{genre}</Badge>
           ))}
           {variantCount > 0 ? <Badge variant="muted">{copy.library.variantCount(variantCount)}</Badge> : null}
-          {result.cache?.status === "ready" ? <Badge variant="default">{copy.cache.status.ready}</Badge> : null}
         </span>
       </span>
     </a>
@@ -368,7 +362,6 @@ function SearchPreview({ result }: { result: ResultWithCache }) {
   const summary = bestSummary(result);
   const info = basicInfoLine(result);
   const variantCount = result.variants?.length ?? 0;
-  const playableVariantCount = result.variants?.filter((variant) => variant.cache?.status === "ready").length ?? 0;
 
   return (
     <div className="grid max-h-full gap-4 overflow-y-auto p-4 [scrollbar-gutter:stable]">
@@ -385,7 +378,6 @@ function SearchPreview({ result }: { result: ResultWithCache }) {
         {variantCount > 0 ? (
           <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-md border border-slate-800 bg-slate-950 px-3 py-2">
             <Badge variant="muted">{copy.library.variantCount(variantCount)}</Badge>
-            {playableVariantCount > 0 ? <Badge variant="default">{copy.library.playableVariantCount(playableVariantCount)}</Badge> : null}
           </div>
         ) : null}
       </div>

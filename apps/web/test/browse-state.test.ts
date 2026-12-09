@@ -183,7 +183,8 @@ test("a deferred initial cache read cannot be replaced by same-route auto-load r
 test("CinemaApp starts browse requests through the shared state transition", () => {
   const appSource = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
   const refreshStart = appSource.indexOf("function refreshBrowseAssets");
-  const refreshEnd = appSource.indexOf("async function recacheHistoryEntry", refreshStart);
+  const refreshEnd = appSource.indexOf("\n  function applyAuth", refreshStart);
+  assert.ok(refreshStart >= 0 && refreshEnd > refreshStart);
   const refreshSource = appSource.slice(refreshStart, refreshEnd);
 
   assert.match(appSource, /startBrowseRequest[\s\S]{0,200}from "\.\/cinema\/browse-state";/);

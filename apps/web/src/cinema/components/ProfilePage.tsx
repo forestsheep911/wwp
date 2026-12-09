@@ -110,7 +110,7 @@ export function ProfilePage({
               detail="查看管理员通知"
               href="/profile/notices" onClick={onOpenNotices}
             />
-            <ProfileAction icon={<ReceiptText />} label="代币记录" detail="查看历史消费记录" href="/profile/usage" onClick={onOpenSpending} />
+            <ProfileAction icon={<ReceiptText />} label="历史代币记录" detail="查看旧版消费明细" href="/profile/usage" onClick={onOpenSpending} />
             <ProfileAction icon={<Settings2 />} label="账号与设备" detail="姓名、通行码和登录设备" onClick={onOpenProfile} />
           </>
         ) : null}

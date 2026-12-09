@@ -141,7 +141,6 @@ export function CinemaLayout({
     ] },
     { title: "帮助与设置", items: [
       ...(canRequestMovie ? [{ label: copy.layout.request, icon: MessageSquarePlus, action: onOpenMovieRequest }] : []),
-      ...(canChangePasscode ? [{ label: copy.layout.spending, icon: ReceiptText, action: onOpenSpending }] : []),
       { label: copy.layout.help, icon: HelpCircle, action: onOpenHelp },
       { label: themeToggleTitle, icon: theme === "dark" ? Sun : Moon, action: onToggleTheme }
     ] }
@@ -336,7 +335,7 @@ function AccountMenu({
         {canChangePasscode ? (
           <DropdownMenuItem onSelect={onOpenSpending}>
             <ReceiptText className="h-4 w-4" />
-            {copy.layout.spending}
+            历史代币记录
           </DropdownMenuItem>
         ) : null}
         {canChangePasscode ? (

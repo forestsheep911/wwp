@@ -3349,7 +3349,7 @@ function CinemaApp() {
 
         if (responses.some((response) => response.asset?.status === "ready" || response.job.status === "failed")) {
           await refreshResultsInBackground();
-          if (activeTab === "cached" || activeTab === "favorites" || activeTab === "watchlist" || activeTab === "tasks") {
+          if (activeTab === "cached" || activeTab === "tasks") {
             await refreshCachedAssets({ force: true });
           }
         }
@@ -3557,7 +3557,7 @@ function CinemaApp() {
       return;
     }
 
-    if (activeTab === "cached" || activeTab === "favorites" || activeTab === "tasks" || activeTab === "watchlist") {
+    if (activeTab === "cached" || activeTab === "tasks") {
       void refreshCachedAssets();
     }
   }, [activeTab, canPlay, role, unlocked]);
@@ -3637,16 +3637,6 @@ function CinemaApp() {
       return;
     }
 
-    if (activeTab === "library" && cachedAssets.length === 0 && !cachedAssetsLoading) {
-      void refreshCachedAssets();
-    }
-  }, [activeTab, canPlay, role, unlocked]);
-
-  useEffect(() => {
-    if (!unlocked || !role) {
-      return;
-    }
-
     if (activeTab === "library" && query.trim().length === 0) {
       scheduleCurrentBrowseRoute(routeForCurrentView());
     }
@@ -3694,7 +3684,9 @@ function CinemaApp() {
     const scope = member?.id ?? role ?? "guest";
     setSessionScope(scope);
     const saved = readSession<{ draft: string; submitted?: { query: string }; results: ResultWithCache[]; people?: PublicPersonSummary[]; scope: string; savedAt: number }>("search", { draft: "", results: [], scope: "all", savedAt: 0 });
-    setSearchDraft(saved.draft); setSubmittedSearch(saved.submitted); setSearchPreviewResults(saved.results); setSearchPreviewPeople(saved.people ?? []); setSearchScope(saved.scope); setSearchSavedAt(saved.savedAt);
+    setSearchDraft(saved.draft); setSubmittedSearch(saved.submitted); setSearchPreviewResults(saved.results); setSearchPreviewPeople(saved.people ?? []);
+    setSearchScope(saved.scope === "ready" ? "all" : saved.scope);
+    setSearchSavedAt(saved.savedAt);
     setSearchSessionReady(scope);
   }, [unlocked, member?.id, role]);
   useEffect(() => {
@@ -3850,8 +3842,7 @@ function CinemaApp() {
       episodeNumber: ep.episodeNumber,
       startSeconds: ep.startSeconds,
       endSeconds: ep.endSeconds,
-      isChapter: ep.isChapter,
-      ready: ep.variant.cache?.status === "ready" || trackedByAssetKey.get(ep.variantAssetKey)?.asset?.status === "ready"
+      isChapter: ep.isChapter
     }));
   })();
 
@@ -3939,8 +3930,8 @@ function CinemaApp() {
     ? copy.common.admin
     : member?.canPlay === false
       ? "浏览会员"
-      : member?.credits
-      ? `${member.credits.remaining}${member.credits.unitSymbol}`
+      : member?.emailAccount
+      ? "VIP 会员"
       : copy.common.cinemaMember;
   const noticeUnreadCount = ownNotices.filter((notice) => !notice.readAt).length;
 
@@ -4204,8 +4195,6 @@ function CinemaApp() {
           <FavoritesPanel
             getDetailHref={libraryDetailHref}
             onOpenDetail={openLibraryDetail}
-            cachedAssets={cachedAssets}
-            creditPolicy={creditPolicy}
             favorites={favorites}
             onRemove={removeCollectionMark}
             onSelect={(selectedResult, variant) => void selectResult(selectedResult, variant)}
@@ -4220,15 +4209,9 @@ function CinemaApp() {
               browseLoading={browseLoading}
               browseLoadingMore={browseLoadingMore}
               browseResults={browseResults}
-              cachedAssets={cachedAssets}
-              creditPolicy={creditPolicy}
               favoriteAssetKeys={favoriteAssetKeys}
-              historyItems={history}
               onLoadMore={() => void refreshBrowseAssets({ append: true, mode: "paged", limit: 100, view: "newGood" })}
-              onRefresh={() => {
-                void refreshCachedAssets();
-                void refreshBrowseAssets({ mode: "paged", limit: 100, view: "newGood" });
-              }}
+              onRefresh={() => void refreshBrowseAssets({ mode: "paged", limit: 100, view: "newGood" })}
               onToggleFavorite={toggleFavorite}
               onSelect={(selectedResult, variant) => void selectResult(selectedResult, variant)}
             />

@@ -317,7 +317,6 @@ export interface PlayerEpisodeItem {
   startSeconds?: number;
   endSeconds?: number;
   isChapter?: boolean;
-  ready?: boolean;
 }
 
 export function Player({
@@ -551,9 +550,6 @@ export function Player({
                       }`}
                     >
                       <span className="truncate">{shortLabel}</span>
-                      {episode.ready && !active ? (
-                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" aria-label="已准备好" />
-                      ) : null}
                     </button>
                   );
                 })}

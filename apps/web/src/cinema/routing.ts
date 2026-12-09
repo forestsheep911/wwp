@@ -116,6 +116,7 @@ export function routeFromUrl(url: URL): CinemaRoute {
   const personKey = person?.[1] ?? (legacyPerson ? legacyPerson[1] : undefined) ?? params.get("person") ?? undefined;
   const workKey = work?.[1] ?? legacyWork?.[1] ?? params.get("detail") ?? undefined;
   const videoKey = watch?.[1] ?? params.get("play") ?? undefined;
+  const scope = params.get("scope");
   const start = params.get("t");
   const startSeconds = start?.trim() ? Number(start) : undefined;
   const known = basePath === "/" || isAppTab(pathTab) || basePath === "/search" || work || person || legacyPerson || legacyWork || watch || thread || section;
@@ -126,7 +127,7 @@ export function routeFromUrl(url: URL): CinemaRoute {
     return { tab: "library", page: "notFound", browseChannel, browseView: defaultBrowseView(browseChannel), query: "" };
   }
   return { tab, page, graph, browseChannel, browseView: isBrowseView(params.get("view")) ? params.get("view") as BrowseViewId : defaultBrowseView(browseChannel),
-    query: params.get("q") ?? "", scope: params.get("scope") ?? "all", threadId: thread?.[1], section: section?.[2],
+    query: params.get("q") ?? "", scope: scope === "ready" ? "all" : scope ?? "all", threadId: thread?.[1], section: section?.[2],
     personId: peopleEnabled && personKey ? resolveIdentity("person", personKey)?.key ?? personKey : undefined,
     detailAssetKey: workKey ? resolveIdentity("work", workKey)?.key ?? workKey : undefined,
     playerAssetKey: videoKey ? resolveIdentity("video", videoKey)?.key ?? videoKey : undefined,

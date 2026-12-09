@@ -160,7 +160,6 @@ export const zhCN = {
       ? `还有 ${hiddenCount} 个规格（共 ${totalCount} 个）`
       : `还有 ${hiddenCount} 个规格`,
     variantCount: (count: number) => `${count} 个规格`,
-    playableVariantCount: (count: number) => `${count} 个可播放`,
     director: (name: string) => `导演 ${name}`,
     ageRecommendationTitle: "观影守卫建议",
     ageRecommendation: (age: number) => `${age}+`,
@@ -236,17 +235,15 @@ export const zhCN = {
   },
   watchlist: {
     title: "发现影片",
-    description: "按类型、地区、年代和可播放状态逐步缩小范围，找到真正想看的内容。",
+    description: "按类型、地区和年代筛选影片。",
     available: (count: number) => `${count} 部影片`,
     matched: (count: number) => `筛出 ${count} 部`,
-    cachedReady: (count: number) => `${count} 部已准备`,
     loadingCatalog: "正在加载片库",
     loadMore: "加载更多片库",
     filtersTitle: "筛选",
     rows: {
       sort: "排序",
       category: "大类",
-      cost: "资费",
       type: "类型",
       region: "地区",
       year: "年份"
@@ -256,26 +253,15 @@ export const zhCN = {
       movie: "电影",
       tv: "电视"
     },
-    costs: {
-      all: "全部片库",
-      ready: "已准备",
-      freeReplay: "免费播放时间内"
-    },
     sort: {
       latest: "最新",
-      rating: "高分好评",
-      cached: "最近准备"
+      rating: "高分好评"
     },
     all: "全部",
     play: "播放",
-    prepare: "准备",
-    viewReadyOnlyHint: "资费选中已准备或免费播放时，只显示已经准备好的可播内容。",
-    replayFree: "免费播放中",
-    noPlayableVariant: "暂无可用规格",
     loading: "正在加载可播放影片",
     empty: "还没有可选影片",
     emptyFilter: "这个条件下没有影片",
-    cachedAt: (date: string) => `准备完成 ${date}`,
     updatedAt: (date: string) => `更新 ${date}`,
     refresh: "刷新片单"
   },

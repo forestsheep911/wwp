@@ -2,22 +2,16 @@ import { readSession, writeSession } from "../session-state";
 import { historyEntryKey } from "../navigation";
 import { useState } from "react";
 import { CheckCircle2, Eye, Play, Star } from "lucide-react";
-import type { CacheAsset, CreditPolicyResponse, MediaVariant } from "@wwpdw/shared";
+import type { MediaVariant } from "@wwpdw/shared";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../components/ui/tabs";
 import {
-  bestSummary,
-  directorLine,
-  formatBytes,
   formatDateTime,
   metadataLine,
   titleInitial,
-  variantHasSizeMetadata,
-  variantSpecText,
   visibleTags
 } from "../format";
-import { genreBadgeClass } from "../genre-style";
 import { copy } from "../i18n";
 import type { CollectionMark, FavoriteEntry, ResultWithCache } from "../types";
 import { EmptyState } from "./EmptyState";
@@ -28,7 +22,6 @@ interface FavoriteCandidate {
   entry: FavoriteEntry;
   result: ResultWithCache;
   variant?: MediaVariant;
-  ready: boolean;
 }
 
 const favoriteSections: Array<{
@@ -42,28 +35,23 @@ const favoriteSections: Array<{
 ];
 
 export function FavoritesPanel({
-  cachedAssets,
-  creditPolicy,
   favorites,
   getDetailHref,
   onOpenDetail,
   onRemove,
   onSelect
 }: {
-  cachedAssets: CacheAsset[];
-  creditPolicy: CreditPolicyResponse;
   favorites: FavoriteEntry[];
   getDetailHref: (result: ResultWithCache) => string;
   onOpenDetail: (result: ResultWithCache) => void;
   onRemove: (assetKey: string, mark: CollectionMark) => void;
   onSelect: (result: ResultWithCache, variant: MediaVariant) => void;
 }) {
-  const cachedByAssetKey = new Map(cachedAssets.map((asset) => [asset.assetKey, asset]));
   const sections = favoriteSections.map((section) => ({
     ...section,
     candidates: favorites
       .filter((entry) => markTimestamp(entry, section.mark))
-      .map((entry) => hydrateFavorite(entry, cachedByAssetKey))
+      .map((entry) => ({ entry, result: entry.result, variant: entry.result.variants?.[0] }))
   }));
   const defaultSection = sections.find((section) => section.candidates.length > 0)?.mark ?? "wantToWatch";
 
@@ -114,7 +102,6 @@ export function FavoritesPanel({
           {shownSections.map((section) => (
             <TabsContent className="mt-4 min-w-0" key={section.mark} value={section.mark}>
               <FavoriteSection
-                creditPolicy={creditPolicy}
                 section={section}
                 getDetailHref={getDetailHref}
                 onOpenDetail={onOpenDetail}
@@ -141,14 +128,12 @@ function markTimestamp(entry: FavoriteEntry, mark: CollectionMark) {
 }
 
 function FavoriteSection({
-  creditPolicy,
   section,
   getDetailHref,
   onOpenDetail,
   onRemove,
   onSelect
 }: {
-  creditPolicy: CreditPolicyResponse;
   section: (typeof favoriteSections)[number] & { candidates: FavoriteCandidate[] };
   getDetailHref: (result: ResultWithCache) => string;
   onOpenDetail: (result: ResultWithCache) => void;
@@ -164,7 +149,6 @@ function FavoriteSection({
           {section.candidates.slice(0, limit).map((candidate) => (
             <FavoriteCard
               candidate={candidate}
-              creditPolicy={creditPolicy}
               key={`${section.mark}-${candidate.entry.assetKey}`}
               mark={section.mark}
               getDetailHref={getDetailHref}
@@ -184,31 +168,8 @@ function FavoriteSection({
   );
 }
 
-function hydrateFavorite(entry: FavoriteEntry, cachedByAssetKey: Map<string, CacheAsset>): FavoriteCandidate {
-  const result = entry.result;
-  const variants = result.variants ?? [];
-  const hydratedVariants = variants.map((variant) => ({
-    ...variant,
-    cache: cachedByAssetKey.get(variant.assetKey) ?? variant.cache
-  }));
-  const readyVariant = hydratedVariants.find((variant) => variant.cache?.status === "ready");
-  const variant = readyVariant ?? hydratedVariants[0];
-
-  return {
-    entry,
-    result: {
-      ...result,
-      cache: result.cache ?? cachedByAssetKey.get(result.assetKey),
-      variants: hydratedVariants
-    },
-    variant,
-    ready: variant?.cache?.status === "ready"
-  };
-}
-
 function FavoriteCard({
   candidate,
-  creditPolicy,
   mark,
   getDetailHref,
   onOpenDetail,
@@ -216,14 +177,13 @@ function FavoriteCard({
   onSelect
 }: {
   candidate: FavoriteCandidate;
-  creditPolicy: CreditPolicyResponse;
   mark: CollectionMark;
   getDetailHref: (result: ResultWithCache) => string;
   onOpenDetail: (result: ResultWithCache) => void;
   onRemove: (assetKey: string, mark: CollectionMark) => void;
   onSelect: (result: ResultWithCache, variant: MediaVariant) => void;
 }) {
-  const { entry, result, variant, ready } = candidate;
+  const { entry, result, variant } = candidate;
   const unavailableLabel = result.source === "douban" ? "尚未匹配本站影片" : copy.favorites.noPlayableVariant;
   const detailLink = variant ? {
     href: getDetailHref(result),
@@ -254,7 +214,7 @@ function FavoriteCard({
       {entry.doubanImport?.comment || entry.doubanImport?.rating != null || entry.doubanImport?.tags ? <details className="text-xs leading-5 text-slate-400"><summary className="min-h-11 cursor-pointer py-3">我的评分与短评</summary>{entry.doubanImport?.rating != null ? <p>我的评分：{entry.doubanImport.rating} / 10</p> : null}{entry.doubanImport?.comment ? <p className="whitespace-pre-wrap break-words">{entry.doubanImport.comment}</p> : null}{entry.doubanImport?.tags ? <p>我的标签：{entry.doubanImport.tags}</p> : null}</details> : null}
     </div>
     <div className="cinema-favorite-actions">
-      {variant ? <><Button size="sm" variant={ready ? "default" : "secondary"} onClick={() => onSelect(result, variant)}><Play className="h-4 w-4" />{ready ? copy.watchlist.play : copy.watchlist.prepare}</Button><Button asChild size="sm" variant="ghost"><a {...detailLink}>详情</a></Button></> : null}
+      {variant ? <><Button size="sm" onClick={() => onSelect(result, variant)}><Play className="h-4 w-4" />{copy.watchlist.play}</Button><Button asChild size="sm" variant="ghost"><a {...detailLink}>详情</a></Button></> : null}
       <Button size="sm" variant="ghost" aria-label={removeLabel} onClick={() => onRemove(entry.assetKey, mark)}>移出</Button>
     </div>
   </article>;
