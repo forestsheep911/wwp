@@ -12,7 +12,7 @@
 .cinema-header-search { height: 48px; flex: 1; justify-content: flex-start; min-width: 180px; max-width: 340px; padding: 0 16px; color: var(--wwp-secondary); background: var(--wwp-surface); border-radius: 8px; font-weight: 400; }
 .cinema-header-actions { margin-left: auto; display: flex; align-items: center; gap: 4px; }
 .cinema-mobile-search { display: none; }
-.cinema-page { max-width: 1440px; margin: auto; padding: 32px 56px 48px; }
+.cinema-page { max-width: 1440px; margin: auto; padding: 16px 56px 48px; }
 .cinema-detail-heading h1, .cinema-collection h2, .cinema-tasks > div:first-child h2 { font-size: 32px; line-height: 1.4; font-weight: 700; color: var(--wwp-text); }
 .library-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .library-categories { min-width: 0; display: flex; align-items: center; gap: 6px; }
@@ -124,7 +124,7 @@ select option { background: var(--wwp-surface); color: var(--wwp-text); }
   .cinema-header-inner { min-height: 64px; padding: 10px 24px; }
   .cinema-desktop-nav, .cinema-header-search { display: none; }
   .cinema-mobile-search { display: inline-flex; }
-  .cinema-page { padding: 24px 24px calc(var(--mobile-nav-height) + env(safe-area-inset-bottom) + 24px); }
+  .cinema-page { padding: 16px 24px calc(var(--mobile-nav-height) + env(safe-area-inset-bottom) + 24px); }
   .library-home .gallery-results-grid { grid-template-columns: repeat(4,minmax(0,1fr)); gap: 24px 16px; }
   .library-toolbar { flex-wrap: wrap; }
   .library-toolbar-actions { width: 100%; }
@@ -135,7 +135,7 @@ select option { background: var(--wwp-surface); color: var(--wwp-text); }
   .cinema-header-inner { padding: calc(8px + env(safe-area-inset-top)) 16px 8px; gap: 8px; }
   .cinema-header-actions { gap: 0; }
   .cinema-header-actions > [data-state] > span { display: none; }
-  .cinema-page { padding: 20px 16px calc(var(--mobile-nav-height) + env(safe-area-inset-bottom) + 20px); }
+  .cinema-page { padding: 12px 16px calc(var(--mobile-nav-height) + env(safe-area-inset-bottom) + 20px); }
   .library-home { gap: 20px; }
   .cinema-detail-heading h1, .cinema-collection h2, .cinema-tasks > div:first-child h2, .cinema-search-title h1 { font-size: 26px; }
   .library-toolbar { gap: 16px; }

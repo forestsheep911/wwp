@@ -9,7 +9,7 @@
   gap: clamp(2rem, 4vw, 3.5rem);
   max-width: 75rem;
   margin-inline: auto;
-  padding: clamp(0.25rem, 1.4vw, 1.1rem) 0 4rem;
+  padding: 0 0 4rem;
   color: var(--home-text);
 }
 
