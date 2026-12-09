@@ -1093,7 +1093,6 @@ function BrowseLoadingGrid({ children, loadedCount = 0, loading = true }: {
             <div className="h-5 w-4/5 animate-pulse rounded bg-slate-800/70" />
             <div className="h-4 w-3/5 animate-pulse rounded bg-slate-800/50" />
             <div className="h-4 w-2/5 animate-pulse rounded bg-slate-800/50" />
-            <div className="h-11 w-full animate-pulse rounded-lg bg-slate-800/70" />
           </article>
         ))}
       </div>
@@ -2300,7 +2299,6 @@ function DesktopMovieCard({
 }) {
   const tags = genreTags(result).slice(0, 2);
   const compositeRating = compositeRatingForResult(result);
-  const wanted = Boolean(collectionEntry?.wantToWatchAt);
   return <MovieContextMenu result={result} href={getDetailHref(result)} collectionEntry={collectionEntry} onOpenDetail={onOpenDetail} onUpdateCollectionMark={onUpdateCollectionMark} onSummarize={onSummarize}>
     <article className="cinema-film-card" data-gallery-card>
       <a className="cinema-film-link" href={getDetailHref(result)} onClick={event => openDetailFromLink(event, result, onOpenDetail)} aria-label={`${result.title}，查看详情`}>
@@ -2312,9 +2310,6 @@ function DesktopMovieCard({
           {showUpdatedAt ? <p className="cinema-film-updated" title={formatDateTime(result.updatedAt)}>收录 {formatLongDate(result.updatedAt)}</p> : null}
         </div>
       </a>
-      <Button className="cinema-want-button" variant={wanted ? "secondary" : "outline"} aria-pressed={wanted} aria-label={`${wanted ? "取消想看" : "想看"}：${result.title}`} onClick={() => onUpdateCollectionMark(result, "wantToWatch")}>
-        {wanted ? <CheckCircle2 className="h-4 w-4" /> : <span aria-hidden="true">＋</span>}{wanted ? "已想看" : "想看"}
-      </Button>
     </article>
   </MovieContextMenu>;
 }

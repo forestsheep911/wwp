@@ -37,12 +37,11 @@ test("portrait tablets retain a responsive poster gallery", () => {
   assert.match(redesignStyles, /@media \(max-width: 1023px\)[\s\S]*?\.library-home \.gallery-results-grid\s*\{[^}]*grid-template-columns: repeat\(4,minmax\(0,1fr\)\)/);
 });
 
-test("poster cards expose native detail links and separately labelled collection actions", () => {
+test("poster cards expose native detail links without inline action buttons", () => {
   const card = source.slice(source.indexOf("function DesktopMovieCard"), source.indexOf("function MovieCard"));
   assert.match(card, /<a[\s\S]*?href=\{getDetailHref\(result\)\}[\s\S]*?aria-label=\{`\$\{result\.title\}，查看详情`\}/);
   assert.match(card, /<MoviePoster/);
-  assert.match(card, /aria-pressed=\{wanted\}/);
-  assert.match(card, /aria-label=\{`\$\{wanted \? "取消想看" : "想看"\}：\$\{result\.title\}`\}/);
+  assert.doesNotMatch(card, /<Button\b/);
 });
 
 test("the library filter starts closed and remains available through a labelled trigger", () => {

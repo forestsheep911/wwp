@@ -27,10 +27,11 @@ test("tablet touch controls retain 44px targets and filters start collapsed", ()
   assert.match(redesignStyles, /\.library-categories button\s*\{[^}]*min-height: 44px/);
 });
 
-test("card detail navigation stays a native link and collection actions expose state", () => {
+test("card detail navigation stays a native link and the detail view keeps collection actions", () => {
   const card = library.slice(library.indexOf("function DesktopMovieCard("), library.indexOf("function MovieCard("));
   assert.match(card, /<a[^>]*href=\{getDetailHref\(result\)\}/);
-  assert.match(card, /aria-pressed=\{wanted\}/);
+  assert.doesNotMatch(card, /<Button\b/);
+  assert.match(library, /<CollectionMarkButton[^>]+mark="wantToWatch"/);
   assert.match(library, /aria-label="管理观影片单"/);
   const tap = { button: 0, defaultPrevented: false, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false };
   assert.equal(shouldOpenDetailInCurrentTab(tap), true);

@@ -40,14 +40,13 @@ with sync_playwright() as p:
             assert page.locator("[data-review-action]").inner_text() == "people"
             page.get_by_role("button", name="WWP 主菜单").tap()
             page.get_by_role("menuitem", name="分类").tap()
-            if width < 768:
-                card = page.locator(".movie-card").first
-                card.get_by_role("button", name="想看", exact=True).tap()
-                assert card.get_by_role("button", name="已想看", exact=True).get_attribute("aria-pressed") == "true"
-                card.get_by_role("link", name="查看详情", exact=True).tap()
-            else:
-                page.locator("[data-gallery-card]").first.tap()
+            card = page.locator("[data-gallery-card]").first
+            expect(card.get_by_role("button", name="想看")).to_have_count(0)
+            card.get_by_role("link", name="查看详情").tap()
             page.locator("[data-detail-back]").wait_for(state="visible")
+            want = page.get_by_role("button", name="想看", exact=True)
+            want.tap()
+            expect(page.get_by_role("button", name="取消想看", exact=True)).to_have_attribute("aria-pressed", "true")
             page.screenshot(path=str(output / f"{phase}-detail-{width}.png"))
             page.locator("[data-detail-back]").tap()
             assert page.locator("[data-detail-back]").count() == 0
