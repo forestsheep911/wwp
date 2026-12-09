@@ -1,5 +1,7 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
+import { EmailClient } from "@azure/communication-email";
+import { DefaultAzureCredential } from "@azure/identity";
 import { normalizeAccessScopes, VIP_TYPES, type VipExpirations, type VipType } from "@wwpdw/shared";
 import { membershipAccountKey, type AccessIdentity, type AccessStore } from "./access-store.js";
 
@@ -175,24 +177,46 @@ export class Membership {
 }
 
 export function passwordResetMailer(env = process.env, send = fetch) {
-  const { WWPDW_RESEND_API_KEY: apiKey, WWPDW_PASSWORD_RESET_FROM: from, WWPDW_PASSWORD_RESET_URL: resetUrl } = env;
-  if (!apiKey || !from || !resetUrl) return undefined;
+  const {
+    WWPDW_ACS_EMAIL_ENDPOINT: endpoint,
+    WWPDW_RESEND_API_KEY: apiKey,
+    WWPDW_PASSWORD_RESET_FROM: from,
+    WWPDW_PASSWORD_RESET_URL: resetUrl,
+  } = env;
+  if (!(endpoint || apiKey) || !from || !resetUrl) return undefined;
   const url = URL.parse(resetUrl);
   if (!url || url.username || url.password) return undefined;
   const localHttp = env.NODE_ENV !== "production" && url.protocol === "http:"
     && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   if (url.protocol !== "https:" && !localHttp) return undefined;
+  const azureEndpoint = endpoint && URL.parse(endpoint);
+  if (endpoint && (!azureEndpoint || azureEndpoint.protocol !== "https:"
+    || azureEndpoint.username || azureEndpoint.password || azureEndpoint.pathname !== "/"
+    || azureEndpoint.search || azureEndpoint.hash)) return undefined;
+  const azure = azureEndpoint && new EmailClient(azureEndpoint.origin, new DefaultAzureCredential({
+    managedIdentityClientId: env.AZURE_CLIENT_ID,
+  }));
   return async (email: string, token: string) => {
     const link = new URL(url);
     link.hash = new URLSearchParams({ passwordReset: token }).toString();
+    const subject = "重设 WWP 密码";
+    const text = `请在 30 分钟内打开链接重设密码。\n\n${link.href}\n\n如果你没有发起密码重设，可以忽略这封邮件。`;
+    const signal = AbortSignal.timeout(10_000);
+    if (azure) {
+      const operation = await azure.beginSend({
+        senderAddress: from,
+        recipients: { to: [{ address: email }] },
+        content: { subject, plainText: text },
+      }, { abortSignal: signal });
+      const result = await operation.pollUntilDone({ abortSignal: signal });
+      if (result.status !== "Succeeded") throw new Error("Azure Communication Services did not send the password reset email");
+      return;
+    }
     const response = await send("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        from, to: [email], subject: "重设 WWP 密码",
-        text: `请在 30 分钟内打开链接重设密码。\n\n${link.href}\n\n如果你没有发起密码重设，可以忽略这封邮件。`
-      }),
-      signal: AbortSignal.timeout(10_000)
+      body: JSON.stringify({ from, to: [email], subject, text }),
+      signal
     });
     if (!response.ok) throw new Error(`Password reset email delivery failed (${response.status})`);
   };

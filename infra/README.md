@@ -48,6 +48,7 @@ Production web routing follows these rules:
 - `WWPDW_ORIGIN_API_BASE_URL` is the fixed Container Apps upstream.
 - `WWPDW_PUBLIC_WEB_ORIGIN` is the Static Web Apps `https://<defaultHostname>` origin forwarded for API CSRF/origin checks.
 - Set `WWPDW_ADDITIONAL_WEB_ORIGINS` in the Static Web App settings to a comma-separated list of HTTPS custom domains that serve the same app. The BFF accepts first-party browser requests from those origins and continues forwarding the configured default origin to the API.
+- For Azure Communication Services password reset delivery, set `WWPDW_ACS_EMAIL_ENDPOINT`, `WWPDW_PASSWORD_RESET_FROM` (a sender on the verified domain), and `WWPDW_PASSWORD_RESET_URL` (the public HTTPS entry point) in the API Container App. Grant its managed identity access to the dedicated Communication Service.
 - The BFF holds no session state and no passcode or admin key. OAuth and MFA remain future authentication extensions.
 
 Static administrator key bootstrap/rotation:

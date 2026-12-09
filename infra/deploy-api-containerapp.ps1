@@ -23,6 +23,7 @@ param(
     [string]$AllowedWebOrigins = $env:WWPDW_ALLOWED_WEB_ORIGINS,
     [string]$PasswordResetFrom = $env:WWPDW_PASSWORD_RESET_FROM,
     [string]$PasswordResetUrl = $env:WWPDW_PASSWORD_RESET_URL,
+    [string]$AcsEmailEndpoint = $env:WWPDW_ACS_EMAIL_ENDPOINT,
     [string]$BailianApiKey = $env:BAILIAN_API_KEY,
     [string]$AliyunAccessKeyId = $env:ALIBABA_CLOUD_ACCESS_KEY_ID,
     [string]$AliyunAccessKeySecret = $env:ALIBABA_CLOUD_ACCESS_KEY_SECRET,
@@ -322,6 +323,12 @@ if ($PasswordResetFrom) {
 if ($PasswordResetUrl) {
     $envVars += "WWPDW_PASSWORD_RESET_URL=$PasswordResetUrl"
 }
+if (-not $AcsEmailEndpoint) {
+    $AcsEmailEndpoint = Get-CloudConfigValue -Names @("WWPDW_ACS_EMAIL_ENDPOINT")
+}
+if ($AcsEmailEndpoint) {
+    $envVars += "WWPDW_ACS_EMAIL_ENDPOINT=$AcsEmailEndpoint"
+}
 
 if ($AiSummaryModelPreset) {
     $envVars += "WWPDW_AI_SUMMARY_MODEL_PRESET=$AiSummaryModelPreset"
@@ -386,6 +393,14 @@ if ($exists) {
         $WebsitePeopleEnabled = ($existingEnvironment | Where-Object { $_.name -eq "WWPDW_WEBSITE_PEOPLE_ENABLED" } | Select-Object -First 1).value
     }
     $existingContainerSecretNames = @($existingApp.properties.configuration.secrets | ForEach-Object { $_.name })
+
+    $mailSettings = @("WWPDW_ACS_EMAIL_ENDPOINT", "WWPDW_PASSWORD_RESET_FROM", "WWPDW_PASSWORD_RESET_URL")
+    foreach ($entry in $existingEnvironment) {
+        if ($entry.name -in $mailSettings -and $entry.value -and
+            -not ($envVars | Where-Object { $_ -like "$($entry.name)=*" })) {
+            $envVars += "$($entry.name)=$($entry.value)"
+        }
+    }
 
     # --replace-env-vars removes every omitted variable. Carry all existing secret
     # references into the same revision so authentication and integrations never
