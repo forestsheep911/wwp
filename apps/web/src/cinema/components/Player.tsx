@@ -6,7 +6,7 @@ import { ChevronLeft, ChevronRight, ListVideo, Monitor, Play, Repeat, Smartphone
 import type { PlaybackResponse } from "@wwpdw/shared";
 import { Button } from "../../components/ui/button";
 import { reportPlaybackDiagnostic } from "../../api";
-import { formatLongDate } from "../format";
+import { formatDateTime } from "../format";
 import { copy } from "../i18n";
 import { observeAppearanceColors, readAppearanceColors } from "../use-appearance-colors";
 import { MediaDiagnosticsView } from "./MediaDiagnosticsView";
@@ -562,7 +562,7 @@ export function Player({
           ) : null}
           <MediaDiagnosticsView media={playback.media} />
         </div>
-        <p className="px-3 pb-4 text-xs text-slate-500 sm:px-0 sm:pb-0">{copy.player.expiresAt(formatLongDate(playback.expiresAt))}</p>
+        <p className="px-3 pb-4 text-xs text-slate-500 sm:px-0 sm:pb-0">{copy.player.expiresAt(formatDateTime(playback.expiresAt))}</p>
       </div>
     </main>
   );

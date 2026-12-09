@@ -24,7 +24,7 @@ const asset = { assetKey, title, status: "ready", line: "domestic", preparedLine
 const browser = await chromium.launch({ headless: true, channel: process.env.WWP_REVIEW_BROWSER ?? "chromium" });
 
 async function scenario(name, run, { billingEnabled = false, blockPopup = false } = {}) {
-  const context = await browser.newContext();
+  const context = await browser.newContext({ timezoneId: "Asia/Shanghai" });
   context.setDefaultTimeout(10_000);
   const calls = [];
   const errors = [];
@@ -56,7 +56,7 @@ async function scenario(name, run, { billingEnabled = false, blockPopup = false 
     else if (path.endsWith("/direct-download")) body = {
       assetKey, title,
       downloadUrl: "https://file.notion.so/movie.mp4",
-      expiresAt: "2099-01-01T00:00:00.000Z"
+      expiresAt: "2099-01-01T00:17:00.000Z"
     };
     else if (path.includes("/playback/")) body = {
       assetKey, title, line: url.searchParams.get("line"), playbackUrl: "mock://playback-test",
@@ -83,6 +83,7 @@ async function scenario(name, run, { billingEnabled = false, blockPopup = false 
 async function expectDirectPlayer(page, calls) {
   await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
   await expect(page.getByText("正在播放 · 站内播放", { exact: true })).toHaveCount(0);
+  await expect(page.getByText(/播放链接有效期至.*08:17/)).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   assert.equal(calls.filter(({ path }) => path.includes("/playback-admission/")).length, 0);
   assert.equal(calls.filter(({ path }) => path.endsWith("/direct-download")).length > 0, true);
