@@ -635,7 +635,8 @@ function CinemaApp() {
   ]);
 
   const canAccessExtras = canAccessExtrasSection(role ? { role, contentScopes: member?.contentScopes } : undefined);
-  const currentAccountScopeKey = `${role ?? "guest"}:${member?.id ?? ""}:${member?.canPlay !== false}:${(member?.contentScopes ?? []).join(",")}`;
+  const canPlay = member?.canPlay !== false;
+  const currentAccountScopeKey = `${role ?? "guest"}:${member?.id ?? ""}:${canPlay}:${(member?.contentScopes ?? []).join(",")}`;
 
   function permittedRoute(route: CinemaRoute): CinemaRoute {
     if (route.tab === "admin" && role && role !== "admin") {
@@ -1415,7 +1416,7 @@ function CinemaApp() {
     result?: SearchResult,
     options: { syncHistory?: boolean; title?: string } = {}
   ) {
-    if (member?.canPlay === false) {
+    if (!canPlay) {
       pendingSeekSecondsRef.current = undefined;
       setPlaybackOpening(false);
       setVipOpen(true);
@@ -1875,6 +1876,8 @@ function CinemaApp() {
   function removeCollectionMark(assetKey: string, mark: CollectionMark) { void saveCollectionMark(assetKey,mark,false); }
 
   async function refreshHistoryAssetStatus() {
+    if (!canPlay) return;
+
     const assetKeys = Array.from(new Set(history.map((item) => item.assetKey)));
     if (assetKeys.length === 0) {
       setHistoryAssetStatus({});
@@ -1895,6 +1898,8 @@ function CinemaApp() {
   }
 
   async function refreshCachedAssets(options: { force?: boolean } = {}) {
+    if (!canPlay) return;
+
     // A completed mutation/job invalidates reads started before that change.
     if (options.force) cachedAssetsRefreshRef.current.reset();
     return cachedAssetsRefreshRef.current.run(
@@ -3472,7 +3477,7 @@ function CinemaApp() {
 
     window.addEventListener("popstate", applyRouteFromHistory);
     return () => window.removeEventListener("popstate", applyRouteFromHistory);
-  }, [role, adminUnlocked, history.length, playback?.assetKey, playback?.freePlayback, playback?.line]);
+  }, [role, adminUnlocked, canPlay, history.length, playback?.assetKey, playback?.freePlayback, playback?.line]);
 
   useEffect(() => {
     if (activeTab === "admin" && adminUnlocked) {
@@ -3506,7 +3511,7 @@ function CinemaApp() {
     if (activeTab === "history") {
       void refreshHistoryAssetStatus();
     }
-  }, [activeTab, history.length, role, unlocked]);
+  }, [activeTab, canPlay, history.length, role, unlocked]);
 
   useEffect(() => {
     if (!unlocked || !role) {
@@ -3516,7 +3521,7 @@ function CinemaApp() {
     if (activeTab === "cached" || activeTab === "favorites" || activeTab === "tasks" || activeTab === "watchlist") {
       void refreshCachedAssets();
     }
-  }, [activeTab, role, unlocked]);
+  }, [activeTab, canPlay, role, unlocked]);
 
   useEffect(() => {
     if (unlocked && (role === "member" || role === "admin") && !ownMovieRequestsLoaded) {
@@ -3596,7 +3601,7 @@ function CinemaApp() {
     if (activeTab === "library" && cachedAssets.length === 0 && !cachedAssetsLoading) {
       void refreshCachedAssets();
     }
-  }, [activeTab, role, unlocked]);
+  }, [activeTab, canPlay, role, unlocked]);
 
   useEffect(() => {
     if (!unlocked || !role) {
