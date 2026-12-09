@@ -38,16 +38,33 @@ export function validPassword(value: unknown): value is string {
   return typeof value === "string" && value.length >= 12 && value.length <= 128;
 }
 
-async function passwordHash(password: string) {
+export async function passwordHash(password: string) {
   const salt = randomBytes(16).toString("hex");
   const key = await derivePassword(password, salt, 64) as Buffer;
   return `${salt}:${key.toString("hex")}`;
 }
 
-async function matchesPassword(password: string, stored?: string) {
+export async function matchesPassword(password: string, stored?: string) {
   const [salt, key] = (stored ?? `${"0".repeat(32)}:${"0".repeat(128)}`).split(":");
   const candidate = await derivePassword(password, salt, 64) as Buffer;
   return timingSafeEqual(candidate, Buffer.from(key, "hex")) && Boolean(stored);
+}
+
+export function configuredAdministrator(raw: string | undefined) {
+  if (!raw) return undefined;
+  let value: { email?: unknown; passwordHash?: unknown; passwordVersion?: unknown; allowLegacyPasscode?: unknown };
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    throw new Error("Invalid administrator credential configuration.");
+  }
+  const email = normalizedEmail(value?.email);
+  if (!email || typeof value.passwordHash !== "string" || !/^[a-f0-9]{32}:[a-f0-9]{128}$/.test(value.passwordHash)
+    || typeof value.passwordVersion !== "string" || !/^[a-f0-9-]{36}$/.test(value.passwordVersion)
+    || (value.allowLegacyPasscode !== undefined && typeof value.allowLegacyPasscode !== "boolean")) {
+    throw new Error("Invalid administrator credential configuration.");
+  }
+  return { email, passwordHash: value.passwordHash, passwordVersion: value.passwordVersion, allowLegacyPasscode: value.allowLegacyPasscode === true };
 }
 
 const emailKey = (email: string) => `email:${hash(email)}`;

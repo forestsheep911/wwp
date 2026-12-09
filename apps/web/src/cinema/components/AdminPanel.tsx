@@ -96,16 +96,13 @@ interface AdminPanelProps {
   movieRequestsLoading: boolean;
   memberNotices: MemberNoticeEntry[];
   memberNoticesLoading: boolean;
-  adminKeyInput: string;
   memberBulkCredits: number;
   memberCreditEdits: Record<string, number>;
   memberCodes: ManagedMemberCode[];
   availableAccessGroups?: string[];
   memberInvitations: ManagedMemberInvitation[];
-  setAdminKeyInput: (value: string) => void;
   setMemberBulkCredits: (value: number) => void;
   setMemberCreditEdit: (id: string, value: number) => void;
-  onUnlock: () => void;
   onCopy: (code: string) => void;
   onDelete: (id: string) => void;
   onAdjustCredits: (delta: number) => void;
@@ -140,16 +137,13 @@ export function AdminPanel({
   movieRequestsLoading,
   memberNotices,
   memberNoticesLoading,
-  adminKeyInput,
   memberBulkCredits,
   memberCreditEdits,
   memberCodes,
   availableAccessGroups = [],
   memberInvitations,
-  setAdminKeyInput,
   setMemberBulkCredits,
   setMemberCreditEdit,
-  onUnlock,
   onCopy,
   onDelete,
   onAdjustCredits,
@@ -179,32 +173,11 @@ export function AdminPanel({
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <ShieldCheck className="h-5 w-5 text-emerald-300" />
-            {copy.admin.unlockTitle}
+            需要管理员权限
           </CardTitle>
-          <CardDescription>{copy.admin.unlockDescription}</CardDescription>
+          <CardDescription>请使用管理员邮箱和密码登录。</CardDescription>
         </CardHeader>
-        <CardContent>
-          <form
-            className="grid max-w-md gap-3 sm:max-w-md"
-            onSubmit={(event) => {
-              event.preventDefault();
-              onUnlock();
-            }}
-          >
-            <Label htmlFor="admin-key">{copy.admin.adminKey}</Label>
-            <Input
-              id="admin-key"
-              value={adminKeyInput}
-              onChange={(event) => setAdminKeyInput(event.target.value)}
-              type="password"
-            />
-            {adminError ? <p className="text-sm font-semibold text-rose-300">{adminError}</p> : null}
-            <Button className="w-full sm:w-auto" type="submit" disabled={adminLoading}>
-              {adminLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <KeyRound className="h-4 w-4" />}
-              {copy.admin.unlock}
-            </Button>
-          </form>
-        </CardContent>
+
       </Card>
     );
   }

@@ -24,5 +24,5 @@ test('public assets must verify before legacy settings can be removed',async()=>
 });
 test('reject missing login route and cross-site origin anywhere in chunks',()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'wwp-assets-'));
- try{fs.writeFileSync(path.join(dir,'chunk.js'),'missing');assert.throws(()=>validateAssets(dir,'https://api.test'));fs.writeFileSync(path.join(dir,'chunk.js'),'/api/auth/login https://api.test');assert.throws(()=>validateAssets(dir,'https://api.test'));fs.writeFileSync(path.join(dir,'chunk.js'),'/api/auth/login');validateAssets(dir,'https://api.test');}finally{fs.rmSync(dir,{recursive:true});}
+ try{fs.writeFileSync(path.join(dir,'chunk.js'),'missing');assert.throws(()=>validateAssets(dir,'https://api.test'));fs.writeFileSync(path.join(dir,'chunk.js'),'/api/auth/email-login https://api.test');assert.throws(()=>validateAssets(dir,'https://api.test'));fs.writeFileSync(path.join(dir,'chunk.js'),'/api/auth/email-login');validateAssets(dir,'https://api.test');}finally{fs.rmSync(dir,{recursive:true});}
 });

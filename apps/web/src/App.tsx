@@ -45,7 +45,6 @@ import {
   deleteMemberAccessCode,
   ensureCache,
   errorMessage,
-  getAccessKey,
   getCacheAsset,
   getCacheStatus,
   getDirectDownload,
@@ -455,7 +454,6 @@ function CinemaApp() {
   const [adminError, setAdminError] = useState("");
   const [adminLoading, setAdminLoading] = useState(false);
   const [cacheJobsLoading, setCacheJobsLoading] = useState(false);
-  const [adminKeyInput, setAdminKeyInput] = useState("");
   const [memberBulkCredits, setMemberBulkCredits] = useState(1);
   const [memberCreditEdits, setMemberCreditEdits] = useState<Record<string, number>>({});
   const [memberCodes, setMemberCodes] = useState<ManagedMemberCode[]>([]);
@@ -2100,8 +2098,8 @@ function CinemaApp() {
     setAdminError(errorMessage(errorValue, fallback));
   }
 
-  function beginAdminOperation(allowLocked = false): AdminOperationToken | undefined {
-    if ((!adminUnlocked && !allowLocked) || adminOperationBusyRef.current) return undefined;
+  function beginAdminOperation(): AdminOperationToken | undefined {
+    if (!adminUnlocked || adminOperationBusyRef.current) return undefined;
     const operation = { epoch: accountRequestEpochRef.current, id: ++adminOperationRequestRef.current };
     adminOperationBusyRef.current = true;
     setAdminLoading(true);
@@ -2133,7 +2131,6 @@ function CinemaApp() {
     adminOperationBusyRef.current = false;
     setAdminLoading(false);
     setAdminError("");
-    setAdminKeyInput("");
     setMemberBulkCredits(1);
     setMemberCreditEdits({});
     setMemberCodes([]);
@@ -2339,34 +2336,6 @@ function CinemaApp() {
       if (!adminOperationIsCurrent(operation)) return false;
       handleAdminRequestError(noticeError, "无法发送站内信。");
       return false;
-    } finally {
-      finishAdminOperation(operation);
-    }
-  }
-
-  async function unlockAdmin() {
-    const candidate = adminKeyInput.trim();
-    if (!candidate) {
-      setAdminError(copy.admin.errors.enterAdminKey);
-      return;
-    }
-    const operation = beginAdminOperation(true);
-    if (!operation) return;
-    const previousKey = getAccessKey();
-    setAccessKey(candidate);
-    try {
-      const auth = await checkAccess();
-      if (!adminOperationIsCurrent(operation)) return;
-      if (auth.role !== "admin") {
-        setAccessKey(previousKey);
-        setAdminError(copy.admin.errors.notAdminKey);
-        return;
-      }
-      applyAuth(auth);
-    } catch (adminAccessError) {
-      if (!adminOperationIsCurrent(operation)) return;
-      setAccessKey(previousKey);
-      handleAdminRequestError(adminAccessError, copy.fallbackErrors.adminKey);
     } finally {
       finishAdminOperation(operation);
     }
@@ -4297,16 +4266,13 @@ function CinemaApp() {
             movieRequestsLoading={adminMovieRequestsLoading}
             memberNotices={adminNotices}
             memberNoticesLoading={adminNoticesLoading}
-            adminKeyInput={adminKeyInput}
             memberBulkCredits={memberBulkCredits}
             memberCreditEdits={memberCreditEdits}
             memberCodes={memberCodes}
             availableAccessGroups={availableAccessGroups}
             memberInvitations={memberInvitations}
-            setAdminKeyInput={setAdminKeyInput}
             setMemberBulkCredits={setMemberBulkCredits}
             setMemberCreditEdit={setMemberCreditEdit}
-            onUnlock={unlockAdmin}
             onCopy={(code) => void copyMemberCode(code)}
             onDelete={deleteMemberCode}
             onRefreshJobs={() => void refreshCacheJobs()}

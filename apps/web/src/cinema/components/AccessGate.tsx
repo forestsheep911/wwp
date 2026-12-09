@@ -1,8 +1,7 @@
 import { type FormEvent, useState } from "react";
 import { Loader2, Moon, Sun } from "lucide-react";
-import { invitationCodeFromInput, type AuthCheckResponse, validateMemberPasscode } from "@wwpdw/shared";
+import type { AuthCheckResponse } from "@wwpdw/shared";
 import {
-  login,
   clearAccessKey,
   errorMessage,
   isUnauthorizedError,
@@ -10,7 +9,6 @@ import {
   registerWithEmail,
   requestPasswordReset,
   resetPassword,
-  resetMemberPasscode,
 } from "../../api";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/card";
@@ -23,7 +21,7 @@ import { useColdStartWakeDialog } from "../use-service-wake";
 import { AppearancePicker } from "./AppearancePicker";
 import { ServiceWakeDialog } from "./ServiceWakeDialog";
 
-type AccessMode = "login" | "register" | "forgot" | "password-reset" | "passcode" | "reset";
+type AccessMode = "login" | "register" | "forgot" | "password-reset";
 
 export function AccessGate({
   theme,
@@ -42,11 +40,7 @@ export function AccessGate({
   onPasswordResetExit: (reset: boolean) => void;
   onUnlock: (auth: AuthCheckResponse, options?: { openProfile?: boolean }) => void;
 }) {
-  const [inviteCode, setInviteCode] = useState(() => {
-    const params = new URLSearchParams(window.location.search);
-    return (params.get("reset") ?? params.get("resetInvite") ?? "").trim();
-  });
-  const [mode, setMode] = useState<AccessMode>(passwordResetToken ? "password-reset" : inviteCode ? "reset" : "login");
+  const [mode, setMode] = useState<AccessMode>(passwordResetToken ? "password-reset" : "login");
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [value, setValue] = useState("");
@@ -56,11 +50,10 @@ export function AccessGate({
   const [loading, setLoading] = useState(false);
   const coldStartWakeDialog = useColdStartWakeDialog({ enabled: loading });
   const themeToggleTitle = theme === "dark" ? copy.layout.themeToLight : copy.layout.themeToDark;
-  const legacy = mode === "passcode" || mode === "reset";
-  const confirming = mode === "register" || mode === "password-reset" || mode === "reset";
+  const confirming = mode === "register" || mode === "password-reset";
   const actionLabel = {
     login: "邮箱登录", register: "注册", forgot: "发送重设链接",
-    "password-reset": "保存新密码", passcode: "通行码登录", reset: "重置通行码"
+    "password-reset": "保存新密码"
   }[mode];
 
   function switchMode(next: AccessMode) {
@@ -103,29 +96,6 @@ export function AccessGate({
           setNotice("密码已更新，请使用新密码登录。");
           onPasswordResetExit(true);
           break;
-        case "passcode":
-          onUnlock(await login(value.trim()));
-          break;
-        case "reset": {
-          const newPasscode = value.trim();
-          const passcodeError = validateMemberPasscode(newPasscode);
-          if (passcodeError) {
-            setError(passcodeError);
-            break;
-          }
-          const invitation = invitationCodeFromInput(inviteCode, "reset");
-          if (!invitation) {
-            setError(copy.access.errors.enterResetInvite);
-            break;
-          }
-          const response = await resetMemberPasscode({ inviteCode: invitation, newPasscode });
-          onUnlock({
-            ok: true,
-            role: "member",
-            member: { id: response.code.id, name: response.code.name, credits: response.code.credits, contentScopes: response.code.contentScopes }
-          });
-          break;
-        }
       }
     } catch (accessError) {
       if (isUnauthorizedError(accessError)) clearAccessKey();
@@ -160,7 +130,6 @@ export function AccessGate({
           <div className="mb-4 flex flex-wrap gap-2">
             <Button type="button" size="sm" disabled={loading} variant={mode === "login" ? "secondary" : "ghost"} onClick={() => switchMode("login")}>邮箱登录</Button>
             <Button type="button" size="sm" disabled={loading} variant={mode === "register" ? "secondary" : "ghost"} onClick={() => switchMode("register")}>注册</Button>
-            <Button type="button" size="sm" disabled={loading} variant={legacy ? "secondary" : "ghost"} onClick={() => switchMode("passcode")}>通行码登录</Button>
           </div>
           <form className="grid gap-4" onSubmit={submit}>
             {mode === "register" && (
@@ -169,42 +138,35 @@ export function AccessGate({
                 <Input id="member-name" autoComplete="nickname" required maxLength={80} value={name} onChange={(event) => setName(event.target.value)} />
               </div>
             )}
-            {!legacy && mode !== "password-reset" && (
+            {mode !== "password-reset" && (
               <div className="grid gap-2">
                 <Label htmlFor="member-email">邮箱</Label>
                 <Input id="member-email" type="email" autoComplete="username" required maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} />
               </div>
             )}
-            {mode === "reset" && (
-              <div className="grid gap-2">
-                <Label htmlFor="reset-invite">{copy.access.resetInvitation}</Label>
-                <Input id="reset-invite" autoComplete="one-time-code" required value={inviteCode} onChange={(event) => setInviteCode(event.target.value)} />
-              </div>
-            )}
             {mode !== "forgot" && (
               <div className="grid gap-2">
-                <Label htmlFor="access-key">{legacy ? "通行码" : mode === "password-reset" ? "新密码" : "密码"}</Label>
+                <Label htmlFor="access-key">{mode === "password-reset" ? "新密码" : "密码"}</Label>
                 <Input
                   id="access-key"
                   type="password"
                   autoComplete={confirming ? "new-password" : "current-password"}
                   required
-                  minLength={confirming ? (legacy ? 6 : 12) : undefined}
-                  maxLength={mode === "reset" ? 6 : legacy ? undefined : 128}
+                  minLength={confirming ? 12 : undefined}
+                  maxLength={128}
                   value={value}
                   onChange={(event) => setValue(event.target.value)}
                 />
-                {confirming && !legacy && <p className="text-xs text-slate-400">密码至少 12 个字符。</p>}
+                {confirming && <p className="text-xs text-slate-400">密码至少 12 个字符。</p>}
               </div>
             )}
             {confirming && (
               <div className="grid gap-2">
-                <Label htmlFor="confirm-access-key">{legacy ? "确认通行码" : "确认密码"}</Label>
+                <Label htmlFor="confirm-access-key">确认密码</Label>
                 <Input id="confirm-access-key" type="password" autoComplete="new-password" required value={confirmValue} onChange={(event) => setConfirmValue(event.target.value)} />
               </div>
             )}
             {mode === "login" && <Button type="button" variant="ghost" className="h-auto w-fit px-2 text-emerald-400 underline underline-offset-4" disabled={loading} onClick={() => switchMode("forgot")}>忘记密码？</Button>}
-            {mode === "passcode" && <Button type="button" variant="ghost" className="h-auto w-fit px-2 text-emerald-400 underline underline-offset-4" disabled={loading} onClick={() => switchMode("reset")}>重置通行码</Button>}
             {error && <p role="alert" className="text-sm font-semibold text-rose-300">{error}</p>}
             {notice && <p role="status" className="text-sm text-emerald-300">{notice}</p>}
             <Button type="submit" disabled={loading}>{loading && <Loader2 className="h-4 w-4 animate-spin" />}{actionLabel}</Button>

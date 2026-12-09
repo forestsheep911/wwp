@@ -65,7 +65,7 @@ WWPDW_HOME_BROWSE_STALE_REFRESH_TIMEOUT_MS=1800
 # Public Notion library homepage, useful for human reference and local tools.
 PUBLIC_URL=
 
-# Static administrator key for the Admin tab.
+# Legacy administrator key, also used to sign playback grants.
 # Local secrets: use Azure CLI login and uncomment the appropriate Vault refs.
 # WWPDW_ADMIN_KEY__KEY_VAULT=kv-wwcache-e9219db7/WWPDW-ADMIN-KEY
 # NOTION_READ_ONLY_TOKEN__KEY_VAULT=kv-wwcache-e9219db7/NOTION-READ-ONLY-TOKEN
@@ -75,6 +75,12 @@ PUBLIC_URL=
 # ALIBABA_CLOUD_ACCESS_KEY_ID__KEY_VAULT=kv-wwcache-e9219db7/ALIBABA-CLOUD-ACCESS-KEY-ID
 # ALIBABA_CLOUD_ACCESS_KEY_SECRET__KEY_VAULT=kv-wwcache-e9219db7/ALIBABA-CLOUD-ACCESS-KEY-SECRET
 WWPDW_ADMIN_KEY=
+# Administrator email credentials JSON from Key Vault. Use a salted scrypt hash
+# (salt hex followed by a colon and the derived key hex), never a plaintext password.
+# Set email, passwordHash, and a random passwordVersion UUID. Set allowLegacyPasscode
+# to true only while validating the new login. Use a new UUID when rotating a password.
+# WWPDW_ADMIN_CREDENTIALS__KEY_VAULT=kv-wwcache-e9219db7/WWPDW-ADMIN-CREDENTIALS
+WWPDW_ADMIN_CREDENTIALS=
 # Comma-separated browser origins permitted to send authenticated cookie requests.
 WWPDW_ALLOWED_WEB_ORIGINS=http://127.0.0.1:5173
 WWPDW_SESSION_IDLE_SECONDS=2592000

@@ -8,6 +8,8 @@ import path from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { LocalSearchIndexStore } from "@wwpdw/cache-store";
+import { passwordHash } from "./membership.js";
+import { createSessionStore } from "./session-store.js";
 
 test("email members browse, redeem independently scoped VIPs, and recover access by email", { timeout: 30_000 }, async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "wwp-membership-"));
@@ -19,6 +21,14 @@ test("email members browse, redeem independently scoped VIPs, and recover access
   const origin = `http://127.0.0.1:${address.port}`;
   const mailPath = path.join(dir, "mail.json");
   const adminKey = "local-membership-fixture";
+  const adminEmail = "admin@example.test";
+  const adminPassword = "Fixture moderator password 246";
+  const adminCredentials = JSON.stringify({
+    email: adminEmail, passwordHash: await passwordHash(adminPassword),
+    passwordVersion: "c686b271-944f-4062-a934-827d5d45bc10"
+  });
+  const oldAdminSession = await createSessionStore({ backend: "local", localDataDir: dir })
+    .create({ role: "admin", authProvider: "passcode" });
   const password = "Test password only 123";
   const credentials = { email: "viewer@example.test", name: "Viewer", password };
   const launch = `
@@ -41,6 +51,7 @@ test("email members browse, redeem independently scoped VIPs, and recover access
       SEARCH_INDEX_BACKEND: "local", PERSON_CATALOG_BACKEND: "local", TSPDT_BROWSE_BACKEND: "local",
       WWPDW_LOCAL_DATA_DIR: dir, WWPDW_ALLOWED_WEB_ORIGINS: origin,
       WWPDW_ADMIN_KEY: adminKey, WWPDW_WEBSITE_PEOPLE_ENABLED: "false",
+      WWPDW_ADMIN_CREDENTIALS: adminCredentials,
       WWPDW_RESEND_API_KEY: "fake-mail-key", WWPDW_PASSWORD_RESET_FROM: "WWP <test@example.test>",
       WWPDW_PASSWORD_RESET_URL: "https://wwp.example.test/", MAIL_FIXTURE: mailPath
     },
@@ -102,7 +113,14 @@ test("email members browse, redeem independently scoped VIPs, and recover access
       return issued.code as string;
     }
 
-    const admin = await sessionFrom(await request("/auth/login", { passcode: adminKey }), 200);
+    assert.equal((await request("/auth/login", { passcode: adminKey })).status, 401);
+    assert.equal((await request("/auth/check", undefined, {
+      cookie: `wwpdw_session=${oldAdminSession.cookieValue}`, csrf: oldAdminSession.csrfToken
+    })).status, 401);
+    assert.equal((await request("/auth/email-register", { email: adminEmail, password: adminPassword, name: "Duplicate administrator" })).status, 409);
+    assert.equal((await request("/auth/email-login", { email: adminEmail, password })).status, 401);
+    const admin = await sessionFrom(await request("/auth/email-login", { email: adminEmail.toUpperCase(), password: adminPassword }), 200);
+    assert.equal(admin.auth.role, "admin");
     const viewer = await sessionFrom(await request("/auth/email-register", credentials), 201);
     const other = await sessionFrom(await request("/auth/email-register", { ...credentials, email: "other@example.test" }), 201);
     assert.equal(viewer.auth.member.canPlay, false);

@@ -110,7 +110,7 @@ try {
             if ($builtScript.Contains($ApiBaseUrl)) {
                 throw "Built web asset still contains cross-site API base URL $ApiBaseUrl`: $($builtScriptFile.FullName)."
             }
-            if ($builtScript.Contains("/api/auth/login")) {
+            if ($builtScript.Contains("/api/auth/email-login")) {
                 $foundSameOriginLoginRoute = $true
             }
         }

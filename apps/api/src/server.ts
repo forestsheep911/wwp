@@ -78,7 +78,7 @@ import {
 } from "@wwpdw/shared";
 import { createCacheStore, createPersonCatalogStore, createSearchIndexStore, createTspdtBrowseStore, emptyPersonCatalogState, isFreshReady } from "@wwpdw/cache-store";
 import { createAccessStore, type AccessIdentity, type MemberCreditUsageList } from "./access-store.js";
-import { Membership, normalizedEmail, passwordResetMailer, validPassword } from "./membership.js";
+import { configuredAdministrator, matchesPassword, Membership, normalizedEmail, passwordResetMailer, validPassword } from "./membership.js";
 import { VIP_MAX_DURATION_DAYS, VIP_TYPES } from "@wwpdw/shared";
 import { AiSummaryConfigError, AiSummaryTimeoutError, summarizeMovie } from "./ai-summary.js";
 import { isDirectMediaDownloadUrl } from "./direct-download.js";
@@ -216,6 +216,8 @@ const adminMovieRequestMemberName = "Admin";
 const forumAdminMemberId = "admin";
 const forumAdminMemberName = "Admin";
 const adminKey = process.env.WWPDW_ADMIN_KEY;
+const administrator = configuredAdministrator(process.env.WWPDW_ADMIN_CREDENTIALS);
+const allowAdminPasscode = !administrator || administrator.allowLegacyPasscode;
 const playbackGrantMinutes = Math.max(5, Math.floor(Number(process.env.WWPDW_PLAYBACK_GRANT_MINUTES ?? 360)));
 const maximumPlaybackStreams = Math.max(1, Math.floor(Number(process.env.WWPDW_MAX_PLAYBACK_STREAMS ?? 4)));
 const localPlaybackAdmissionEnabled = Boolean(store.getMediaFile);
@@ -561,7 +563,13 @@ async function resolveAccess(request: http.IncomingMessage): Promise<AccessIdent
 async function identityForSession(session: Pick<AuthenticatedSession, "subject"> | undefined): Promise<AccessIdentity | undefined> {
   if (!session) return undefined;
   const subject = session.subject;
-  if (subject.role === "admin") return { role: "admin" };
+  if (subject.role === "admin") {
+    if (subject.authProvider === "password") {
+      if (!administrator || subject.passwordVersion !== administrator.passwordVersion) return undefined;
+      return { role: "admin", passwordVersion: administrator.passwordVersion };
+    }
+    return allowAdminPasscode ? { role: "admin" } : undefined;
+  }
   const identity = await membership.identity(subject.memberId);
   if (identity?.emailAccount && (subject.authProvider !== "password" || subject.passwordVersion !== identity.passwordVersion)) return undefined;
   return identity;
@@ -667,7 +675,7 @@ function memberIdentityFromCode(code: Pick<MemberAccessCode, "id" | "name" | "cr
 
 function sessionSubject(identity: AccessIdentity): SessionSubject {
   return identity.role === "admin"
-    ? { role: "admin", authProvider: "passcode" }
+    ? { role: "admin", authProvider: identity.passwordVersion ? "password" : "passcode", passwordVersion: identity.passwordVersion }
     : {
         role: "member", memberId: identity.memberId!, memberName: identity.memberName!,
         authProvider: identity.emailAccount ? "password" : "passcode",
@@ -3756,7 +3764,9 @@ async function handleUpdateMemberProfile(
 async function handleLogin(request: http.IncomingMessage, response: http.ServerResponse, context: RequestContext) {
   const body = await readBody<{ passcode?: string }>(request);
   const passcode = body.passcode?.trim() ?? "";
-  const identity = isAdminKey(passcode) ? { role: "admin" as const } : await accessStore.findMemberByCode(passcode, { recordUsage: false });
+  const identity = isAdminKey(passcode)
+    ? (allowAdminPasscode ? { role: "admin" as const } : undefined)
+    : await accessStore.findMemberByCode(passcode, { recordUsage: false });
   if (!identity) {
     logWarn("api.auth.login_denied", { requestId: context.requestId });
     sendJson(response, 401, { error: "Access key did not match." });
@@ -3822,7 +3832,7 @@ async function handleEmailAuth(request: http.IncomingMessage, response: http.Ser
       // Send the same response regardless of whether the mailbox is registered.
       sendJson(response, 202, { ok: true });
       try {
-        const token = await membership.startReset(email!);
+        const token = email === administrator?.email ? undefined : await membership.startReset(email!);
         if (token) await mail(email!, token);
       } catch {
         logWarn("api.auth.password_reset_delivery_failed", { requestId: context.requestId });
@@ -3844,7 +3854,14 @@ async function handleEmailAuth(request: http.IncomingMessage, response: http.Ser
       sendJson(response, 400, { error: "请输入 1 至 80 个字符的显示名。" });
       return;
     }
-    const identity = registration ? await membership.register(email!, name, password) : await membership.authenticate(email!, password);
+    let identity: AccessIdentity | undefined;
+    if (administrator && email === administrator.email) {
+      if (!registration && await matchesPassword(password, administrator.passwordHash)) {
+        identity = { role: "admin", passwordVersion: administrator.passwordVersion };
+      }
+    } else {
+      identity = registration ? await membership.register(email!, name, password) : await membership.authenticate(email!, password);
+    }
     if (!identity) {
       sendJson(response, registration ? 409 : 401, { error: registration ? "此邮箱已注册，请登录或找回密码。" : "邮箱或密码不正确。" });
       return;

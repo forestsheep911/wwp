@@ -42,7 +42,7 @@ export function validateAssets(directory, apiBaseUrl) {
         scripts++;
         const content = fs.readFileSync(file, "utf8");
         if (apiBaseUrl && content.includes(apiBaseUrl)) throw new Error("Built web asset still contains cross-site API base URL.");
-        foundLogin ||= content.includes("/api/auth/login");
+        foundLogin ||= content.includes("/api/auth/email-login");
       }
     }
   }
