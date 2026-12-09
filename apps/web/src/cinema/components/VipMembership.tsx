@@ -18,7 +18,6 @@ export function VipMembershipDialog({ open, onOpenChange, member, onRedeemed }: 
   const [code, setCode] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const descriptionId = useId();
@@ -47,12 +46,11 @@ export function VipMembershipDialog({ open, onOpenChange, member, onRedeemed }: 
     if (loading) return;
     setLoading(true);
     setError("");
-    setNotice("");
     try {
       const auth = await redeemVipCode(code);
-      onRedeemed(auth);
       setCode("");
-      setNotice("VIP 观看权限已更新。");
+      dismiss();
+      onRedeemed(auth);
     } catch (cause) {
       setError(errorMessage(cause, "兑换失败，请稍后重试。"));
     } finally {
@@ -91,7 +89,6 @@ export function VipMembershipDialog({ open, onOpenChange, member, onRedeemed }: 
           <Label htmlFor="vip-code">VIP 兑换码</Label>
           <Input id="vip-code" autoComplete="off" spellCheck={false} required value={code} onChange={(event) => setCode(event.target.value)} />
           {error && <p role="alert" className="text-sm text-rose-300">{error}</p>}
-          {notice && <p role="status" className="text-sm text-emerald-300">{notice}</p>}
           <Button type="submit" disabled={loading}>{loading ? "正在兑换…" : "兑换"}</Button>
         </form>
       </div>

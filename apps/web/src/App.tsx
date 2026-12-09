@@ -3920,7 +3920,10 @@ function CinemaApp() {
           member={member}
           open={vipOpen}
           onOpenChange={setVipOpen}
-          onRedeemed={completeAuth}
+          onRedeemed={(auth) => {
+            completeAuth(auth);
+            showToast({ title: "VIP 观看权限已更新。" });
+          }}
         />
       )}
       {locationRoute.page !== "search" && searchSurface}
