@@ -2,9 +2,9 @@ import type { ReactNode } from "react";
 import {
   Bell,
   BookOpen,
+  ChartNoAxesCombined,
   ChevronRight,
   CircleUserRound,
-  Clapperboard,
   Clock3,
   Library,
   LogOut,
@@ -14,7 +14,8 @@ import {
   ReceiptText,
   Settings2,
   ShieldCheck,
-  Sun
+  Sun,
+  UsersRound
 } from "lucide-react";
 import type { AppTheme } from "../types";
 import type { AppSkin } from "../appearance";
@@ -33,12 +34,13 @@ interface ProfilePageProps {
   onOpenAdmin: () => void;
   onOpenCached?: () => void;
   onOpenFavorites: () => void;
+  onOpenPeople?: () => void;
+  onOpenStatistics: () => void;
   onOpenForum: () => void;
   onOpenHelp: () => void;
   onOpenHistory: () => void;
   onOpenMovieRequest: () => void;
   onOpenNotices: () => void;
-  onOpenNowPlaying: () => void;
   onOpenProfile: () => void;
   onOpenSpending: () => void;
   onOpenTasks?: () => void;
@@ -58,12 +60,13 @@ export function ProfilePage({
   onLock,
   onOpenAdmin,
   onOpenFavorites,
+  onOpenPeople,
+  onOpenStatistics,
   onOpenForum,
   onOpenHelp,
   onOpenHistory,
   onOpenMovieRequest,
   onOpenNotices,
-  onOpenNowPlaying,
   onOpenProfile,
   onOpenSpending,
   onToggleTheme,
@@ -93,13 +96,14 @@ export function ProfilePage({
       </ProfileSection>
 
       <ProfileSection title="观看动态">
-        <ProfileAction icon={<Clapperboard />} label="最近在看" detail="家庭影院近期播放" href="/now-playing" onClick={onOpenNowPlaying} />
+        {onOpenPeople ? <ProfileAction icon={<UsersRound />} label="人物索引" detail="按演员或导演查找作品" href="/people" onClick={onOpenPeople} /> : null}
+        <ProfileAction icon={<ChartNoAxesCombined />} label="片库统计" detail="查看片库收录情况" href="/statistics" onClick={onOpenStatistics} />
         <ProfileAction icon={<MessageCircle />} label="家庭讨论" detail="分享片单和观后感" href="/forum" onClick={onOpenForum} />
       </ProfileSection>
 
       <ProfileSection title="服务与账号">
         {canRequestMovie ? (
-          <ProfileAction icon={<MessageSquarePlus />} label="请求补片" detail="片库没有时告诉管理员" href="/profile/requests" onClick={onOpenMovieRequest} />
+          <ProfileAction icon={<MessageSquarePlus />} label="求片" detail="提交想看的影片或剧集" href="/profile/requests" onClick={onOpenMovieRequest} />
         ) : null}
         {canChangePasscode ? (
           <>

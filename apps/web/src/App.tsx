@@ -105,7 +105,6 @@ import { PeopleDirectory } from "./cinema/components/PeopleDirectory";
 import { PersonDetail } from "./cinema/components/PersonDetail";
 import { MovieRequestDialog } from "./cinema/components/MovieRequestDialog";
 import { NoticeInboxDialog } from "./cinema/components/NoticeInboxDialog";
-import { NowPlayingPanel } from "./cinema/components/NowPlayingPanel";
 import { Player, type PlayerEpisodeItem } from "./cinema/components/Player";
 import { PlaybackOpening } from "./cinema/components/PlaybackOpening";
 import { PlaybackQueue } from "./cinema/components/PlaybackQueue";
@@ -4029,12 +4028,8 @@ function CinemaApp() {
         accountDetail={accountDetail}
         accountLabel={accountLabel}
         canChangePasscode={role === "member"}
-        canRequestMovie={role === "member" || role === "admin"}
         noticeUnreadCount={noticeUnreadCount}
         showAdmin={showAdmin}
-        theme={theme}
-        skin={skin}
-        onSkinChange={setSkin}
         onActiveTabChange={navigateToTab}
         onLock={() => void signOut()}
         onOpenHome={() => navigateToTab("home")}
@@ -4063,21 +4058,11 @@ function CinemaApp() {
             window.scrollTo(0, 0);
           }}
         /> : null}
-        onOpenPeople={peopleEnabled ? () => navigateToTab("people") : undefined}
-        onOpenStatistics={() => navigateToTab("statistics")}
-        onOpenForum={() => navigateToTab("forum")}
-        onOpenFavorites={() => navigateToTab("favorites")}
-        onOpenHelp={() => navigateToTab("help")}
-        onOpenHistory={() => navigateToTab("history")}
         onOpenWatchlist={() => navigateToTab("watchlist")}
-        onOpenNowPlaying={() => navigateToTab("nowPlaying")}
-        onOpenMovieRequest={openMovieRequestDialog}
         onOpenNotices={openNoticeInbox}
         onOpenProfile={() => setProfileOpen(true)}
         onOpenSpending={() => void openOwnCreditUsage()}
-        onOpenTasks={() => navigateToTab("tasks")}
         onOpenSearch={openSearchDialog}
-        onToggleTheme={() => setTheme((currentTheme) => (currentTheme === "dark" ? "light" : "dark"))}
         library={locationRoute.page === "search" ? searchSurface : personId && activeTab === "library" ? (
           <PersonDetail
             person={person}
@@ -4217,7 +4202,6 @@ function CinemaApp() {
             />
           </div>
         )}
-        nowPlaying={<NowPlayingPanel />}
         forum={(
           <ForumPanel
             currentMemberId={member?.id}
@@ -4257,12 +4241,13 @@ function CinemaApp() {
             onOpenAdmin={() => navigateToTab("admin")}
             onOpenCached={() => navigateToTab("cached")}
             onOpenFavorites={() => navigateToTab("favorites")}
+            onOpenPeople={peopleEnabled ? () => navigateToTab("people") : undefined}
+            onOpenStatistics={() => navigateToTab("statistics")}
             onOpenForum={() => navigateToTab("forum")}
             onOpenHelp={() => navigateToTab("help")}
             onOpenHistory={() => navigateToTab("history")}
             onOpenMovieRequest={openMovieRequestDialog}
             onOpenNotices={openNoticeInbox}
-            onOpenNowPlaying={() => navigateToTab("nowPlaying")}
             onOpenProfile={() => setProfileOpen(true)}
             onOpenSpending={() => void openOwnCreditUsage()}
             onOpenTasks={() => navigateToTab("tasks")}

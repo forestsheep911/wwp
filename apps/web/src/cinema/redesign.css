@@ -116,7 +116,6 @@ select option { background: var(--wwp-surface); color: var(--wwp-text); }
 @media (max-width: 1279px) {
   .cinema-header-inner { padding-inline: 32px; gap: 16px; }
   .cinema-desktop-nav a { padding-inline: 12px; }
-  .cinema-theme-toggle { display: none; }
   .cinema-page { padding-inline: 32px; }
   .library-home .gallery-results-grid { grid-template-columns: repeat(5,minmax(0,1fr)); }
 }

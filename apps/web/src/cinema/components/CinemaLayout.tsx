@@ -1,10 +1,9 @@
 import { useLocationRoute } from "../navigation";
 import { followInternalLink } from "../internal-link";
-import { useRef, useState, type ReactNode } from "react";
-import { Bell, ChartNoAxesCombined, ChevronDown, Clapperboard, Compass, Flame, HelpCircle, History, House, Library, LogOut, MessageCircle, MessageSquarePlus, Moon, MoreHorizontal, ReceiptText, Search, ShieldCheck, SlidersHorizontal, Star, Sun, UserCircle, UsersRound } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { Bell, ChevronDown, Clapperboard, Compass, House, Library, LogOut, ReceiptText, Search, ShieldCheck, SlidersHorizontal, UserCircle } from "lucide-react";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "../../components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -15,9 +14,7 @@ import {
 } from "../../components/ui/dropdown-menu";
 import { Tabs, TabsContent } from "../../components/ui/tabs";
 import { copy } from "../i18n";
-import type { AppSkin } from "../appearance";
-import type { AppTab, AppTheme } from "../types";
-import { AppearancePicker } from "./AppearancePicker";
+import type { AppTab } from "../types";
 
 interface CinemaLayoutProps {
   activeTab: AppTab;
@@ -26,10 +23,7 @@ interface CinemaLayoutProps {
   onOpenVip?: () => void;
   vipLabel?: string;
   canChangePasscode: boolean;
-  canRequestMovie: boolean;
   noticeUnreadCount: number;
-  theme: AppTheme;
-  skin: AppSkin;
   home: ReactNode;
   library: ReactNode;
   extras?: ReactNode;
@@ -40,7 +34,6 @@ interface CinemaLayoutProps {
   history: ReactNode;
   favorites: ReactNode;
   watchlist: ReactNode;
-  nowPlaying: ReactNode;
   help: ReactNode;
   profile: ReactNode;
   tasks?: ReactNode;
@@ -51,22 +44,11 @@ interface CinemaLayoutProps {
   onOpenHome: () => void;
   onOpenCategories: () => void;
   onOpenExtras?: () => void;
-  onOpenPeople?: () => void;
-  onOpenStatistics: () => void;
-  onOpenHelp: () => void;
-  onOpenForum: () => void;
-  onOpenFavorites: () => void;
-  onOpenHistory: () => void;
   onOpenWatchlist: () => void;
-  onOpenNowPlaying: () => void;
-  onOpenMovieRequest: () => void;
   onOpenNotices: () => void;
   onOpenProfile: () => void;
   onOpenSpending: () => void;
-  onOpenTasks?: () => void;
   onOpenSearch: () => void;
-  onToggleTheme: () => void;
-  onSkinChange: (skin: AppSkin) => void;
 }
 
 export function CinemaLayout({
@@ -76,10 +58,7 @@ export function CinemaLayout({
   onOpenVip,
   vipLabel,
   canChangePasscode,
-  canRequestMovie,
   noticeUnreadCount,
-  theme,
-  skin,
   home,
   library,
   extras,
@@ -90,7 +69,6 @@ export function CinemaLayout({
   history,
   favorites,
   watchlist,
-  nowPlaying,
   help,
   profile,
   tasks,
@@ -101,49 +79,19 @@ export function CinemaLayout({
   onOpenHome,
   onOpenCategories,
   onOpenExtras,
-  onOpenPeople,
-  onOpenStatistics,
-  onOpenHelp,
-  onOpenForum,
-  onOpenFavorites,
-  onOpenHistory,
   onOpenWatchlist,
-  onOpenNowPlaying,
-  onOpenMovieRequest,
   onOpenNotices,
   onOpenProfile,
   onOpenSpending,
-  onOpenSearch,
-  onToggleTheme,
-  onSkinChange
+  onOpenSearch
 }: CinemaLayoutProps) {
   const locationRoute = useLocationRoute();
-  const themeToggleTitle = theme === "dark" ? copy.layout.themeToLight : copy.layout.themeToDark;
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
-  const [touchMenuOpen, setTouchMenuOpen] = useState(false);
-  const touchMenuAction = useRef(false);
   const primaryNavigation = [
     { label: "首页", tab: "home", href: "/", icon: House, action: onOpenHome },
     { label: "分类", tab: "library", href: "/library", icon: Library, action: onOpenCategories },
     ...(onOpenExtras ? [{ label: "短剧", tab: "extras", href: "/extras", icon: Clapperboard, action: onOpenExtras }] : []),
     { label: "发现", tab: "watchlist", href: "/watchlist", icon: Compass, action: onOpenWatchlist }
-  ];
-  const touchMenuGroups = [
-    { title: "浏览与发现", items: [
-      ...(onOpenPeople ? [{ label: "人物索引", icon: UsersRound, action: onOpenPeople }] : []),
-      { label: "片库统计", icon: ChartNoAxesCombined, action: onOpenStatistics },
-      { label: copy.layout.forum, icon: MessageCircle, action: onOpenForum }
-    ] },
-    { title: "我的观影", items: [
-      { label: copy.layout.favorites, icon: Star, action: onOpenFavorites },
-      { label: copy.layout.history, icon: History, action: onOpenHistory },
-      { label: copy.layout.nowPlaying, icon: Flame, action: onOpenNowPlaying }
-    ] },
-    { title: "帮助与设置", items: [
-      ...(canRequestMovie ? [{ label: copy.layout.request, icon: MessageSquarePlus, action: onOpenMovieRequest }] : []),
-      { label: copy.layout.help, icon: HelpCircle, action: onOpenHelp },
-      { label: themeToggleTitle, icon: theme === "dark" ? Sun : Moon, action: onToggleTheme }
-    ] }
   ];
 
   return (
@@ -160,9 +108,6 @@ export function CinemaLayout({
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start">
                 {primaryNavigation.map(({ label, icon: Icon, action }) => <DropdownMenuItem key={label} onSelect={action}><Icon className="h-4 w-4" />{label}</DropdownMenuItem>)}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={onOpenFavorites}><Star className="h-4 w-4" />我的片单</DropdownMenuItem>
-                <DropdownMenuItem onSelect={onOpenHistory}><History className="h-4 w-4" />观看历史</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
             <nav className="cinema-desktop-nav" aria-label="主导航" data-desktop-header>
@@ -173,28 +118,12 @@ export function CinemaLayout({
             </Button>
             <div className="cinema-header-actions" data-touch-header>
               <Button className="cinema-mobile-search" size="icon" variant="ghost" onClick={onOpenSearch} aria-label="搜索影片"><Search className="h-5 w-5" /></Button>
-              <Button className="cinema-theme-toggle" size="icon" variant="ghost" onClick={onToggleTheme} aria-label={themeToggleTitle}>{theme === "dark" ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}</Button>
               {onOpenVip && (
                 <Button type="button" className="shrink-0 px-2 text-emerald-400" variant="ghost" aria-label={vipLabel} onClick={onOpenVip}>
                   <span className="sm:hidden">VIP</span>
                   <span className="hidden sm:inline">{vipLabel}</span>
                 </Button>
               )}
-              <Dialog open={touchMenuOpen} onOpenChange={setTouchMenuOpen}>
-                <DialogTrigger asChild>
-                  <Button className="shrink-0 px-2" variant="ghost" aria-label="更多功能">
-                    <MoreHorizontal className="h-5 w-5" />
-                    <span className="hidden lg:inline">更多</span>
-                  </Button>
-                </DialogTrigger>
-                <DialogContent className="sm:max-w-lg" onCloseAutoFocus={event => { if (touchMenuAction.current) { event.preventDefault(); touchMenuAction.current = false; } }}>
-                  <DialogHeader><DialogTitle>我的影院</DialogTitle><DialogDescription>浏览、观影和账户设置</DialogDescription></DialogHeader>
-                  <div className="grid gap-5">{touchMenuGroups.map(group => <section key={group.title} className="grid gap-2">
-                    <h3 className="text-xs font-semibold text-slate-400">{group.title}</h3>
-                    <div className="grid grid-cols-2 gap-2">{group.items.map(item => <Button key={item.label} className="min-h-11 justify-start" variant="outline" onClick={() => { touchMenuAction.current = true; setTouchMenuOpen(false); item.action(); }}><item.icon className="h-4 w-4 shrink-0" />{item.label}</Button>)}</div>
-                  </section>)}<AppearancePicker skin={skin} onSkinChange={onSkinChange} /></div>
-                </DialogContent>
-              </Dialog>
               <AccountMenu open={accountMenuOpen} accountLabel={accountLabel} accountDetail={accountDetail} canChangePasscode={canChangePasscode} noticeUnreadCount={noticeUnreadCount} showAdmin={showAdmin}
                 onOpenAdmin={() => onActiveTabChange("admin")} onOpenCenter={() => onActiveTabChange("profile")} onOpenNotices={onOpenNotices} onOpenProfile={onOpenProfile} onOpenSpending={onOpenSpending} onLock={onLock} onOpenChange={setAccountMenuOpen} />
             </div>
@@ -214,7 +143,6 @@ export function CinemaLayout({
             <TabsContent className="mt-0" value="history">{history}</TabsContent>
             <TabsContent className="mt-0" value="favorites">{favorites}</TabsContent>
             <TabsContent className="mt-0" value="watchlist">{watchlist}</TabsContent>
-            <TabsContent className="mt-0" value="nowPlaying">{nowPlaying}</TabsContent>
             <TabsContent className="mt-0" value="help">{help}</TabsContent>
             <TabsContent className="mt-0" value="profile">{profile}</TabsContent>
             {tasks ? <TabsContent className="mt-0" value="tasks">{tasks}</TabsContent> : null}

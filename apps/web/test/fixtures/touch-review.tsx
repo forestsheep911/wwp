@@ -2,11 +2,13 @@ import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { defaultCreditPolicy, mockSearchResults } from "@wwpdw/shared";
 import { CinemaLayout } from "../../src/cinema/components/CinemaLayout";
+import { ProfilePage } from "../../src/cinema/components/ProfilePage";
+import { applyAppearance, type AppSkin } from "../../src/cinema/appearance";
 import { LibraryTab } from "../../src/cinema/components/LibraryTab";
 import { FavoritesPanel } from "../../src/cinema/components/FavoritesPanel";
 import { DoubanImportPanel } from "../../src/cinema/components/DoubanImportPanel";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "../../src/components/ui/dialog";
-import type { AppTab, BrowseChannel, BrowseViewId, FavoriteEntry, ResultWithCache } from "../../src/cinema/types";
+import type { AppTab, AppTheme, BrowseChannel, BrowseViewId, FavoriteEntry, ResultWithCache } from "../../src/cinema/types";
 import "../../src/styles.css";
 
 // Isolated responsive fixture: no account, API, or production data required.
@@ -28,6 +30,8 @@ function Review() {
   const [marks, setMarks] = useState(new Map<string, FavoriteEntry>());
   const [action, setAction] = useState("");
   const [noticeOpen, setNoticeOpen] = useState(false);
+  const [theme, setTheme] = useState<AppTheme>("dark");
+  const [skin, setSkin] = useState<AppSkin>("emerald");
   const noop = () => {};
   const placeholder = <p data-review-action>{action || activeTab}</p>;
   const entries = Array.from({ length: 1002 }, (_, i) => ({
@@ -57,15 +61,26 @@ function Review() {
     detailAssetKey={detail?.assetKey} detailResult={detail} getDetailHref={film => `?detail=${film.assetKey}`}
     onOpenDetail={setDetail} onOpenPerson={noop} onCloseDetail={() => setDetail(undefined)} onClearSearch={noop}
     onRefreshBrowse={noop} onViewModeChange={noop} onSelect={noop} onDownload={noop} />;
-  return <><CinemaLayout activeTab={activeTab} accountLabel="测试观众" accountDetail="普通账户" canChangePasscode canRequestMovie
-    noticeUnreadCount={3} theme="dark" library={library} people={placeholder} statistics={placeholder} cached={placeholder}
-    forum={placeholder} history={placeholder} favorites={collection} watchlist={placeholder} nowPlaying={placeholder}
-    help={placeholder} profile={placeholder} tasks={placeholder} showAdmin={false} onActiveTabChange={setTab} onLock={noop}
-    onOpenHome={() => setTab("library")} onOpenPeople={() => setTab("people")} onOpenStatistics={() => setTab("statistics")}
-    onOpenHelp={() => setTab("help")} onOpenForum={() => setTab("forum")} onOpenFavorites={() => setTab("favorites")}
-    onOpenHistory={() => setTab("history")} onOpenWatchlist={() => setTab("watchlist")} onOpenNowPlaying={() => setTab("nowPlaying")}
-    onOpenMovieRequest={noop} onOpenNotices={() => setNoticeOpen(true)} onOpenProfile={noop} onOpenSpending={noop} onOpenTasks={() => setTab("tasks")}
-    onOpenSearch={() => { setAction("搜索已打开"); setTab("help"); }} onToggleTheme={() => document.documentElement.dataset.theme = document.documentElement.dataset.theme === "light" ? "dark" : "light"} />
+  const profile = <ProfilePage accountLabel="测试观众" accountDetail="普通账户" canChangePasscode canRequestMovie
+    noticeUnreadCount={3} showAdmin={false} theme={theme} skin={skin} onSkinChange={next => {
+      setSkin(next);
+      applyAppearance(theme, next);
+    }}
+    onOpenAdmin={noop} onOpenFavorites={() => setTab("favorites")} onOpenHistory={() => setTab("history")}
+    onOpenPeople={() => setTab("people")} onOpenStatistics={() => setTab("statistics")} onOpenForum={() => setTab("forum")}
+    onOpenHelp={() => setTab("help")} onOpenMovieRequest={noop} onOpenNotices={() => setNoticeOpen(true)}
+    onOpenProfile={noop} onOpenSpending={noop} onLock={noop} onToggleTheme={() => {
+      const next = theme === "dark" ? "light" : "dark";
+      setTheme(next);
+      applyAppearance(next, skin);
+    }} />;
+  return <><CinemaLayout activeTab={activeTab} accountLabel="测试观众" accountDetail="普通账户" canChangePasscode
+    noticeUnreadCount={3} home={library} library={library} people={placeholder} statistics={placeholder} cached={placeholder}
+    forum={placeholder} history={placeholder} favorites={collection} watchlist={placeholder}
+    help={placeholder} profile={profile} tasks={placeholder} showAdmin={false} onActiveTabChange={setTab} onLock={noop}
+    onOpenHome={() => setTab("library")} onOpenCategories={() => setTab("library")} onOpenWatchlist={() => setTab("watchlist")}
+    onOpenNotices={() => setNoticeOpen(true)} onOpenProfile={noop} onOpenSpending={noop}
+    onOpenSearch={() => { setAction("搜索已打开"); setTab("help"); }} />
     <Dialog open={noticeOpen} onOpenChange={setNoticeOpen}><DialogContent><DialogTitle>测试站内信</DialogTitle><DialogDescription>验证菜单到对话框的交接。</DialogDescription></DialogContent></Dialog>
     {partial ? <div className="fixed bottom-0 right-0 z-[200] bg-slate-800 p-2">
       <button onClick={() => { setPartialFilms([...films, ...films.map(film => ({ ...film, assetKey: `${film.assetKey}-next` }))]); setPartialState("done"); }}>Finish fixture</button>

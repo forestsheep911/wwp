@@ -83,7 +83,6 @@ export const zhCN = {
     history: "播放历史",
     favorites: "我的片单",
     watchlist: "发现影片",
-    nowPlaying: "热映观察",
     admin: "管理台",
     themeLight: "亮色",
     themeDark: "暗色",
@@ -620,7 +619,7 @@ export const zhCN = {
   },
   request: {
     title: "求片",
-    description: "告诉家庭片库你想看什么。",
+    description: "告诉 WWP 你想看什么。",
     placeholder: "片名、剧集、集数、年份、演员、语言、版本，或任何你记得的线索...",
     submit: "提交",
     myRequests: "我的请求",

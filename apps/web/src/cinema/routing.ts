@@ -37,7 +37,6 @@ export const routeTabs: AppTab[] = [
   "history",
   "favorites",
   "watchlist",
-  "nowPlaying",
   "help",
   "profile",
   "admin",
@@ -92,6 +91,9 @@ export function routeFromUrl(url: URL): CinemaRoute {
   const params = url.searchParams;
   let pathname: string;
   try { pathname = decodeURIComponent(url.pathname).replace(/\/$/, "") || "/"; } catch { pathname = "/invalid"; }
+  if (pathname === "/now-playing" || pathname === "/nowPlaying") {
+    return { tab: "home", page: "list", browseChannel: "recommended", browseView: defaultBrowseView("recommended"), query: "" };
+  }
   const graphPath = pathname.endsWith("/graph");
   const basePath = graphPath ? pathname.slice(0, -6) : pathname;
   const peopleEnabled = websitePeopleAvailable();
@@ -103,7 +105,7 @@ export function routeFromUrl(url: URL): CinemaRoute {
   const watch = basePath.match(/^\/watch\/(v_[a-zA-Z0-9]+)$/);
   const thread = basePath.match(/^\/forum\/([^/]+)$/);
   const section = basePath.match(/^\/(admin|profile)\/([^/]+)$/);
-  const pathTab = basePath === "/now-playing" ? "nowPlaying" : basePath.slice(1);
+  const pathTab = basePath.slice(1);
   const queryTab = params.get("tab");
   const legacyLibraryParams = ["channel", "view", "q", "detail", "play", "person", "kind", "decade", "rating", "genres", "availability", "seed"];
   const defaultTab = basePath === "/" && !legacyLibraryParams.some((key) => params.has(key)) ? "home" : "library";
@@ -149,7 +151,7 @@ export function routeUrl(route: CinemaRoute, currentHref = window.location.href)
   url.pathname = route.playerAssetKey ? videoPath || "/library"
     : route.personId ? entityPath("person", route.personId) ?? `/people/${encodeURIComponent(route.personId)}`
     : route.detailAssetKey ? entityPath("work", route.detailAssetKey) ?? (/^w_[a-zA-Z0-9]+$/.test(route.detailAssetKey) ? `/works/${route.detailAssetKey}` : `/movie/${encodeURIComponent(route.detailAssetKey)}`)
-    : route.page === "search" ? "/search" : route.tab === "home" ? "/" : route.tab === "library" ? "/library" : route.tab === "nowPlaying" ? "/now-playing" : `/${route.tab}`;
+    : route.page === "search" ? "/search" : route.tab === "home" ? "/" : route.tab === "library" ? "/library" : `/${route.tab}`;
   if (route.graph && (route.personId || route.detailAssetKey)) url.pathname += "/graph";
   if (route.tab === "forum" && route.threadId) url.pathname += `/${encodeURIComponent(route.threadId)}`;
   if (route.playerAssetKey) {

@@ -19,7 +19,6 @@ export type AppTab =
   | "history"
   | "favorites"
   | "watchlist"
-  | "nowPlaying"
   | "help"
   | "profile"
   | "admin"

@@ -5,14 +5,15 @@ import { shouldOpenDetailInCurrentTab } from "../src/cinema/detail-link";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 const layout = read("../src/cinema/components/CinemaLayout.tsx");
+const profile = read("../src/cinema/components/ProfilePage.tsx");
 const library = read("../src/cinema/components/LibraryTab.tsx");
 const styles = read("../src/styles.css");
 const redesignStyles = read("../src/cinema/redesign.css");
 
-test("touch navigation keeps labelled search and groups secondary destinations", () => {
+test("touch navigation keeps labelled search and opens secondary destinations from the profile", () => {
   assert.match(layout, /aria-label="搜索影片"/);
-  assert.match(layout, /aria-label="更多功能"/);
-  for (const label of ["浏览与发现", "我的观影", "帮助与设置"]) assert.ok(layout.includes(label));
+  assert.doesNotMatch(layout, /aria-label="更多功能"/);
+  for (const label of ["我的片单", "播放历史", "片库统计", "使用说明"]) assert.ok(profile.includes(label));
   assert.match(layout, /onOpenCenter=\{\(\) => onActiveTabChange\("profile"\)\}/);
   const account = layout.slice(layout.indexOf("function AccountMenu("));
   assert.doesNotMatch(account, /onOpen(?:Favorites|Forum|History|NowPlaying)/);

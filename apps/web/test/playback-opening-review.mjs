@@ -95,6 +95,33 @@ async function expectDirectPlayer(page, calls) {
 }
 
 try {
+  await scenario("retired now-playing page returns home and menus keep distinct actions", async ({ page, calls }) => {
+    await page.goto(`${origin}/now-playing`);
+    await page.waitForURL(`${origin}/`);
+    await page.getByRole("button", { name: "WWP 主菜单" }).click();
+    await expect(page.getByRole("menuitem", { name: "首页" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: /我的片单|观看历史/ })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: "更多功能" })).toHaveCount(0);
+    await page.getByRole("button", { name: /账号 ·/ }).click();
+    await page.getByRole("menuitem", { name: "个人中心" }).click();
+    await page.waitForURL(`${origin}/profile`);
+    await expect(page.getByRole("link", { name: /我的片单/ })).toBeVisible();
+    await expect(page.getByRole("link", { name: /播放历史/ })).toBeVisible();
+    await expect(page.getByRole("link", { name: /片库统计/ })).toBeVisible();
+    await expect(page.locator('a[href="/now-playing"]')).toHaveCount(0);
+    await page.getByRole("link", { name: /^求片/ }).click();
+    await expect(page.getByRole("dialog", { name: "求片" }).getByText("告诉 WWP 你想看什么。")).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${origin}/`);
+    const account = page.getByRole("button", { name: /账号 ·/ });
+    await expect(account).toBeVisible();
+    await expect(page.getByRole("button", { name: "更多功能" })).toHaveCount(0);
+    await account.click();
+    await page.getByRole("menuitem", { name: "个人中心" }).click();
+    await expect(page.getByRole("link", { name: /我的片单/ })).toBeVisible();
+    assert.equal(calls.some(({ path }) => path === "/api/now-playing"), false);
+  });
   await scenario("discovery offers play for titles without an old cache", async ({ page, calls }) => {
     await page.goto(`${origin}/watchlist`);
     await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();

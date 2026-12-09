@@ -15,7 +15,12 @@ test("legacy links canonicalize without origin query leakage", () => {
  assert.equal(serialize("/?detail=old-work"), "/works/花样年华-w_abc");
  assert.equal(serialize("/?person=person-1"), "/people/梁朝伟-p_abc");
  assert.equal(serialize("/?play=notion-video-1"), "/watch/v_abc");
- assert.equal(serialize("/?tab=nowPlaying"), "/now-playing");
+});
+test("old now-playing links return to the homepage", () => {
+  for (const path of ["/now-playing", "/nowPlaying", "/?tab=nowPlaying"]) {
+    assert.equal(parse(path).tab, "home");
+    assert.equal(serialize(path), "/");
+  }
 });
 test("names are decorative and graph centers resolve independently of their title", () => {
  assert.equal(parse("/works/旧名字-w_abc/graph?depth=1").detailAssetKey, "notion-page-1");
