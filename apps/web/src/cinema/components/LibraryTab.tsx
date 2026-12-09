@@ -2687,26 +2687,35 @@ function MovieDetailView({
   const summary = bestDetailSummary(result);
   const [infoTab, setInfoTab] = useState("intro");
   return <section data-movie-detail className="cinema-detail">
-    <Button className="justify-self-start" data-detail-back type="button" variant="ghost" onClick={onBack}><ChevronLeft className="h-4 w-4" />{backLabel}</Button>
     <div className="cinema-detail-grid" data-series={explicitBrowseKind(result) === "tv" || undefined}>
-      <div className="cinema-detail-poster"><MoviePoster result={result} priority /></div>
-      <div className="cinema-detail-heading">
-        <h1>{primaryFilmTitle(result)}</h1>
-        <p>{metadataLine(result)}</p>
-        {info ? <p className="cinema-detail-basic">{info}</p> : null}
-        {directors ? <p className="cinema-detail-director">{copy.library.director(directors)}</p> : null}
-        <div className="cinema-detail-ratings">{ratings.slice(0, 3).map(rating => rating.href ? <a key={rating.source} href={rating.href} target="_blank" rel="noreferrer" className="cinema-rating">{rating.sourceLabel} {rating.value}</a> : <span className="cinema-rating" key={rating.source}>{rating.sourceLabel} {rating.value}</span>)}</div>
+      <div className="cinema-detail-aside">
+        <div className="cinema-detail-back">
+          <Button className="cinema-detail-back-btn" data-detail-back type="button" variant="ghost" size="sm" onClick={onBack}><ChevronLeft className="h-4 w-4" />{backLabel}</Button>
+        </div>
+        <div className="cinema-detail-poster"><MoviePoster result={result} priority /></div>
+        <div className="cinema-detail-marks" aria-label="管理观影片单">
+          <CollectionMarkButton active={Boolean(collectionEntry?.wantToWatchAt)} mark="wantToWatch" onClick={() => onUpdateCollectionMark(result, "wantToWatch")} />
+          {explicitBrowseKind(result) === "tv" ? <CollectionMarkButton active={Boolean(collectionEntry?.watchingAt)} mark="watching" onClick={() => onUpdateCollectionMark(result, "watching")} /> : null}
+          <CollectionMarkButton active={Boolean(collectionEntry?.watchedAt)} mark="watched" onClick={() => onUpdateCollectionMark(result, "watched")} />
+        </div>
       </div>
-      <div className="cinema-detail-marks" aria-label="管理观影片单">
-        <CollectionMarkButton active={Boolean(collectionEntry?.wantToWatchAt)} mark="wantToWatch" onClick={() => onUpdateCollectionMark(result, "wantToWatch")} />
-        {explicitBrowseKind(result) === "tv" ? <CollectionMarkButton active={Boolean(collectionEntry?.watchingAt)} mark="watching" onClick={() => onUpdateCollectionMark(result, "watching")} /> : null}
-        <CollectionMarkButton active={Boolean(collectionEntry?.watchedAt)} mark="watched" onClick={() => onUpdateCollectionMark(result, "watched")} />
+      <div className="cinema-detail-main">
+        <div className="cinema-detail-heading">
+          <h1>{primaryFilmTitle(result)}</h1>
+          <p>{metadataLine(result)}</p>
+          {info ? <p className="cinema-detail-basic">{info}</p> : null}
+          {directors ? <p className="cinema-detail-director">{copy.library.director(directors)}</p> : null}
+          <div className="cinema-detail-ratings">{ratings.slice(0, 3).map(rating => rating.href ? <a key={rating.source} href={rating.href} target="_blank" rel="noreferrer" className="cinema-rating">{rating.sourceLabel} {rating.value}</a> : <span className="cinema-rating" key={rating.source}>{rating.sourceLabel} {rating.value}</span>)}</div>
+        </div>
+        <div className="cinema-detail-play"><DetailPlaybackSelection key={result.assetKey} result={result} pendingDownloadAssetKeys={pendingDownloadAssetKeys} onSelect={onSelect} onDownload={onDownload} /></div>
       </div>
-      <div className="cinema-detail-play"><DetailPlaybackSelection key={result.assetKey} result={result} pendingDownloadAssetKeys={pendingDownloadAssetKeys} onSelect={onSelect} onDownload={onDownload} /></div>
       <Tabs value={infoTab} onValueChange={setInfoTab} className="cinema-detail-secondary" aria-label="作品资料">
-        <TabsList className="cinema-detail-tabs" aria-label="作品资料分类">{[["intro", "简介"], ["credits", "主创演员"], ["ratings", "评分详情"], ...(websitePeopleAvailable() ? [["relations", "影视关系"]] : [])].map(([value, label]) => <TabsTrigger value={value} key={value}>{label}</TabsTrigger>)}</TabsList>
-        <TabsContent value={infoTab} className="cinema-detail-tabpanel">
-          {infoTab === "intro" ? <><div className="flex flex-wrap items-center justify-between gap-3"><h2>简介</h2><AiSummaryButton showLabel onClick={() => onSummarize(result)} /></div><p className="whitespace-pre-wrap text-sm leading-7 text-slate-300">{summary}</p><AgeRecommendationPanel result={result} /></> : null}
+        <div className="cinema-detail-tabs-row">
+          <TabsList className="cinema-detail-tabs" aria-label="作品资料分类">{[["intro", "简介"], ["credits", "主创演员"], ["ratings", "评分详情"], ...(websitePeopleAvailable() ? [["relations", "影视关系"]] : [])].map(([value, label]) => <TabsTrigger value={value} key={value}>{label}</TabsTrigger>)}</TabsList>
+          {infoTab === "intro" ? <AiSummaryButton showLabel onClick={() => onSummarize(result)} /> : null}
+        </div>
+        <TabsContent value={infoTab} className="cinema-detail-tabpanel mt-0">
+          {infoTab === "intro" ? <><p className="whitespace-pre-wrap text-sm leading-7 text-slate-300">{summary}</p><AgeRecommendationPanel result={result} /></> : null}
           {infoTab === "credits" ? <LinkedCredits result={result} onOpenPerson={onOpenPerson} /> : null}
           {infoTab === "ratings" ? <><CompactRatingBadges result={result} /><RatingRadar ratings={ratings} /></> : null}
           {infoTab === "relations" && websitePeopleAvailable() ? <RelationshipExplorer key={result.assetKey} seed={{ work: result }} /> : null}
@@ -2740,12 +2749,14 @@ function DetailPlaybackSelection({ result, pendingDownloadAssetKeys, onSelect, o
 
   return (
     <section className="cinema-play-selection" aria-label="播放资源">
-      <h2>{groups.length > 0 ? "可用剧集" : "可用版本"}</h2>
-      {variants.length > 0 ? (
-        <p className="cinema-play-note">点播放会在新标签页打开本站播放器。下载原始文件用旁边的按钮。</p>
-      ) : (
-        <p className="cinema-play-note">这部作品暂时没有可用片源，可以先加入想看。</p>
-      )}
+      <div className="cinema-play-selection-head">
+        <h2>{groups.length > 0 ? "可用剧集" : "可用版本"}</h2>
+        {variants.length > 0 ? (
+          <p className="cinema-play-note">点播放会在新标签页打开本站播放器。下载原始文件用旁边的按钮。</p>
+        ) : (
+          <p className="cinema-play-note">这部作品暂时没有可用片源，可以先加入想看。</p>
+        )}
+      </div>
       {groups.map(group => (
         <section className="cinema-version-card" key={group.key} aria-label={group.label}>
           <div className="cinema-version-heading">

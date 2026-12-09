@@ -77,3 +77,10 @@ test("retired cache preparation entries are hidden from user navigation and filt
   assert.doesNotMatch(profileSource, /准备任务|已准备影片/);
   assert.doesNotMatch(librarySource, /label="准备状态"/);
 });
+
+test("movie detail places back and marks in the poster column and spans secondary tabs full width", () => {
+  assert.match(redesignStyles, /\.cinema-detail-grid\s*\{[^}]*grid-template-areas:\s*"aside main" "secondary secondary"/);
+  assert.match(redesignStyles, /@media \(max-width: 639px\)[\s\S]*?\.cinema-detail-aside,\s*\.cinema-detail-main\s*\{\s*display:\s*contents/);
+  assert.match(librarySource, /className="cinema-detail-aside"[\s\S]*?data-detail-back[\s\S]*?cinema-detail-poster[\s\S]*?cinema-detail-marks/);
+  assert.match(librarySource, /className="cinema-detail-tabs-row"/);
+});
