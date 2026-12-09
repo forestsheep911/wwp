@@ -113,6 +113,37 @@ test("health maps to the unprefixed upstream endpoint", async () => {
   assert.equal(ctx.res.status, 200);
 });
 
+test("custom domains can use first-party auth without widening the allowed upstream origin", async () => {
+  const canonicalOrigin = "https://azure.example";
+  const customOrigin = "https://wwp.example";
+  const forwardedOrigins = [];
+  const handler = createProxyHandler({
+    env: {
+      WWPDW_ORIGIN_API_BASE_URL: "https://api.example",
+      WWPDW_PUBLIC_WEB_ORIGIN: canonicalOrigin,
+      WWPDW_ADDITIONAL_WEB_ORIGINS: customOrigin
+    },
+    fetchImpl: async (_url, init) => {
+      forwardedOrigins.push(init.headers.origin);
+      return new Response(null, { status: 204 });
+    }
+  });
+  for (const [origin, site, status] of [
+    [customOrigin, "same-origin", 204],
+    [canonicalOrigin, "same-origin", 204],
+    [customOrigin, "cross-site", 403],
+    ["https://unknown.example", "same-origin", 403]
+  ]) {
+    const ctx = context("auth/email-login");
+    await handler(ctx, request("auth/email-login", {
+      method: "POST",
+      headers: { origin, "sec-fetch-site": site }
+    }));
+    assert.equal(ctx.res.status, status);
+  }
+  assert.deepEqual(forwardedOrigins, [canonicalOrigin, canonicalOrigin]);
+});
+
 test("health uses a shorter route-specific proxy deadline", () => {
   assert.equal(healthProxyTimeoutMs, 25_000);
   assert.equal(proxyTimeoutMsForPath("health", 90_000), 25_000);

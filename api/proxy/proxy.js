@@ -43,9 +43,13 @@ function normalizedConfiguration(env) {
   if (!env.WWPDW_ORIGIN_API_BASE_URL || !env.WWPDW_PUBLIC_WEB_ORIGIN) {
     throw new Error("BFF configuration is incomplete");
   }
+  const publicOrigin = normalizedPublicOrigin(env.WWPDW_PUBLIC_WEB_ORIGIN);
+  const additionalOrigins = (env.WWPDW_ADDITIONAL_WEB_ORIGINS ?? "").split(",")
+    .map(value => value.trim()).filter(Boolean).map(normalizedPublicOrigin);
   return {
     upstreamBaseUrl: normalizedBaseUrl(env.WWPDW_ORIGIN_API_BASE_URL),
-    publicOrigin: normalizedPublicOrigin(env.WWPDW_PUBLIC_WEB_ORIGIN),
+    publicOrigin,
+    publicOrigins: new Set([publicOrigin, ...additionalOrigins]),
     timeoutMs: normalizedTimeoutMs(env.WWPDW_BFF_TIMEOUT_MS)
   };
 }
@@ -80,15 +84,16 @@ function requestBody(req, method) {
   return req.body == null ? undefined : JSON.stringify(req.body);
 }
 
-function browserRequestAllowed(req, publicOrigin) {
+function browserRequestAllowed(req, publicOrigins) {
   try {
     const headers = new Headers(req.headers || {});
+    const site = headers.get("sec-fetch-site");
     const origin = headers.get("origin");
     if (origin !== null) {
       const parsed = new URL(origin);
-      return parsed.origin === publicOrigin && !parsed.username && !parsed.password && parsed.pathname === "/" && !parsed.search && !parsed.hash;
+      return (publicOrigins.size === 1 || site !== "cross-site") &&
+        publicOrigins.has(parsed.origin) && !parsed.username && !parsed.password && parsed.pathname === "/" && !parsed.search && !parsed.hash;
     }
-    const site = headers.get("sec-fetch-site");
     return site === null || site === "same-origin" || site === "same-site" || site === "none";
   } catch {
     return false;
@@ -132,7 +137,7 @@ function createProxyHandler({ fetchImpl = fetch, env = process.env } = {}) {
         context.res = jsonError(503, "API proxy is not configured", requestId);
         return;
       }
-      if (!browserRequestAllowed(req, config.publicOrigin)) {
+      if (!browserRequestAllowed(req, config.publicOrigins)) {
         context.res = jsonError(403, "Origin is not allowed", requestId);
         return;
       }

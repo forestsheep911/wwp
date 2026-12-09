@@ -47,6 +47,7 @@ Production web routing follows these rules:
 - Production web requests use the Static Web Apps `/api/*` BFF; do not set `VITE_API_BASE_URL` during production builds.
 - `WWPDW_ORIGIN_API_BASE_URL` is the fixed Container Apps upstream.
 - `WWPDW_PUBLIC_WEB_ORIGIN` is the Static Web Apps `https://<defaultHostname>` origin forwarded for API CSRF/origin checks.
+- Set `WWPDW_ADDITIONAL_WEB_ORIGINS` in the Static Web App settings to a comma-separated list of HTTPS custom domains that serve the same app. The BFF accepts first-party browser requests from those origins and continues forwarding the configured default origin to the API.
 - The BFF holds no session state and no passcode or admin key. OAuth and MFA remain future authentication extensions.
 
 Static administrator key bootstrap/rotation:
