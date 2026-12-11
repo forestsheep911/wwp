@@ -82,7 +82,7 @@ export function SearchDialog({
   const [activeAssetKey, setActiveAssetKey] = useState<string | undefined>(() => readSession<string | undefined>("search-active", undefined));
   const searchScopes = useMemo(
     () => (canSearchExtras
-      ? [...baseSearchScopes.slice(0, 4), { id: "extras" as const, label: "短剧" }, baseSearchScopes[4]]
+      ? [...baseSearchScopes, { id: "extras" as const, label: "短剧" }]
       : baseSearchScopes),
     [canSearchExtras]
   );

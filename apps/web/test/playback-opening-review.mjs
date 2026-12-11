@@ -23,11 +23,12 @@ const work = {
 const asset = { assetKey, title, status: "ready", line: "domestic", preparedLines: ["domestic", "international"] };
 const browser = await chromium.launch({ headless: true, channel: process.env.WWP_REVIEW_BROWSER ?? "chromium" });
 
-async function scenario(name, run, { billingEnabled = false, blockPopup = false } = {}) {
+async function scenario(name, run, { billingEnabled = false, blockPopup = false, adminLogin = false } = {}) {
   const context = await browser.newContext({ timezoneId: "Asia/Shanghai" });
   context.setDefaultTimeout(10_000);
   const calls = [];
   const errors = [];
+  let adminSignedIn = false;
   context.on("page", (page) => page.on("pageerror", (error) => errors.push(error.stack)));
   // The remembered line deliberately disagrees with the explicit domestic selection.
   await context.addInitScript(() => {
@@ -40,7 +41,17 @@ async function scenario(name, run, { billingEnabled = false, blockPopup = false 
     const path = url.pathname;
     calls.push({ path, line: url.searchParams.get("line"), body: request.postDataJSON() });
     let body = {};
-    if (path.endsWith("/auth/check")) body = { ok: true, role: "member", csrfToken: "fixture", member: { id: "test", name: "测试" } };
+    if (path.endsWith("/auth/check") && adminLogin) {
+      await route.fulfill({
+        status: adminSignedIn ? 200 : 401,
+        json: adminSignedIn ? { ok: true, role: "admin", csrfToken: "fixture" } : { error: "未登录" }
+      });
+      return;
+    }
+    if (path.endsWith("/auth/email-login") && adminLogin) {
+      adminSignedIn = true;
+      body = { auth: { ok: true, role: "admin" }, csrfToken: "fixture" };
+    } else if (path.endsWith("/auth/check")) body = { ok: true, role: "member", csrfToken: "fixture", member: { id: "test", name: "测试" } };
     else if (path.endsWith("/auth/sessions")) body = { sessions: [] };
     else if (path.endsWith("/public-routes")) body = { entries };
     else if (path === `/api/library-assets/${workKey}`) body = { result: work };
@@ -50,6 +61,10 @@ async function scenario(name, run, { billingEnabled = false, blockPopup = false 
       credits: 0, chargeable: false, canAfford: true, freeReason: "playback_replay", unitSymbol: "🍀"
     };
     else if (path.endsWith("/cached-assets")) body = { items: [{ asset }] };
+    else if (path.endsWith("/admin/member-codes")) body = { codes: [], availableAccessGroups: [] };
+    else if (path.endsWith("/admin/member-invitations")) body = { invitations: [] };
+    else if (path.endsWith("/admin/cache-jobs")) body = { jobs: [] };
+    else if (path.endsWith("/admin/login-audit")) body = { events: [] };
     else if (path.includes("/assets/")) body = { assetKey, asset, playable: true };
     else if (path.includes("/playback-admission/")) body = {
       assetKey, title, status: "admitted", capacity: { enabled: false, active: 0, maximum: 1, queued: 0 }
@@ -96,6 +111,15 @@ async function expectDirectPlayer(page, calls) {
 }
 
 try {
+  await scenario("administrator can sign in and open search with short dramas available", async ({ page }) => {
+    await page.goto(`${origin}/admin`);
+    await page.getByLabel("邮箱", { exact: true }).fill("admin@example.test");
+    await page.getByLabel("密码", { exact: true }).fill("fixturepassword123");
+    await page.locator('form button[type="submit"]').click();
+    await expect(page.getByRole("button", { name: /账号 · 管理员/ })).toBeVisible();
+    await page.getByRole("button", { name: "搜索片名、导演或演员", exact: true }).click();
+    await expect(page.getByRole("dialog").getByRole("button", { name: "短剧", exact: true })).toBeVisible();
+  }, { adminLogin: true });
   await scenario("retired now-playing page returns home and menus keep distinct actions", async ({ page, calls }) => {
     await page.goto(`${origin}/now-playing`);
     await page.waitForURL(`${origin}/`);
