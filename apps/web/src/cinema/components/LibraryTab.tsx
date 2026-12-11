@@ -506,7 +506,7 @@ function BrowseNavigation({ activeChannel, activeView, onBrowsePresetChange }: {
   return <nav className="library-categories" aria-label="影片快捷筛选">
     {browseChannels.map(channel => <Button key={channel.id} variant="ghost" aria-current={!ranked && activeChannel === channel.id ? "page" : undefined} onClick={() => onBrowsePresetChange(channel.id, sort)}>{channel.id === "recommended" ? "全部" : channel.id === "tv" ? "剧集" : channel.label}</Button>)}
     <label className={`library-ranking ${ranked ? "is-active" : ""}`}>
-      <span className="sr-only">选择榜单</span>
+      <span aria-hidden="true">{rankingViews.find(view => view.id === activeView)?.label ?? "榜单"}</span>
       <select aria-label="选择榜单" value={ranked ? activeView : ""} onChange={event => onBrowsePresetChange("movie", event.target.value as BrowseViewId)}>
         <option value="" disabled>榜单</option>{rankingViews.map(view => <option key={view.id} value={view.id}>{view.label}</option>)}
       </select><ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
@@ -2304,6 +2304,8 @@ function DesktopMovieCard({
 }) {
   const tags = genreTags(result).slice(0, 2);
   const compositeRating = compositeRatingForResult(result);
+  const directors = directorLine(result);
+  const summary = bestSummary(result);
   return <MovieContextMenu result={result} href={getDetailHref(result)} collectionEntry={collectionEntry} onOpenDetail={onOpenDetail} onUpdateCollectionMark={onUpdateCollectionMark} onSummarize={onSummarize}>
     <article className="cinema-film-card" data-gallery-card>
       <a className="cinema-film-link" href={getDetailHref(result)} onClick={event => openDetailFromLink(event, result, onOpenDetail)} aria-label={`${result.title}，查看详情`}>
@@ -2311,6 +2313,8 @@ function DesktopMovieCard({
         <div className="cinema-film-copy">
           <h2 title={result.title}>{primaryFilmTitle(result)}</h2>
           <p className="cinema-film-meta">{[result.metadata?.work?.release?.year ?? result.metadata?.release?.year ?? result.metadata?.year, tags.map(tag => tag.tag).join(" / ")].filter(Boolean).join(" · ") || metadataLine(result)}</p>
+          {directors ? <p className="cinema-film-director">{copy.library.director(directors)}</p> : null}
+          {summary ? <p className="cinema-film-summary">{summary}</p> : null}
           <p className="cinema-film-score">{compositeRating?.score ?? "暂无综合评分"}</p>
           {showUpdatedAt ? <p className="cinema-film-updated" title={formatDateTime(result.updatedAt)}>收录 {formatLongDate(result.updatedAt)}</p> : null}
         </div>

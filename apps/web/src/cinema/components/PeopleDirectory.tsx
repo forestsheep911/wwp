@@ -41,7 +41,7 @@ export function PeopleDirectory({
         <div className="relative grid gap-6 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
           <div className="max-w-3xl">
             <p className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.26em] text-amber-200/70"><BookOpenText className="h-4 w-4" />People Index · 创作人索引</p>
-            <h1 className="mt-3 text-3xl font-black tracking-tight text-slate-50 sm:text-5xl">从一个人，重新进入电影。</h1>
+            <h1 className="mt-3 break-keep text-3xl font-black tracking-tight text-slate-50 sm:text-5xl">从一个人，重新进入电影。</h1>
             <p className="mt-3 max-w-2xl text-sm leading-7 text-slate-400 sm:text-base">导演、编剧与卡司会逐步连成一张作品地图。关系先完整保存，人物小传与译名则在核对后慢慢补齐。</p>
           </div>
           <div className="grid grid-cols-2 gap-2 text-right">

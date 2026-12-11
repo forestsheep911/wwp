@@ -21,12 +21,12 @@ export function DoubanImportPanel({collection, onImport, legacyRecords, disabled
   return <section className="grid min-w-0 gap-3 rounded-xl border border-slate-800 p-4 [&_input]:max-w-full [&_select]:max-w-full [&_button]:whitespace-normal">
     <h2 className="font-semibold">导入豆瓣片单</h2>
     <p className="text-sm text-slate-400">上传纳豆 JSON 到本站，按豆瓣条目 ID 与完整片库索引匹配。确认后保存到当前账号，其他设备登录后也能读取。未匹配影片仍会保留。</p>
-    <input disabled={disabled || busy} aria-label="选择豆瓣导出 JSON" type="file" accept=".json,application/json" onChange={async event=>{
+    <input className="w-full min-w-0 text-slate-400 file:mr-3 file:min-h-11 file:cursor-pointer file:rounded-md file:border-0 file:bg-slate-800 file:px-4 file:font-semibold file:text-slate-100 hover:file:bg-slate-700 disabled:opacity-55" disabled={disabled || busy} aria-label="选择豆瓣导出 JSON" type="file" accept=".json,application/json" onChange={async event=>{
       const file=event.target.files?.[0];event.target.value="";setData(undefined);setPreview(undefined);setMessage("");setBusy(true);
       try {if(file){if(file.size>20*1024*1024) throw new Error("文件不能超过 20 MB。");setData(JSON.parse((await file.text()).replace(/^\uFEFF/,"")));setMessage(`已选择：${file.name}。请选择策略并生成预览。`);}} catch{setMessage("无法读取文件，请选择不超过 20 MB 的有效 JSON。");} finally{setBusy(false);}
     }}/>
     {legacyRecords.length>0 && <Button variant="outline" disabled={disabled || busy} onClick={()=>{setData({records:legacyRecords});setPreview(undefined);setStrategy("site");setMessage("已选择本浏览器旧版豆瓣记录，生成预览后可保存到账号。原始浏览器备份不会删除。");}}>迁移本浏览器旧版豆瓣记录（{legacyRecords.length} 条）</Button>}
-    <label>冲突处理 <select aria-label="冲突处理" className="rounded border border-slate-700 bg-slate-950 p-2" disabled={busy} value={strategy} onChange={e=>{setStrategy(e.target.value as ImportStrategy);setPreview(undefined);setConfirmed(false);}}>{Object.entries(strategies).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
+    <label className="grid gap-2 text-sm font-semibold text-slate-300">冲突处理<select aria-label="冲突处理" className="min-h-11 w-full rounded-md border border-slate-700 bg-slate-950 px-3 text-base font-normal text-slate-100" disabled={busy} value={strategy} onChange={e=>{setStrategy(e.target.value as ImportStrategy);setPreview(undefined);setConfirmed(false);}}>{Object.entries(strategies).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
     <p className="text-sm text-slate-400">{strategy==="replace" ? "完整替换个人片单：文件中没有的现有记录将移除。日期筛选导出可能不完整，请核对移除清单。" : "保留双方独有影片；同一影片的状态按优先方选择，评分、短评和标签在优先方为空时由另一方补充。"}</p>
     <Button disabled={!data || busy || disabled} onClick={()=>void prepare()}>{busy ? "处理中…" : "上传并生成全库匹配预览"}</Button>
     {preview && <>
