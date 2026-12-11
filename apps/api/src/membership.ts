@@ -8,7 +8,6 @@ import { membershipAccountKey, type AccessIdentity, type AccessStore } from "./a
 const derivePassword = promisify(scrypt);
 const resetLifetimeMs = 30 * 60_000;
 const dayMs = 24 * 60 * 60_000;
-const codeLifetimeMs = 30 * dayMs;
 
 interface EmailAccount {
   email: string;
@@ -21,7 +20,6 @@ interface EmailAccount {
 
 interface VipCode {
   type: VipType;
-  expiresAt: number;
   durationDays?: number;
   redeemedBy?: string;
 }
@@ -109,12 +107,11 @@ export class Membership {
 
   async issue(type: VipType, durationDays: number) {
     const code = randomBytes(16).toString("hex").toUpperCase();
-    const expiresAt = this.now() + codeLifetimeMs;
-    const value: VipCode = { type, expiresAt, durationDays };
+    const value: VipCode = { type, durationDays };
     if (!await this.store.writeMembership([{ key: `vip:${hash(code)}`, value }])) {
       throw new Error("VIP code could not be issued");
     }
-    return { code, type, durationDays, expiresAt: new Date(expiresAt).toISOString() };
+    return { code, type, durationDays };
   }
 
   async redeem(id: string, code: string) {
@@ -125,9 +122,8 @@ export class Membership {
       const offer = await this.store.readMembership<VipCode>(codeKey);
       if (!account || !offer) return false;
       if (offer.value.redeemedBy === id) return true;
-      const { type, durationDays, expiresAt, redeemedBy } = offer.value;
-      const now = this.now();
-      if (redeemedBy || expiresAt <= now) return false;
+      const { type, durationDays, redeemedBy } = offer.value;
+      if (redeemedBy) return false;
       const permanent = account.value.vipTypes ?? [];
       if (permanent.includes(type)) return false;
       const value = { ...account.value };
@@ -138,7 +134,7 @@ export class Membership {
         const currentExpiry = Date.parse(value.vipExpiresAt?.[type] ?? "") || 0;
         value.vipExpiresAt = {
           ...value.vipExpiresAt,
-          [type]: new Date(Math.max(now, currentExpiry) + durationDays * dayMs).toISOString()
+          [type]: new Date(Math.max(this.now(), currentExpiry) + durationDays * dayMs).toISOString()
         };
       }
       const updated = await this.store.writeMembership([

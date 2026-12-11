@@ -331,7 +331,7 @@ export function resetPassword(token: string, password: string) {
 }
 
 export function issueVipCode(type: import("@wwpdw/shared").VipType, durationDays: number) {
-  return request<{ code: string; type: import("@wwpdw/shared").VipType; durationDays: number; expiresAt: string }>(apiUrl("/api/admin/vip-codes"), {
+  return request<{ code: string; type: import("@wwpdw/shared").VipType; durationDays: number }>(apiUrl("/api/admin/vip-codes"), {
     method: "POST", body: JSON.stringify({ type, durationDays })
   });
 }

@@ -31,8 +31,17 @@ test("email members browse, redeem independently scoped VIPs, and recover access
     .create({ role: "admin", authProvider: "passcode" });
   const password = "Test password only 123";
   const credentials = { email: "viewer@example.test", name: "Viewer", password };
+  const legacyCinemaCode = "11111111111111111111111111111111";
   const launch = `
+    import assert from 'node:assert/strict';
+    import { createHash } from 'node:crypto';
     import { writeFile } from 'node:fs/promises';
+    import { createAccessStore } from './apps/api/src/access-store.ts';
+    const legacyCodeHash = createHash('sha256').update('${legacyCinemaCode}').digest('hex');
+    assert.ok(await createAccessStore().writeMembership([{
+      key: 'vip:' + legacyCodeHash,
+      value: { type: 'cinema', durationDays: 30, expiresAt: Date.now() - 86400000 }
+    }]));
     const originalFetch = globalThis.fetch;
     globalThis.fetch = async (url, options) => {
       if (url !== 'https://api.resend.com/emails') return originalFetch(url, options);
@@ -110,6 +119,7 @@ test("email members browse, redeem independently scoped VIPs, and recover access
       assert.equal(response.status, 201);
       const issued = await response.json();
       assert.equal(issued.durationDays, 30);
+      assert.equal("expiresAt" in issued, false);
       return issued.code as string;
     }
 
@@ -142,7 +152,7 @@ test("email members browse, redeem independently scoped VIPs, and recover access
     assert.equal((await request("/media/fixture-film.mp4", undefined, viewer)).status, 403);
     assert.equal((await request("/assets/fixture-video", undefined, viewer)).status, 403);
 
-    const cinema = await issue("cinema");
+    const cinema = legacyCinemaCode;
     const normalRedeem = await request("/member/redeem-vip", { code: cinema }, viewer);
     assert.equal(normalRedeem.status, 200);
     const normalMember = (await normalRedeem.json()).member;

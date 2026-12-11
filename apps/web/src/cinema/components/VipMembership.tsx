@@ -132,7 +132,7 @@ export function VipCodeIssuer() {
   return (
     <section className="grid gap-4 rounded-xl border border-slate-800 p-4">
       <h2 className="text-lg font-semibold">发行 VIP 兑换码</h2>
-      <p className="text-sm text-slate-400">兑换码发出后 30 天内可使用一次。VIP 自兑换起生效，同类型续期从当前到期日算起。</p>
+      <p className="text-sm text-slate-400">兑换码可随时使用一次。VIP 自兑换起生效，同类型续期从当前到期日算起。</p>
       <form className="grid gap-3" onSubmit={issue}>
         <Label htmlFor="vip-type">VIP 类型</Label>
         <select id="vip-type" className="h-10 rounded-md border border-input bg-background px-3" value={type} onChange={(event) => setType(event.target.value as VipType)}>
@@ -147,7 +147,6 @@ export function VipCodeIssuer() {
           <Label htmlFor="issued-vip-code">兑换码</Label>
           <Input id="issued-vip-code" readOnly value={issued.code} />
           <p className="text-sm">{VIP_TYPES.find(({ id }) => id === issued.type)?.label} · {issued.durationDays} 天</p>
-          <p className="text-xs text-slate-400">兑换截止 {new Date(issued.expiresAt).toLocaleString()}</p>
           <Button type="button" variant="outline" onClick={() => void copyCode()}>{copied ? "已复制" : "复制兑换码"}</Button>
         </div>
       )}

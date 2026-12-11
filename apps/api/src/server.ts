@@ -5307,7 +5307,7 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
       const body = await readBody<{ code?: unknown }>(request);
       const code = typeof body.code === "string" ? body.code.trim().toUpperCase() : "";
       if (!/^[0-9A-F]{32}$/.test(code) || !await membership.redeem(identity.memberId, code)) {
-        sendJson(response, 400, { error: "兑换码无效、已过期、已使用，或你已拥有此 VIP 类型。" });
+        sendJson(response, 400, { error: "兑换码无效、已使用，或你已永久拥有此 VIP 类型。" });
         return;
       }
       const updated = await membership.identity(identity.memberId);
