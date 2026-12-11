@@ -84,3 +84,8 @@ test("movie detail places back and marks in the poster column and spans secondar
   assert.match(librarySource, /className="cinema-detail-aside"[\s\S]*?data-detail-back[\s\S]*?cinema-detail-poster[\s\S]*?cinema-detail-marks/);
   assert.match(librarySource, /className="cinema-detail-tabs-row"/);
 });
+
+test("library browse status row only renders when filters are active", () => {
+  assert.match(librarySource, /\{filterIsActive \? \(\s*<div className="library-browse-status"/);
+  assert.doesNotMatch(librarySource, /继续滚动载入更多|电影与剧集 · 全部题材/);
+});

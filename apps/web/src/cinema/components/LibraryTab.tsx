@@ -896,10 +896,15 @@ function LibraryHome({
           <Button className="library-layout-toggle" variant="ghost" size="icon" aria-label={libraryLayout === "grid" ? "切换列表" : "切换网格"} onClick={() => { const next = libraryLayout === "grid" ? "list" : "grid"; setLibraryLayout(next); writeSession("library-layout", next); }}>{libraryLayout === "grid" ? <List className="h-5 w-5" /> : <LayoutGrid className="h-5 w-5" />}</Button>
         </div>
       </div>
-      <div className="library-browse-status" data-filter-active={filterIsActive || undefined} aria-live="polite">
-        <span>{browseLoading ? "正在载入片库…" : `${filterIsActive ? `匹配 ${rankedResults.length} 部 · ` : ""}已载入 ${channelResults.length} 部${browseHasMore ? " · 继续滚动载入更多" : ""}`}</span>
-        <div className="library-applied-filters">{filterLabels(browseFilter).length ? <>{filterLabels(browseFilter).map(label => <button className="library-filter-chip" type="button" key={label} aria-label={`清除筛选：${label}`} onClick={() => setBrowseFilter(clearFilterLabel(browseFilter, label))}>{label}<X className="h-3 w-3" aria-hidden="true" /></button>)}<button type="button" onClick={() => setBrowseFilter(emptyBrowseFilter)}>清除筛选</button></> : <span>电影与剧集 · 全部题材</span>}</div>
-      </div>
+      {filterIsActive ? (
+        <div className="library-browse-status" data-filter-active aria-live="polite">
+          <span>{browseLoading ? "正在载入片库…" : `匹配 ${rankedResults.length} 部`}</span>
+          <div className="library-applied-filters">
+            {filterLabels(browseFilter).map(label => <button className="library-filter-chip" type="button" key={label} aria-label={`清除筛选：${label}`} onClick={() => setBrowseFilter(clearFilterLabel(browseFilter, label))}>{label}<X className="h-3 w-3" aria-hidden="true" /></button>)}
+            <button type="button" onClick={() => setBrowseFilter(emptyBrowseFilter)}>清除筛选</button>
+          </div>
+        </div>
+      ) : null}
       </div>
       <div className="grid min-w-0 gap-4">
       {browseChannel === "children" ? <p className="text-sm text-slate-400">按片库的年龄建议和儿童友好标签筛选。资料不全或标有内容风险的作品暂不收录。</p> : null}
