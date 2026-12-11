@@ -274,19 +274,21 @@ const publicIdentityStore = createPublicIdentityStore(path.resolve(process.env.W
 let publicIdentities: PublicIdentity[] = [];
 let publicIdentityJson = "";
 let publicIdentityGzip: Buffer | undefined;
+const publicIdentityScopedCache = new Map<string, { json: string; gzip: Buffer }>();
 const publicIdentityLookup = new Map<string, PublicIdentity>();
 const publicIdentityResultByKey = new Map<string, SearchResult>();
 let discoveredAccessGroups: string[] = PREDEFINED_CONTENT_SCOPES.map((entry) => entry.id);
 let publicIdentityRefresh: Promise<PublicIdentity[]> | undefined;
 let publicIdentityUpdatedAt = 0;
-async function refreshPublicIdentities() {
-  if (Date.now() - publicIdentityUpdatedAt < 60_000) return publicIdentities;
+
+function startPublicIdentitiesRefresh() {
   if (publicIdentityRefresh) return publicIdentityRefresh;
   publicIdentityRefresh = (async () => {
     const [results, people] = await Promise.all([searchIndex.listAllResults(), readWebsitePersonCatalog()]);
     const entries = await publicIdentityStore.sync(publicIdentityCandidates(results, people));
     publicIdentities = entries; publicIdentityLookup.clear();
     publicIdentityResultByKey.clear();
+    publicIdentityScopedCache.clear();
     const groupSet = new Set<string>(PREDEFINED_CONTENT_SCOPES.map((entry) => entry.id));
     for (const result of results) {
       publicIdentityResultByKey.set(result.assetKey, result);
@@ -305,6 +307,41 @@ async function refreshPublicIdentities() {
     publicIdentityUpdatedAt = Date.now(); return entries;
   })().finally(() => { publicIdentityRefresh = undefined; });
   return publicIdentityRefresh;
+}
+
+async function refreshPublicIdentities() {
+  const ageMs = Date.now() - publicIdentityUpdatedAt;
+  if (publicIdentityUpdatedAt > 0 && ageMs < 60_000) return publicIdentities;
+  if (publicIdentityUpdatedAt > 0) {
+    // Serve warm identities immediately and refresh in the background so
+    // page refreshes never stall on a 60s full index reload (works for both
+    // always-on and scale-to-zero containers).
+    void startPublicIdentitiesRefresh().catch((error) => {
+      logWarn("api.public_identities.background_refresh_failed", { ...errorLogFields(error) });
+    });
+    return publicIdentities;
+  }
+  return startPublicIdentitiesRefresh();
+}
+
+function publicIdentityScopeCacheKey(identity: AccessIdentity | undefined) {
+  if (!identity || identity.role === "admin") return "admin";
+  return `member:${normalizeAccessScopes(identity.contentScopes).slice().sort().join(",")}`;
+}
+
+function publicIdentityPayloadFor(identity: AccessIdentity | undefined) {
+  const cacheKey = publicIdentityScopeCacheKey(identity);
+  const cached = publicIdentityScopedCache.get(cacheKey);
+  if (cached) return cached;
+  const json = cacheKey === "admin" && publicIdentityJson
+    ? publicIdentityJson
+    : JSON.stringify({ entries: publicIdentitiesForIdentity(identity), peopleEnabled: websitePeopleEnabled });
+  const gzip = cacheKey === "admin" && publicIdentityGzip
+    ? publicIdentityGzip
+    : gzipSync(json);
+  const payload = { json, gzip };
+  publicIdentityScopedCache.set(cacheKey, payload);
+  return payload;
 }
 function publicIdentity(kind: PublicIdentity["kind"], key: string) {
   return publicIdentityLookup.get(`${kind}:${key}`);
@@ -5677,14 +5714,11 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
     if (request.method === "GET" && pathname === "/api/public-routes") {
       await refreshPublicIdentities();
       const gzip = /\bgzip\b/.test(request.headers["accept-encoding"] ?? "");
-      if (identity?.role === "admin") {
-        response.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "private, max-age=60", "Vary": "Accept-Encoding", ...(gzip ? { "Content-Encoding": "gzip" } : {}) });
-        response.end(gzip ? publicIdentityGzip : publicIdentityJson);
-      } else {
-        const filteredJson = JSON.stringify({ entries: publicIdentitiesForIdentity(identity), peopleEnabled: websitePeopleEnabled });
-        response.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "private, no-store", "Vary": "Cookie, Accept-Encoding", ...(gzip ? { "Content-Encoding": "gzip" } : {}) });
-        response.end(gzip ? gzipSync(filteredJson) : filteredJson);
-      }
+      const payload = publicIdentityPayloadFor(identity);
+      const cacheControl = identity?.role === "admin" ? "private, max-age=60" : "private, no-store";
+      const vary = identity?.role === "admin" ? "Accept-Encoding" : "Cookie, Accept-Encoding";
+      response.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": cacheControl, "Vary": vary, ...(gzip ? { "Content-Encoding": "gzip" } : {}) });
+      response.end(gzip ? payload.gzip : payload.json);
       return;
     }
     if (request.method === "GET" && /^\/api\/(search|browse-assets|people|library-assets|public-resolve)(\/|$)/.test(pathname)) await refreshPublicIdentities();
@@ -5950,4 +5984,9 @@ http.createServer(handleRequest).listen(port, () => {
     searchIndexEnabled,
     accessConfigured: Boolean(adminKey)
   });
+  if (searchIndexEnabled) {
+    void startPublicIdentitiesRefresh().catch((error) => {
+      logWarn("api.public_identities.startup_warm_failed", { ...errorLogFields(error) });
+    });
+  }
 });

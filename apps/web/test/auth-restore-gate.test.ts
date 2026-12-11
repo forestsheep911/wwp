@@ -47,4 +47,12 @@ test("readAccess loads public routes in parallel with /api/auth/check", () => {
   assert.notEqual(identitiesAwait, -1);
   assert.ok(identitiesStart < authCheckAwait, "public-routes request should start before awaiting /api/auth/check");
   assert.ok(authCheckAwait < identitiesAwait, "public-routes result should be awaited only after /api/auth/check");
+  assert.match(readAccessSource, /currentRouteNeedsPublicIdentities\(\)/, "non-entity routes should install public routes in the background");
+});
+
+test("authRestoreWakeDelayMs avoids flashing cold-start UI during warm refreshes", () => {
+  const appSource = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+  const match = appSource.match(/const authRestoreWakeDelayMs = (\d+);/);
+  assert.ok(match);
+  assert.ok(Number(match[1]) >= 2000);
 });

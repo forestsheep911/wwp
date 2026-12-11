@@ -253,7 +253,7 @@ function normalizeFavorites(entries: FavoriteEntry[]) {
 }
 
 
-const authRestoreWakeDelayMs = 700;
+const authRestoreWakeDelayMs = 2000;
 
 function CinemaApp() {
   const peopleEnabled = websitePeopleAvailable();
