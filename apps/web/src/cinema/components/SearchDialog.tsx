@@ -74,6 +74,7 @@ export function SearchDialog({
   onSelectPerson
 }: SearchDialogProps) {
   const inset = standalone ? "px-0" : "px-4";
+  const SubmitIcon = loading ? Loader2 : Search;
   const normalizedQuery = submittedQuery?.trim() ?? "";
   const hasQuery = normalizedQuery.length > 0;
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -158,12 +159,12 @@ export function SearchDialog({
             />
             {query ? <Button variant="ghost" className="min-h-11 shrink-0 px-3" type="button" aria-label="清空搜索" onClick={() => { onQueryChange(""); inputRef.current?.focus(); }}>清空</Button> : null}
             <Button className="min-h-11 shrink-0 px-4" type="submit" disabled={!query.trim() || loading}>
-              {loading ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" /> : <Search className="h-4 w-4 shrink-0" />}
+              <SubmitIcon className={`h-4 w-4 shrink-0 ${loading ? "animate-spin" : ""}`} />
               搜索
             </Button>
           </div>
 
-          <div className={`flex flex-wrap items-center justify-between gap-x-3 py-1 text-xs text-slate-400 ${inset}`}><span>{submittedQuery ? `搜索结果：${submittedQuery}` : "输入关键词并搜索"}{submittedQuery && query.trim() !== submittedQuery ? "（输入尚未提交）" : ""}</span><button className="-mr-2 min-h-11 px-2" type="button" disabled={!submittedQuery} onClick={async () => { if (!submittedQuery) return; try { const url = new URL("/search", location.origin); url.searchParams.set("q", submittedQuery); if (scope !== "all") url.searchParams.set("scope", scope); await navigator.clipboard.writeText(url.href); setCopyMessage("已复制"); } catch { setCopyMessage("复制失败，请重试"); } }}>{copyMessage || "复制搜索链接"}</button></div>
+          <div className={`cinema-search-summary flex flex-wrap items-center justify-between gap-x-3 py-1 text-xs text-slate-400 ${inset}`}><span>{submittedQuery ? `搜索结果：${submittedQuery}` : "输入关键词并搜索"}{submittedQuery && query.trim() !== submittedQuery ? "（输入尚未提交）" : ""}</span><button className="-mr-2 min-h-11 px-2" type="button" disabled={!submittedQuery} onClick={async () => { if (!submittedQuery) return; try { const url = new URL("/search", location.origin); url.searchParams.set("q", submittedQuery); if (scope !== "all") url.searchParams.set("scope", scope); await navigator.clipboard.writeText(url.href); setCopyMessage("已复制"); } catch { setCopyMessage("复制失败，请重试"); } }}>{copyMessage || "复制搜索链接"}</button></div>
           <div className={`cinema-search-scopes scrollbar-none flex min-h-13 items-center gap-2 overflow-x-auto border-b border-slate-900 bg-slate-950 py-2 ${inset}`}>
             {searchScopes.map((option) => (
               <button
@@ -209,7 +210,7 @@ export function SearchDialog({
 
           <div className="cinema-search-results grid min-h-0">
             <section className="flex min-h-0 flex-col border-slate-800 lg:border-r">
-              <div className={`flex h-12 items-center justify-between gap-3 border-b border-slate-900 ${inset}`}>
+              <div className={`cinema-search-count flex h-12 items-center justify-between gap-3 border-b border-slate-900 ${inset}`}>
                 <p className="truncate text-sm font-semibold text-slate-400">
                   {hasQuery
                     ? loading && visibleResults.length === 0 && people.length === 0
@@ -219,7 +220,7 @@ export function SearchDialog({
                 </p>
               </div>
 
-              <div ref={scrollRef} onScroll={event => writeSession("search-scroll", event.currentTarget.scrollTop)} className={`min-h-0 flex-1 overflow-y-auto overscroll-contain py-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] ${inset} sm:h-full sm:max-h-none sm:min-h-0 sm:pb-2 sm:[scrollbar-gutter:stable]`}>
+              <div ref={scrollRef} onScroll={event => writeSession("search-scroll", event.currentTarget.scrollTop)} className={`cinema-search-list min-h-0 flex-1 overflow-y-auto overscroll-contain py-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] ${inset} sm:h-full sm:max-h-none sm:min-h-0 sm:pb-2 sm:[scrollbar-gutter:stable]`}>
                 {error ? (
                   <div role="alert" className="m-2 break-words rounded-md border border-rose-400/30 bg-rose-400/10 px-4 py-3 text-sm font-semibold text-rose-200">
                     {error} <button type="button" disabled={loading} onClick={onRetry ?? (() => onSearch())}>重试搜索</button>
@@ -333,7 +334,7 @@ function SearchResultRow({
   const variantCount = result.variants?.length ?? 0;
 
   return (
-    <a href={entityPath("work", result.assetKey)} aria-label={`${result.title}，查看详情`}
+    <a href={result.canonicalPath ?? entityPath("work", result.assetKey) ?? `/movie/${encodeURIComponent(result.assetKey)}`} aria-label={`${result.title}，查看详情`}
       className={`cinema-search-result w-full text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
         active ? "bg-slate-800/80 text-slate-50" : "text-slate-300 hover:bg-slate-900"
       }`}

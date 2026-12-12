@@ -91,7 +91,7 @@ export function CinemaLayout({
   ];
 
   return (
-    <main className="min-h-[100dvh]">
+    <main className="cinema-shell min-h-[100dvh]">
       <Tabs value={activeTab} onValueChange={(value) => onActiveTabChange(value as AppTab)}>
         <header className="cinema-header sticky top-0 z-[100] border-b border-slate-800 bg-slate-950/95 backdrop-blur">
           <div className="cinema-header-inner">
@@ -115,7 +115,7 @@ export function CinemaLayout({
             <div className="cinema-header-actions" data-touch-header>
               <Button className="cinema-mobile-search" size="icon" variant="ghost" onClick={onOpenSearch} aria-label="搜索影片"><Search className="h-5 w-5" /></Button>
               {onOpenVip && (
-                <Button type="button" className="shrink-0 px-2 text-emerald-400" variant="ghost" aria-label={vipLabel} onClick={onOpenVip}>
+                <Button type="button" className="shrink-0 px-2 text-emerald-300" variant="ghost" aria-label={vipLabel} onClick={onOpenVip}>
                   <span className="sm:hidden">VIP</span>
                   <span className="hidden sm:inline">{vipLabel}</span>
                 </Button>

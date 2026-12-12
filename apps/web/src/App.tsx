@@ -343,6 +343,7 @@ function CinemaApp() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [sessions, setSessions] = useState<BrowserSession[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [sessionsError, setSessionsError] = useState("");
   const [profileLoading, setProfileLoading] = useState(false);
   const [profileError, setProfileError] = useState("");
   const [creditUsageOpen, setCreditUsageOpen] = useState(false);
@@ -1248,6 +1249,10 @@ function CinemaApp() {
   function handleSearchDialogOpenChange(open: boolean) {
     if (open) { openSearchDialog(); return; }
     setSearchOpen(false);
+    if (locationRoute.page === "search") {
+      backTo({ tab: "library", browseChannel, browseView, query: "" });
+      return;
+    }
     requestAnimationFrame(() => searchTriggerRef.current?.focus());
   }
 
@@ -2609,6 +2614,7 @@ function CinemaApp() {
     sessionsRefreshRef.current.reset();
     setSessions([]);
     setSessionsLoading(false);
+    setSessionsError("");
     resetCreditUsageRequest();
     setCreditUsage(undefined);
     setCreditUsageError("");
@@ -2997,14 +3003,17 @@ function CinemaApp() {
     return sessionsRefreshRef.current.run(
       signal => listSessions(signal).then(response => response.sessions),
       {
-        start: () => setSessionsLoading(true),
+        start: () => {
+          setSessionsLoading(true);
+          setSessionsError("");
+        },
         value: setSessions,
         error: sessionError => {
           if (isUnauthorizedError(sessionError)) {
             handleRequestError(sessionError, "无法加载已登录设备。");
             return;
           }
-          setProfileError(errorMessage(sessionError, "无法加载已登录设备。"));
+          setSessionsError(errorMessage(sessionError, "无法加载已登录设备。"));
         },
         finish: () => setSessionsLoading(false)
       }
@@ -3536,6 +3545,12 @@ function CinemaApp() {
   }, [role, adminUnlocked, canPlay, history.length, playback?.assetKey, playback?.freePlayback, playback?.line]);
 
   useEffect(() => {
+    if (!profileOpen || !unlocked || !role) return;
+    void refreshSessions();
+    return () => sessionsRefreshRef.current.reset();
+  }, [profileOpen, unlocked, role, member?.id, authHandoffVersion]);
+
+  useEffect(() => {
     if (activeTab === "admin" && adminUnlocked) {
       void refreshMemberCodes();
       void refreshCachedAssets();
@@ -3985,7 +4000,6 @@ function CinemaApp() {
         open={profileOpen}
         onOpenChange={(open) => {
           setProfileOpen(open);
-          if (open) void refreshSessions();
           if (!open) {
             setProfileError("");
           }
@@ -3993,6 +4007,8 @@ function CinemaApp() {
         onSubmit={(name, newPasscode) => void saveOwnProfile(name, newPasscode)}
         sessions={sessions}
         sessionsLoading={sessionsLoading}
+        sessionsError={sessionsError}
+        onRetrySessions={() => void refreshSessions()}
         onRevokeSession={(id) => void removeSession(id)}
       />
       <CreditUsageDialog

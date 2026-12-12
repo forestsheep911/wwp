@@ -105,9 +105,9 @@ export function AccessGate({
     }
   }
   return (
-    <main className="relative grid min-h-[100dvh] place-items-end px-3 pb-0 pt-16 sm:place-items-center sm:px-5 sm:py-10">
+    <main className="relative grid min-h-[100dvh] content-start justify-items-center gap-3 px-3 pb-[max(1rem,env(safe-area-inset-bottom))] pt-[max(.75rem,env(safe-area-inset-top))] sm:content-center sm:px-5 sm:py-20">
       <ServiceWakeDialog open={coldStartWakeDialog.open && loading} onOpenChange={coldStartWakeDialog.setOpen} />
-      <div className="absolute right-3 top-3 flex items-center gap-2 sm:right-5 sm:top-5">
+      <div className="flex items-center justify-self-end gap-2 sm:absolute sm:right-5 sm:top-5">
         <AppearancePicker skin={skin} onSkinChange={onSkinChange} />
         <Button
           className="min-h-11 min-w-11"
@@ -121,7 +121,7 @@ export function AccessGate({
           <span className="sr-only">{themeToggleTitle}</span>
         </Button>
       </div>
-      <Card className="w-full max-w-md rounded-t-3xl border-b-0 bg-slate-950/88 sm:rounded-lg sm:border-b">
+      <Card className="w-full max-w-md rounded-2xl bg-slate-950/88 sm:rounded-lg">
         <CardHeader className="p-5 pb-4 sm:p-5">
           <img alt="" className="mb-4 h-14 w-14 rounded-xl" src="/wwp-icon-192.png" />
           <CardTitle className="text-4xl sm:text-3xl">{copy.app.name}</CardTitle>

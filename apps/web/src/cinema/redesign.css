@@ -96,6 +96,7 @@ select option { background: var(--wwp-surface); color: var(--wwp-text); }
 .cinema-detail-tabs button { min-height: 44px; flex-shrink: 0; padding: 0 16px; border-radius: 8px; font-size: 14px; color: var(--wwp-secondary); }
 .cinema-detail-tabs-row > [data-ui-button] { font-size: 14px; }
 .cinema-detail-tabpanel { display: grid; gap: 16px; }
+.cinema-detail-synopsis-toggle { display: none; }
 .cinema-detail-tabpanel h2 { font-size: 19px; font-weight: 650; color: var(--wwp-text); }
 .cinema-collection, .cinema-tasks { display: grid; gap: 24px; }
 .cinema-collection > div { padding: 0; background: transparent; border: 0; box-shadow: none; }
@@ -165,7 +166,7 @@ select option { background: var(--wwp-surface); color: var(--wwp-text); }
   .library-home[data-library-layout="list"] .gallery-results-grid { grid-template-columns: minmax(0,1fr); }
   .cinema-detail { gap: 16px; }
   .cinema-detail-aside, .cinema-detail-main { display: contents; }
-  .cinema-detail-grid { grid-template-columns: 92px minmax(0,1fr); grid-template-areas: "back back" "poster heading" "marks marks" "play play" "secondary secondary"; column-gap: 16px; row-gap: 14px; }
+  .cinema-detail-grid { grid-template-columns: 92px minmax(0,1fr); grid-template-areas: "back back" "poster heading" "marks marks" "secondary secondary" "play play"; column-gap: 16px; row-gap: 14px; reading-flow: grid-rows; }
   .cinema-detail-heading h1 { font-size: 23px; line-height: 32px; }
   .cinema-detail-heading { gap: 6px; }
   .cinema-detail-heading p { font-size: 13px; line-height: 20px; }
@@ -175,8 +176,10 @@ select option { background: var(--wwp-surface); color: var(--wwp-text); }
   .cinema-rating { padding: 3px 7px; font-size: 12px; }
   .cinema-detail-marks button { flex: 1; }
   .cinema-play-selection { padding: 16px; gap: 12px; border-radius: 12px; }
-  .cinema-detail-tabs { gap: 4px; }
-  .cinema-detail-tabs button, .cinema-detail-tabs-row > [data-ui-button] { padding-inline: 12px; font-size: 13px; }
+  .cinema-detail-tabs-row { flex-wrap: nowrap; gap: 4px; }
+  .cinema-detail-tabs { flex: 1; min-width: 0; gap: 4px; }
+  .cinema-detail-tabs button, .cinema-detail-tabs-row > [data-ui-button] { padding-inline: 8px; font-size: 13px; }
+  .cinema-detail-tabs-row > [data-ui-button] svg { display: none; }
   .cinema-collection [role="tab"] { padding-inline: 8px; }
   .cinema-collection article { padding: 12px; }
   .cinema-tasks [data-ui-card] > div { padding: 16px; }
@@ -189,6 +192,48 @@ select option { background: var(--wwp-surface); color: var(--wwp-text); }
 @media (prefers-reduced-motion: reduce) { .cinema-film-poster img { transition: none; } }
 
 .cinema-search-form-surface { height: max(480px, calc(100dvh - 240px)); min-height: 0; overflow: hidden; }
+@media (max-width: 1023px) and (max-height: 500px) and (orientation: landscape) {
+  .cinema-search[role="dialog"] {
+    inset: 0;
+    translate: none;
+    width: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    padding: env(safe-area-inset-top) max(12px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(12px, env(safe-area-inset-left));
+    border: 0;
+    border-radius: 0;
+  }
+  .cinema-search { gap: 4px; }
+  .cinema-search-title h1 { font-size: 18px; }
+  .cinema-search-title p { display: none; }
+  .cinema-search form {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-areas: "input input" "scopes summary" "results results";
+  }
+  .cinema-search-input-row { grid-area: input; }
+  .cinema-search .cinema-search-scopes { grid-area: scopes; min-height: 44px; padding-block: 0; }
+  .cinema-search-summary { grid-area: summary; flex-wrap: nowrap; gap: 6px; max-width: 42vw; }
+  .cinema-search-summary > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .cinema-search-summary button { flex: none; margin-right: 0; }
+  .cinema-search-results { grid-area: results; }
+  .cinema-search-count { height: 28px; flex-shrink: 0; }
+  .cinema-search-result { grid-template-columns: 48px minmax(0, 1fr); gap: 12px; min-height: 88px; padding: 8px; }
+  .cinema-search-result > span:first-child { height: 72px; }
+  .cinema-search-result > span:nth-child(2) { gap: 4px; }
+
+  /* Shared search links scroll with the page; the overlay keeps its own list. */
+  .cinema-search-form-surface,
+  .cinema-search-form-surface form,
+  .cinema-search-form-surface .cinema-search-list { height: auto; overflow: visible; }
+}
+@media (max-width: 1023px) and (max-height: 350px) and (orientation: landscape) {
+  .cinema-search-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .cinema-search-form-surface .cinema-search-summary { padding-block: 0; }
+  .cinema-search-form-surface .cinema-search-input-row textarea { height: 44px; padding-block: 10px; }
+  .cinema-search-form-surface .cinema-search-input-row > button:first-child { height: 44px; }
+  .cinema-search-form-surface .cinema-search-count { height: 24px; }
+}
 .cinema-line-option { display: grid; grid-template-columns: 36px minmax(0,1fr); align-items: center; gap: 12px; min-height: 68px; padding: 12px; }
 .cinema-line-icon { align-self: center; display: grid; place-items: center; height: 36px; width: 36px; border-radius: 50%; background: var(--wwp-surface); }
 
@@ -216,8 +261,17 @@ select option { background: var(--wwp-surface); color: var(--wwp-text); }
 }
 
 .cinema-detail-tabs { border: 0; background: transparent; padding: 0; border-radius: 0; }
+@media (max-width: 639px), (max-width: 1023px) and (max-height: 500px) and (orientation: landscape) {
+  .cinema-detail-synopsis[data-expanded="false"] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+  .cinema-detail-synopsis-toggle { display: inline-flex; min-height: 44px; }
+}
+@media (min-width: 640px) and (max-width: 1023px) and (max-height: 500px) and (orientation: landscape) {
+  .cinema-detail-main { display: contents; }
+  .cinema-detail-grid { grid-template-areas: "aside heading" "aside secondary" "aside play"; row-gap: 8px; reading-flow: grid-rows; }
+  .cinema-detail-secondary { padding-top: 0; gap: 6px; }
+}
 @media (max-width: 639px) {
-  .cinema-detail-grid[data-series] { grid-template-areas: "back back" "poster heading" "play play" "secondary secondary"; }
+  .cinema-detail-grid[data-series] { grid-template-areas: "back back" "poster heading" "secondary secondary" "play play"; }
   .cinema-detail-grid[data-series] .cinema-detail-heading { min-height: 138px; padding-bottom: 48px; }
   .cinema-detail-grid[data-series] .cinema-detail-marks { grid-area: heading; align-self: end; gap: 4px; }
   .cinema-detail-grid[data-series] .cinema-detail-marks button { min-width: 44px; padding: 0 6px; font-size: 12px; }
@@ -405,4 +459,61 @@ select option { background: var(--wwp-surface); color: var(--wwp-text); }
   .library-filter-heading { padding: 12px 16px 16px; }
   .library-filter-scroll { padding: 20px 16px; }
   .library-filter-footer { padding: 12px 16px max(12px, env(safe-area-inset-bottom)); }
+}
+
+@media (orientation: landscape) and (max-width: 1023px) and (max-height: 500px) {
+  .cinema-shell {
+    --mobile-nav-height: 48px;
+    --mobile-header-height: calc(49px + env(safe-area-inset-top));
+  }
+
+  .cinema-header-inner {
+    min-height: calc(var(--mobile-header-height) - 1px);
+    padding: calc(2px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 2px max(16px, env(safe-area-inset-left));
+  }
+
+  .cinema-mobile-nav {
+    min-height: calc(var(--mobile-nav-height) + env(safe-area-inset-bottom));
+    padding-block: 1px calc(2px + env(safe-area-inset-bottom));
+  }
+
+  .cinema-mobile-nav a {
+    display: flex;
+    min-height: 44px;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+
+  .cinema-page {
+    padding-top: 6px;
+    padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right));
+  }
+
+  .cinema-library-mobile-search { display: none; }
+  .library-home { row-gap: 8px; }
+
+  .library-controls {
+    display: grid;
+    top: var(--mobile-header-height);
+    gap: 4px;
+    padding-block: 4px;
+  }
+
+  .library-controls .library-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+  }
+
+  .library-categories { width: auto; gap: 2px; }
+  .library-categories button { padding-inline: 8px; }
+  .library-controls .library-toolbar-actions {
+    position: static;
+    width: auto;
+    flex: 1 1 auto;
+    gap: 6px;
+    padding-block: 0;
+    border: 0;
+  }
 }

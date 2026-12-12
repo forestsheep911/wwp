@@ -266,20 +266,22 @@ async function readAccess(authentication: AuthSnapshot, options: { syncIdentitie
     : fetchPublicIdentities().catch((error) => ({ error }));
   const auth = await request<AuthCheckResponse & { csrfToken?: string }>(apiUrl("/api/auth/check"), undefined, { recoverCsrf: false });
   assertAuthentication(authentication);
-  if (identitiesTask) {
-    if (currentRouteNeedsPublicIdentities()) {
-      const identities = await identitiesTask;
-      assertAuthentication(authentication);
-      if ("error" in identities) throw identities.error;
-      installPublicIdentities(identities.entries, identities.peopleEnabled);
-    } else {
+  if (identitiesTask && currentRouteNeedsPublicIdentities()) {
+    const identities = await identitiesTask;
+    assertAuthentication(authentication);
+    if ("error" in identities) throw identities.error;
+    acceptAuthentication(auth, auth.csrfToken, authentication);
+    installPublicIdentities(identities.entries, identities.peopleEnabled);
+  } else {
+    acceptAuthentication(auth, auth.csrfToken, authentication);
+    if (identitiesTask) {
+      const restoredSession = authSnapshot();
       void identitiesTask.then((identities) => {
-        if (!sameAuthentication(authentication) || "error" in identities) return;
+        if (!sameAuthentication(restoredSession) || "error" in identities) return;
         installPublicIdentities(identities.entries, identities.peopleEnabled);
       });
     }
   }
-  acceptAuthentication(auth, auth.csrfToken, authentication);
   return auth;
 }
 
