@@ -1,13 +1,16 @@
-import { useMemo, useState, type ReactNode } from "react";
-import { CalendarDays, Database, Film, Loader2, Play, RefreshCw, SlidersHorizontal, Sparkles, Star } from "lucide-react";
+import { useMemo, useState, type MouseEvent, type ReactNode } from "react";
+import { Database, Film, Loader2, Play, RefreshCw, SlidersHorizontal, Star } from "lucide-react";
 import type { MediaVariant, SearchResult } from "@wwpdw/shared";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
-import { Card, CardContent } from "../../components/ui/card";
+import { PosterImage } from "./PosterImage";
+import { calculateCompositeRatingForResult } from "../composite-rating";
+import { followInternalLink } from "../internal-link";
 import {
   bestSummary,
   directorLine,
-  formatDateTime,
+  availabilityLabel,
+  primaryFilmTitle,
   metadataLine,
   variantSpecText,
   visibleTags
@@ -43,7 +46,7 @@ const typeOptions: Array<{ id: WatchType; label: string; aliases?: string[] }> =
   { id: "all", label: copy.watchlist.all },
   { id: "action", label: "动作", aliases: ["动作", "action"] },
   { id: "comedy", label: "喜剧", aliases: ["喜剧", "comedy"] },
-  { id: "romance", label: "爱情", aliases: ["爱情", "romance"] },
+  { id: "romance", label: "爱情", aliases: ["爱情", "浪漫", "romance"] },
   { id: "scifi", label: "科幻", aliases: ["科幻", "sci-fi", "science fiction"] },
   { id: "crime", label: "犯罪", aliases: ["犯罪", "crime"] },
   { id: "adventure", label: "冒险", aliases: ["冒险", "adventure"] },
@@ -90,6 +93,8 @@ export function WatchlistPanel({
   onLoadMore,
   onRefresh,
   onToggleFavorite,
+  onOpenDetail,
+  getDetailHref,
   onSelect
 }: {
   browseHasMore: boolean;
@@ -100,8 +105,11 @@ export function WatchlistPanel({
   onLoadMore: () => void;
   onRefresh: () => void;
   onToggleFavorite: (result: ResultWithCache) => void;
+  onOpenDetail: (result: ResultWithCache) => void;
+  getDetailHref: (result: ResultWithCache) => string;
   onSelect: (result: ResultWithCache, variant: MediaVariant) => void;
 }) {
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [activeCategory, setActiveCategory] = useState<WatchCategory>("all");
   const [activeSort, setActiveSort] = useState<WatchSort>("latest");
   const [activeType, setActiveType] = useState<WatchType>("all");
@@ -120,6 +128,12 @@ export function WatchlistPanel({
     )), activeSort),
     [activeCategory, activeRegion, activeSort, activeType, activeYear, candidates]
   );
+  const selectedFilters = [
+    activeCategory !== "all" && categoryOptions.find(item => item.id === activeCategory)?.label,
+    activeType !== "all" && typeOptions.find(item => item.id === activeType)?.label,
+    activeRegion !== "all" && regionOptions.find(item => item.id === activeRegion)?.label,
+    activeYear !== "all" && yearOptions.find(item => item.id === activeYear)?.label
+  ].filter(Boolean);
   const initialLoading = browseLoading && browseResults.length === 0;
 
   if (initialLoading) {
@@ -142,32 +156,27 @@ export function WatchlistPanel({
 
   return (
     <section className="grid gap-4">
-      <div className="grid gap-4 rounded-xl border border-slate-800 bg-slate-950/70 p-4 shadow-2xl shadow-black/20 sm:rounded-lg lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="default">
-              <Sparkles className="h-3.5 w-3.5" />
-              {copy.watchlist.available(candidates.length)}
-            </Badge>
-            <Badge variant="secondary">{copy.watchlist.matched(filteredCandidates.length)}</Badge>
-          </div>
-          <h2 className="mt-3 text-2xl font-semibold leading-tight text-slate-50">{copy.watchlist.title}</h2>
-          <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-400">{copy.watchlist.description}</p>
-        </div>
-        <Button className="w-full lg:w-auto" type="button" variant="outline" onClick={onRefresh} disabled={browseLoading || browseLoadingMore}>
-          <RefreshCw className={`h-4 w-4 ${browseLoading || browseLoadingMore ? "animate-spin" : ""}`} />
-          {copy.common.refresh}
-        </Button>
-      </div>
-
-      <div className="grid gap-3 rounded-xl border border-slate-800 bg-slate-950 p-3 sm:rounded-md">
-        <FilterRow label={copy.watchlist.rows.sort}>
-          {sortOptions.map((option) => (
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex gap-1" role="group" aria-label={copy.watchlist.rows.sort}>
+          {sortOptions.map(option => (
             <FilterButton key={option.id} active={activeSort === option.id} onClick={() => setActiveSort(option.id)}>
               {option.label}
             </FilterButton>
           ))}
-        </FilterRow>
+        </div>
+        <div className="flex items-center gap-1">
+          <Button type="button" variant="outline" aria-expanded={filtersOpen} aria-controls="discover-filters"
+            onClick={() => setFiltersOpen(!filtersOpen)}>
+            <SlidersHorizontal size={16} />
+            {filtersOpen ? "收起" : "筛选"}{selectedFilters.length || ""}
+          </Button>
+          <Button type="button" variant="ghost" size="icon" onClick={onRefresh}
+            aria-label={copy.common.refresh} disabled={browseLoading || browseLoadingMore}>
+            <RefreshCw className={browseLoading || browseLoadingMore ? "animate-spin" : ""} size={16} />
+          </Button>
+        </div>
+      </div>
+      <div id="discover-filters" hidden={!filtersOpen} className="grid gap-3 rounded-xl border border-slate-800 p-3">
         <FilterRow label={copy.watchlist.rows.category}>
           {categoryOptions.map((option) => (
             <FilterButton key={option.id} active={activeCategory === option.id} onClick={() => setActiveCategory(option.id)}>
@@ -198,6 +207,18 @@ export function WatchlistPanel({
         </FilterRow>
       </div>
 
+      <div className="flex flex-wrap items-center gap-x-3 text-sm text-slate-400" aria-live="polite">
+        <span>{selectedFilters.length ? copy.watchlist.matched(filteredCandidates.length) : copy.watchlist.available(candidates.length)}</span>
+        {selectedFilters.length > 0 && <>
+          <span>{selectedFilters.join(" · ")}</span>
+          <Button size="sm" variant="ghost" className="text-emerald-300" onClick={() => {
+            setActiveCategory("all");
+            setActiveType("all");
+            setActiveRegion("all");
+            setActiveYear("all");
+          }}>清除筛选</Button>
+        </>}
+      </div>
       {filteredCandidates.length === 0 ? (
         <EmptyState icon={<Film className="h-5 w-5" />} title={copy.watchlist.emptyFilter} />
       ) : (
@@ -208,6 +229,8 @@ export function WatchlistPanel({
               favorite={favoriteAssetKeys.has(candidate.result.assetKey)}
               key={candidate.result.assetKey}
               onToggleFavorite={onToggleFavorite}
+              getDetailHref={getDetailHref}
+              onOpenDetail={onOpenDetail}
               onSelect={onSelect}
             />
           ))}
@@ -233,14 +256,14 @@ function FilterRow({ children, label }: { children: ReactNode; label: string }) 
         <SlidersHorizontal className="h-3.5 w-3.5" />
         {label}
       </div>
-      <div className="scrollbar-none flex max-w-[calc(100vw-3rem)] gap-2 overflow-x-auto md:max-w-none md:flex-wrap">{children}</div>
+      <div className="flex flex-wrap gap-1">{children}</div>
     </div>
   );
 }
 
 function FilterButton({ active, children, onClick }: { active: boolean; children: ReactNode; onClick: () => void }) {
   return (
-    <Button className="min-h-11 flex-none rounded-lg sm:min-h-8 sm:rounded-md" type="button" size="sm" variant={active ? "secondary" : "ghost"} onClick={onClick}>
+    <Button aria-pressed={active} className="min-h-11 flex-none rounded-lg px-3 aria-pressed:bg-emerald-400/15 aria-pressed:text-emerald-300" type="button" size="sm" variant={active ? "secondary" : "ghost"} onClick={onClick}>
       {children}
     </Button>
   );
@@ -377,15 +400,7 @@ function resultTime(result: SearchResult) {
 }
 
 function numericRating(result: SearchResult) {
-  const ratings = [
-    ...(result.metadata?.ratings ?? []),
-    ...(result.metadata?.external?.omdb?.ratings ?? [])
-  ];
-  if (result.metadata?.external?.omdb?.imdbRating && result.metadata.external.omdb.imdbRating !== "N/A") {
-    ratings.push({ label: "IMDb", value: result.metadata.external.omdb.imdbRating });
-  }
-
-  return Math.max(0, ...ratings.map((rating) => Number.parseFloat(rating.value.replace(/[^\d.]/g, "")) || 0));
+  return calculateCompositeRatingForResult(result)?.score ?? 0;
 }
 
 function timestamp(value?: string) {
@@ -401,11 +416,15 @@ function WatchCandidateCard({
   candidate,
   favorite,
   onToggleFavorite,
+  onOpenDetail,
+  getDetailHref,
   onSelect
 }: {
   candidate: WatchCandidate;
   favorite: boolean;
   onToggleFavorite: (result: ResultWithCache) => void;
+  onOpenDetail: (result: ResultWithCache) => void;
+  getDetailHref: (result: ResultWithCache) => string;
   onSelect: (result: ResultWithCache, variant: MediaVariant) => void;
 }) {
   const { result, variant } = candidate;
@@ -413,61 +432,45 @@ function WatchCandidateCard({
     ...visibleTags(result.metadata?.genres),
     ...visibleTags(result.metadata?.work?.genres)
   ].filter((tag, index, tags) => tags.indexOf(tag) === index).slice(0, 4);
-  const year = releaseYear(result);
+  const score = calculateCompositeRatingForResult(result)?.score;
+  const summary = bestSummary(result);
+  const multiple = (result.variants?.length ?? 0) > 1;
+  const link = {
+    href: getDetailHref(result),
+    onClick: (event: MouseEvent<HTMLAnchorElement>) => followInternalLink(event, () => onOpenDetail(result))
+  };
 
   return (
-    <Card className="rounded-xl sm:rounded-lg">
-      <CardContent className="grid gap-3 p-4">
-        <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
+    <article className="grid min-w-0 grid-cols-[28%_minmax(0,1fr)] items-start gap-3 rounded-xl bg-slate-900 p-3 sm:grid-cols-[116px_minmax(0,1fr)] sm:gap-4 sm:p-4">
+      <a {...link} aria-label={result.title} className="relative aspect-[2/3] overflow-hidden rounded-lg bg-slate-800">
+        <PosterImage result={result} alt="" className="h-full w-full object-cover" />
+      </a>
+      <div className="grid min-w-0 gap-2">
+        <div className="flex items-start justify-between gap-1">
           <div className="min-w-0">
-            <h3 className="line-clamp-2 font-semibold leading-6 text-slate-50">{result.title}</h3>
-            <p className="mt-1 text-sm text-slate-400">{metadataLine(result)}</p>
-            {directorLine(result) ? (
-              <p className="mt-1 text-xs font-semibold text-slate-500">{copy.library.director(directorLine(result))}</p>
-            ) : null}
+            <h3 className="line-clamp-2 font-semibold leading-6">
+              <a {...link} className="hover:text-emerald-300">{primaryFilmTitle(result)}</a>
+            </h3>
+            <p className="mt-1 text-xs text-slate-400">{metadataLine(result)}</p>
           </div>
-          <div className="flex flex-wrap items-center gap-2 sm:justify-end">
-            <Button
-              className={favorite ? "border-amber-300/40 bg-amber-300/10 text-amber-200 hover:bg-amber-300/20" : ""}
-              type="button"
-              size="icon"
-              variant="outline"
-              onClick={() => onToggleFavorite(result)}
-              title={favorite ? copy.favorites.unfavorite : copy.favorites.favorite}
-              aria-label={favorite ? copy.favorites.unfavorite : copy.favorites.favorite}
-            >
-              <Star className={`h-4 w-4 ${favorite ? "fill-amber-300 text-amber-300" : ""}`} />
-            </Button>
-            {year ? (
-              <Badge variant="secondary">
-                <CalendarDays className="h-3.5 w-3.5" />
-                {year}
-              </Badge>
-            ) : null}
-          </div>
-        </div>
-
-        {tags.length ? (
-          <div className="flex flex-wrap gap-2">
-            {tags.map((tag) => (
-              <Badge className={genreBadgeClass(tag)} key={`${result.assetKey}-${tag}`} variant="secondary">{tag}</Badge>
-            ))}
-          </div>
-        ) : null}
-
-        <p className="line-clamp-3 text-sm leading-6 text-slate-400 sm:line-clamp-2">{bestSummary(result)}</p>
-
-        <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
-          <p className="min-w-0 text-xs font-semibold leading-5 text-slate-500 sm:truncate sm:leading-normal">
-            {variantSpecText(result.title, variant, { compact: true })}
-            {result.updatedAt ? ` / ${copy.watchlist.updatedAt(formatDateTime(result.updatedAt))}` : ""}
-          </p>
-          <Button className="w-full sm:w-auto" type="button" size="sm" onClick={() => onSelect(result, variant)}>
-            <Play className="h-4 w-4" />
-            {copy.watchlist.play}
+          <Button type="button" size="icon" variant="ghost" className="-mr-1 -mt-1 shrink-0" aria-pressed={favorite}
+            onClick={() => onToggleFavorite(result)} aria-label={favorite ? copy.favorites.unfavorite : copy.favorites.favorite}>
+            <Star className={favorite ? "fill-amber-300 text-amber-300" : "text-slate-400"} />
           </Button>
         </div>
-      </CardContent>
-    </Card>
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {score !== undefined && <span className="font-semibold text-emerald-300">综合 {score} / 100</span>}
+          {tags.slice(0, 2).map(tag => <Badge className={genreBadgeClass(tag)} key={tag} variant="secondary">{tag}</Badge>)}
+        </div>
+        {directorLine(result) && <p className="hidden truncate text-xs text-slate-400 sm:block">{copy.library.director(directorLine(result))}</p>}
+        {summary && summary !== copy.library.missingSummary && <p className="line-clamp-2 text-sm leading-5 text-slate-400">{summary}</p>}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs text-slate-400">{multiple ? availabilityLabel(result.variants) : variantSpecText(result.title, variant, { compact: true })}</span>
+          {multiple
+            ? <Button asChild size="sm" variant="secondary"><a {...link}>查看详情</a></Button>
+            : <Button size="sm" variant="secondary" onClick={() => onSelect(result, variant)}><Play size={14} />播放</Button>}
+        </div>
+      </div>
+    </article>
   );
 }

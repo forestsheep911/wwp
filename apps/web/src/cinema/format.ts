@@ -193,6 +193,13 @@ export function titleInitial(title: string) {
   return title.match(/[\u3400-\u9fff]/)?.[0] ?? title.trim().charAt(0).toUpperCase() ?? "W";
 }
 
+export function primaryFilmTitle(result: SearchResult) {
+  const titles = result.metadata?.work?.titles ?? result.metadata?.titles ?? [];
+  return titles.find(title => (title.kind === "primary" || title.kind === "localized") && (/^zh/i.test(title.lang ?? "") || /[\u3400-\u9fff]/.test(title.title)))?.title
+    ?? titles.find(title => title.kind === "primary")?.title
+    ?? result.title;
+}
+
 export function metadataLine(result: SearchResult) {
   const metadata = result.metadata;
   const ageLabel = metadata?.effectiveMinimumAge !== undefined
@@ -200,7 +207,7 @@ export function metadataLine(result: SearchResult) {
     : undefined;
   const parts = [
     metadata?.year,
-    metadata?.type,
+    metadata?.type?.replace(/^movie$/i, "电影").replace(/^(tv|series|tv series)$/i, "剧集"),
     ageLabel,
     metadata?.ratingLevel?.[0],
     formatLongDate(metadata?.releaseDate)
@@ -687,6 +694,37 @@ function variantSpecGroupKey(variant: MediaVariant) {
   ].map((value) => value?.trim().toLocaleLowerCase()).filter(Boolean).join("\u001f") || "default-spec";
 }
 
+function episodeCoverage(variants: MediaVariant[]) {
+  // Count overlapping editions and bundles once, without expanding long ranges.
+  const ranges: Array<{ start: number; end: number }> = [];
+  for (const variant of variants) {
+    for (const { episodeNumber } of variant.metadata?.chapters ?? []) {
+      if (Number.isSafeInteger(episodeNumber) && episodeNumber > 0) {
+        ranges.push({ start: episodeNumber, end: episodeNumber });
+      }
+    }
+    const start = variantEpisodeNumber(variant);
+    if (typeof start !== "number" || !Number.isSafeInteger(start) || start < 1) continue;
+    const end = variant.metadata?.episodeEndNumber ?? start;
+    ranges.push({ start, end: Number.isSafeInteger(end) && end > start ? end : start });
+  }
+  ranges.sort((left, right) => left.start - right.start);
+  let count = 0;
+  let last = 0;
+  for (const { start, end } of ranges) {
+    if (end <= last) continue;
+    count += end - Math.max(start - 1, last);
+    last = end;
+  }
+  return { count, first: ranges[0]?.start ?? 0, last };
+}
+
+export function availabilityLabel(variants: MediaVariant[] = []) {
+  const { count } = episodeCoverage(variants);
+  if (count) return count + " 集";
+  return variants.length ? copy.library.variantCount(variants.length) : "";
+}
+
 export function groupEpisodeVariantsBySpec(title: string, variants: MediaVariant[]) {
   const episodeVariants = variants
     .filter((variant) => typeof variantEpisodeNumber(variant) === "number")
@@ -706,21 +744,13 @@ export function groupEpisodeVariantsBySpec(title: string, variants: MediaVariant
   });
 
   return [...groups.values()].map((group) => {
-    const coveredEpisodes = new Set<number>();
-    for (const variant of group.variants) {
-      const start = variantEpisodeNumber(variant);
-      if (typeof start !== "number" || !Number.isInteger(start) || start < 1) continue;
-      const end = variant.metadata?.episodeEndNumber ?? start;
-      for (let episode = start; episode <= end; episode += 1) coveredEpisodes.add(episode);
-    }
-    const ordered = [...coveredEpisodes].sort((left, right) => left - right);
-    const contiguous = ordered.every((episode, index) => index === 0 || episode === ordered[index - 1] + 1);
-    const rangeLabel = contiguous && ordered.length > 1
-      ? `第${ordered[0]}-${ordered.at(-1)}集`
-      : `${ordered.length} 集`;
+    const { count, first, last } = episodeCoverage(group.variants);
+    const rangeLabel = count > 1 && count === last - first + 1
+      ? "第" + first + "-" + last + "集"
+      : count + " 集";
     return {
       ...group,
-      episodeCount: ordered.length,
+      episodeCount: count,
       rangeLabel
     };
   });

@@ -28,7 +28,7 @@ test("names are decorative and graph centers resolve independently of their titl
  assert.equal(parse("/people/梁朝伟-p_abc/graph").personId, "person-1");
 });
 test("all list/detail destinations round trip", () => {
- for (const path of ["/", "/people?q=Tony", "/search?q=Tony&scope=movie", "/forum/thread-1", "/admin/jobs", "/profile/notices", "/tasks", "/favorites", "/library?channel=tv&view=topRated&decade=1990s&seed=42"]) assert.equal(serialize(path), path);
+ for (const path of ["/", "/people?q=Tony", "/search?q=Tony&scope=movie", "/search?q=Tony&extras=1", "/forum/thread-1", "/admin/jobs", "/profile/notices", "/tasks", "/favorites", "/library?channel=tv&view=topRated&decade=1990s&seed=42"]) assert.equal(serialize(path), path);
 });
 test("home is the default and old browse links resolve to categories", () => {
   assert.equal(parse("/").tab, "home");

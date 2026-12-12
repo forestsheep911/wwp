@@ -43,6 +43,8 @@ import {
   metadataLine,
   peopleTags,
   titleInitial,
+  primaryFilmTitle,
+  displayVariantLabel,
   variantEpisodeLabel,
   variantEpisodeNumber,
   variantSpecText,
@@ -2276,13 +2278,6 @@ function sortedVariants(variants: MediaVariant[]) {
   });
 }
 
-function primaryFilmTitle(result: SearchResult) {
-  const titles = result.metadata?.work?.titles ?? result.metadata?.titles ?? [];
-  return titles.find(title => (title.kind === "primary" || title.kind === "localized") && (/^zh/i.test(title.lang ?? "") || /[\u3400-\u9fff]/.test(title.title)))?.title
-    ?? titles.find(title => title.kind === "primary")?.title
-    ?? result.title;
-}
-
 function DesktopMovieCard({
   result,
   getDetailHref,
@@ -2315,7 +2310,7 @@ function DesktopMovieCard({
           <p className="cinema-film-meta">{[result.metadata?.work?.release?.year ?? result.metadata?.release?.year ?? result.metadata?.year, tags.map(tag => tag.tag).join(" / ")].filter(Boolean).join(" · ") || metadataLine(result)}</p>
           {directors ? <p className="cinema-film-director">{copy.library.director(directors)}</p> : null}
           {summary ? <p className="cinema-film-summary">{summary}</p> : null}
-          <p className="cinema-film-score">{compositeRating?.score ?? "暂无综合评分"}</p>
+          <p className="cinema-film-score">{compositeRating ? `综合 ${compositeRating.score} / 100` : "暂无综合评分"}</p>
           {showUpdatedAt ? <p className="cinema-film-updated" title={formatDateTime(result.updatedAt)}>收录 {formatLongDate(result.updatedAt)}</p> : null}
         </div>
       </a>
@@ -2746,10 +2741,13 @@ function DetailPlaybackSelection({ result, pendingDownloadAssetKeys, onSelect, o
   const standaloneVariants = variants.filter(variant => !groupedAssetKeys.has(variant.assetKey));
   const includeDefaultEdition = variantsNeedDefaultEditionLabel(variants);
 
-  function downloadButton(variant: MediaVariant, label: string, compact = false) {
+  const [downloadGroup, setDownloadGroup] = useState<string>();
+  const specs = standaloneVariants.map(variant => variantSpecText(result.title, variant, { includeDefaultEdition }));
+
+  function downloadButton(variant: MediaVariant, label: string) {
     const pending = pendingDownloadAssetKeys.includes(variant.assetKey);
     return (
-      <Button type="button" className="cinema-version-download" variant="outline" size={compact ? "sm" : "default"}
+      <Button type="button" className="cinema-version-download" variant="outline" size="default"
         title="下载原始文件" aria-label={`下载原始文件 · ${label}`} disabled={pending} onClick={() => onDownload(result, variant)}>
         {pending ? "准备中" : <><Download className="h-4 w-4 shrink-0" aria-hidden="true" />下载</>}
       </Button>
@@ -2761,43 +2759,57 @@ function DetailPlaybackSelection({ result, pendingDownloadAssetKeys, onSelect, o
       <div className="cinema-play-selection-head">
         <h2>{groups.length > 0 ? "可用剧集" : "可用版本"}</h2>
         {variants.length > 0 ? (
-          <p className="cinema-play-note">点播放会在新标签页打开本站播放器。下载原始文件用旁边的按钮。</p>
+          <p className="cinema-play-note">{groups.length ? "点集数即可播放" : "播放将在新标签页打开"}</p>
         ) : (
           <p className="cinema-play-note">这部作品暂时没有可用片源，可以先加入想看。</p>
         )}
       </div>
-      {groups.map(group => (
-        <section className="cinema-version-card" key={group.key} aria-label={group.label}>
-          <div className="cinema-version-heading">
-            <h3>{group.label}</h3>
-            <span className="cinema-version-status">{group.rangeLabel}</span>
-          </div>
-          <div className="cinema-episode-grid">
-            {group.variants.map(variant => {
-              const episode = variantEpisodeLabel(variant) ?? "正片";
-              const label = `${group.label} · ${episode}`;
-              return (
-                <div className="cinema-episode-entry" key={variant.assetKey}>
-                  <button type="button" className="cinema-episode-play" data-episode-tile={variant.assetKey}
-                    aria-label={`播放 · ${label}`}
-                    onClick={() => onSelect(result, variant)}>
-                    <strong>{episode}</strong>
+      {groups.map(group => {
+        const downloading = downloadGroup === group.key;
+        return (
+          <section className="cinema-version-card" key={group.key} aria-label={group.label}>
+            <div className="cinema-version-heading">
+              <h3>{group.label}</h3>
+              <span className="cinema-version-status">{group.rangeLabel}</span>
+              <Button className="cinema-episode-mode" type="button" variant="outline" aria-pressed={downloading}
+                onClick={() => setDownloadGroup(downloading ? undefined : group.key)}>
+                {downloading ? <Play size={16} /> : <Download size={16} />}
+                {downloading ? "返回播放" : "下载选集"}
+              </Button>
+            </div>
+            <div className="cinema-episode-grid">
+              {group.variants.map(variant => {
+                const episode = variantEpisodeLabel(variant) ?? "正片";
+                const label = `${group.label} · ${episode}`;
+                return (
+                  <button key={variant.assetKey} type="button" className="cinema-episode-play"
+                    data-episode-tile={variant.assetKey} data-download={downloading || undefined}
+                    disabled={downloading && pendingDownloadAssetKeys.includes(variant.assetKey)}
+                    aria-label={[downloading ? "下载原始文件" : "播放", label].join(" · ")}
+                    onClick={() => downloading ? onDownload(result, variant) : onSelect(result, variant)}>
+                    {downloading && <Download size={14} aria-hidden="true" />}
+                    <strong>{downloading && pendingDownloadAssetKeys.includes(variant.assetKey) ? "准备中" : episode}</strong>
                   </button>
-                  {downloadButton(variant, label, true)}
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      ))}
+                );
+              })}
+            </div>
+          </section>
+        );
+      })}
       {standaloneVariants.length > 0 ? (
         <div className="cinema-version-list">
-          {standaloneVariants.map(variant => {
-            const label = variantSpecText(result.title, variant, { compact: false, includeDefaultEdition });
+          {standaloneVariants.map((variant, index) => {
+            const spec = specs[index];
+            const duplicate = specs.indexOf(spec) !== specs.lastIndexOf(spec);
+            const name = displayVariantLabel(result.title, variant.label);
+            const readable = name && name.length <= 36 && !/[\\/:]|[.](mkv|mp4|avi|mov|m4v)$/i.test(name);
+            const edition = duplicate ? ["版本 " + (index + 1), readable && name !== spec ? name : ""].filter(Boolean).join(" · ") : "";
+            const label = [edition, spec].filter(Boolean).join(" · ");
             const details = [variant.metadata?.audioCodec, variant.metadata?.audioChannelLayout,
               variant.metadata?.videoCodec, variant.metadata?.noSubtitles ? "无硬字幕" : ""].filter(Boolean).join(" · ");
             return (
               <article className="cinema-version-card" key={variant.assetKey} aria-label={label}>
+                {edition && <h3 className="text-sm font-semibold">{edition}</h3>}
                 <VariantSpecTags title={result.title} variant={variant} includeDefaultEdition={includeDefaultEdition} />
                 {details ? <p className="cinema-version-status">{details}</p> : null}
                 <div className="cinema-version-actions">

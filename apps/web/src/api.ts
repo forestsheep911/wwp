@@ -273,8 +273,11 @@ async function readAccess(authentication: AuthSnapshot, options: { syncIdentitie
       if ("error" in identities) throw identities.error;
       installPublicIdentities(identities.entries, identities.peopleEnabled);
     } else {
+      // The first restored session acquires its subject in acceptAuthentication below.
+      // Bind this deferred result to that subject and the original login generation.
+      const restored = { generation: authentication.generation, subject: authenticationSubject(auth) };
       void identitiesTask.then((identities) => {
-        if (!sameAuthentication(authentication) || "error" in identities) return;
+        if (!sameAuthentication(restored) || "error" in identities) return;
         installPublicIdentities(identities.entries, identities.peopleEnabled);
       });
     }

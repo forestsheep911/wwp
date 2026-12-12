@@ -3,6 +3,7 @@ import test from "node:test";
 
 import type { CacheJob, MediaVariant, SearchResult } from "@wwpdw/shared";
 import {
+  availabilityLabel,
   basicInfoLine,
   bestDetailSummary,
   bestSummary,
@@ -353,4 +354,26 @@ test("groupEpisodeVariantsBySpec counts and labels collection coverage", () => {
   const [group] = groupEpisodeVariantsBySpec("剧集", variants);
   assert.equal(group.episodeCount, 10);
   assert.equal(group.rangeLabel, "第1-10集");
+});
+
+test("availability counts distinct episodes across editions, ranges and chapter bundles", () => {
+  const video: MediaVariant = { assetKey: "one", label: "高清", kind: "video", summary: "", sourceUrl: "" };
+  const episodes = Array.from({ length: 30 }, (_, index) => ({
+    ...video, assetKey: "e" + index, metadata: { episodeNumber: index + 1 }
+  }));
+  assert.equal(availabilityLabel(), "");
+  assert.equal(availabilityLabel([video, { ...video, assetKey: "two" }]), "2 个规格");
+  assert.equal(availabilityLabel(episodes), "30 集");
+  assert.equal(availabilityLabel([
+    { ...video, metadata: { episodeNumber: 4, episodeEndNumber: 9 } },
+    { ...video, assetKey: "other", metadata: { episodeNumber: 12, episodeEndNumber: 13 } }
+  ]), "8 集");
+  assert.equal(availabilityLabel([
+    ...episodes,
+    { ...video, metadata: { episodeNumber: 1, episodeEndNumber: 31 } },
+    { ...video, assetKey: "bundle", metadata: { chapters: [
+      { episodeNumber: 31, startSeconds: 0 },
+      { episodeNumber: 32, startSeconds: 45 }
+    ] } }
+  ]), "32 集");
 });

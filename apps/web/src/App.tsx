@@ -1236,7 +1236,7 @@ function CinemaApp() {
       if (submittedSearch?.query !== searchDraft.trim()) { setSearchPreviewResults([]); setSearchPreviewPeople([]); writeSession("search-scroll", 0); }
       setSearchSavedAt(0);
       setSubmittedSearch({ query: searchDraft.trim() });
-      if (locationRoute.page === "search") commitNavigation({ ...locationRoute, query: searchDraft.trim(), scope: searchScope }, "push");
+      if (locationRoute.page === "search") commitNavigation({ ...locationRoute, query: searchDraft.trim(), scope: searchScope, includeExtras: searchIncludeExtras }, "push");
     }
   }
 
@@ -1248,6 +1248,10 @@ function CinemaApp() {
   function handleSearchDialogOpenChange(open: boolean) {
     if (open) { openSearchDialog(); return; }
     setSearchOpen(false);
+    if (locationRoute.page === "search") {
+      navigateToTab("library");
+      return;
+    }
     requestAnimationFrame(() => searchTriggerRef.current?.focus());
   }
 
@@ -2993,6 +2997,10 @@ function CinemaApp() {
     }
   }
 
+  useEffect(() => {
+    if (profileOpen && unlocked) void refreshSessions();
+  }, [profileOpen, unlocked, member?.id]);
+
   async function refreshSessions() {
     return sessionsRefreshRef.current.run(
       signal => listSessions(signal).then(response => response.sessions),
@@ -3700,21 +3708,30 @@ function CinemaApp() {
     if (!unlocked) return;
     const scope = member?.id ?? role ?? "guest";
     setSessionScope(scope);
-    const saved = readSession<{ draft: string; submitted?: { query: string }; results: ResultWithCache[]; people?: PublicPersonSummary[]; scope: string; savedAt: number }>("search", { draft: "", results: [], scope: "all", savedAt: 0 });
+    const saved = readSession<{ draft: string; submitted?: { query: string }; results: ResultWithCache[]; people?: PublicPersonSummary[]; scope: string; includeExtras?: boolean; savedAt: number }>("search", { draft: "", results: [], scope: "all", savedAt: 0 });
     setSearchDraft(saved.draft); setSubmittedSearch(saved.submitted); setSearchPreviewResults(saved.results); setSearchPreviewPeople(saved.people ?? []);
-    setSearchScope(saved.scope === "ready" ? "all" : saved.scope);
-    setSearchSavedAt(saved.savedAt);
+    const includeExtras = canAccessExtras && (saved.scope === "extras" || Boolean(saved.includeExtras));
+    setSearchIncludeExtras(includeExtras);
+    setSearchScope(saved.scope === "ready" || (saved.scope === "extras" && !includeExtras) ? "all" : saved.scope);
+    setSearchSavedAt(includeExtras === saved.includeExtras ? saved.savedAt : 0);
     setSearchSessionReady(scope);
   }, [unlocked, member?.id, role]);
   useEffect(() => {
     if (!unlocked || searchSessionReady !== (member?.id ?? role ?? "guest")) return;
-    writeSession("search", { draft: searchDraft, submitted: submittedSearch, results: searchPreviewResults, people: searchPreviewPeople, scope: searchScope, savedAt: searchSavedAt }, { draft: searchDraft, submitted: submittedSearch, results: [], people: [], scope: searchScope, savedAt: 0 });
-  }, [unlocked, searchSessionReady, searchDraft, submittedSearch, searchPreviewResults, searchPreviewPeople, searchScope, searchSavedAt, member?.id, role]);
+    writeSession("search", { draft: searchDraft, submitted: submittedSearch, results: searchPreviewResults, people: searchPreviewPeople, scope: searchScope, includeExtras: searchIncludeExtras, savedAt: searchSavedAt }, { draft: searchDraft, submitted: submittedSearch, results: [], people: [], scope: searchScope, includeExtras: searchIncludeExtras, savedAt: 0 });
+  }, [unlocked, searchSessionReady, searchDraft, submittedSearch, searchPreviewResults, searchPreviewPeople, searchScope, searchIncludeExtras, searchSavedAt, member?.id, role]);
   useEffect(() => {
     if (!unlocked || !searchSessionReady || locationRoute.page !== "search") return;
-    setSearchDraft(locationRoute.query); setSearchScope(locationRoute.scope ?? "all");
+    const scope = locationRoute.scope ?? "all";
+    setSearchDraft(locationRoute.query);
+    setSearchScope(scope === "extras" && !canAccessExtras ? "all" : scope);
+    const includeExtras = canAccessExtras && (scope === "extras" || Boolean(locationRoute.includeExtras));
+    if (searchIncludeExtras !== includeExtras) {
+      setSearchIncludeExtras(includeExtras);
+      setSearchSavedAt(0);
+    }
     if (submittedSearch?.query !== locationRoute.query) { setSearchSavedAt(0); setSearchPreviewResults([]); setSearchPreviewPeople([]); setSubmittedSearch(locationRoute.query ? { query: locationRoute.query } : undefined); }
-  }, [unlocked, searchSessionReady, locationRoute.page, locationRoute.query]);
+  }, [unlocked, searchSessionReady, locationRoute.page, locationRoute.query, locationRoute.scope, locationRoute.includeExtras, canAccessExtras]);
 
   const draftScope = member?.id ?? role ?? "guest";
   useSessionDraft(`forum-title:${draftScope}`, forumDraftTitle, setForumDraftTitle, unlocked && Boolean(searchSessionReady));
@@ -3796,11 +3813,19 @@ function CinemaApp() {
         key={searchSessionReady}
         standalone={locationRoute.page === "search"}
         scope={searchScope}
-        onScopeChange={(scope) => { setSearchScope(scope); if (locationRoute.page === "search") commitNavigation({ ...locationRoute, scope }, "push"); }}
+        onScopeChange={(scope) => {
+          setSearchScope(scope);
+          if (locationRoute.page === "search") {
+            commitNavigation({ ...locationRoute, scope, includeExtras: searchIncludeExtras || scope === "extras" }, "push");
+          }
+        }}
         canSearchExtras={canAccessExtras}
         includeExtras={canAccessExtras && searchIncludeExtras}
         onIncludeExtrasChange={(next) => {
           setSearchIncludeExtras(next);
+          if (locationRoute.page === "search" && searchScope === "all" && next !== searchIncludeExtras) {
+            commitNavigation({ ...locationRoute, includeExtras: next }, "replace");
+          }
           setSearchSavedAt(0);
         }}
         open={searchOpen || locationRoute.page === "search"}
@@ -3985,7 +4010,6 @@ function CinemaApp() {
         open={profileOpen}
         onOpenChange={(open) => {
           setProfileOpen(open);
-          if (open) void refreshSessions();
           if (!open) {
             setProfileError("");
           }
@@ -4216,6 +4240,8 @@ function CinemaApp() {
               onLoadMore={() => void refreshBrowseAssets({ append: true, mode: "paged", limit: 100, view: "newGood" })}
               onRefresh={() => void refreshBrowseAssets({ mode: "paged", limit: 100, view: "newGood" })}
               onToggleFavorite={toggleFavorite}
+              getDetailHref={libraryDetailHref}
+              onOpenDetail={openLibraryDetail}
               onSelect={(selectedResult, variant) => void selectResult(selectedResult, variant)}
             />
           </div>

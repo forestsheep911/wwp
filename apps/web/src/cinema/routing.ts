@@ -8,6 +8,7 @@ export interface CinemaRoute {
   page?: "list" | "work" | "person" | "graph" | "search" | "watch" | "thread" | "notFound";
   graph?: boolean;
   scope?: string;
+  includeExtras?: boolean;
   threadId?: string;
   section?: string;
   params?: Record<string, string>;
@@ -129,6 +130,7 @@ export function routeFromUrl(url: URL): CinemaRoute {
     return { tab: "library", page: "notFound", browseChannel, browseView: defaultBrowseView(browseChannel), query: "" };
   }
   return { tab, page, graph, browseChannel, browseView: isBrowseView(params.get("view")) ? params.get("view") as BrowseViewId : defaultBrowseView(browseChannel),
+    includeExtras: page === "search" && params.get("extras") === "1",
     query: params.get("q") ?? "", scope: scope === "ready" ? "all" : scope ?? "all", threadId: thread?.[1], section: section?.[2],
     personId: peopleEnabled && personKey ? resolveIdentity("person", personKey)?.key ?? personKey : undefined,
     detailAssetKey: workKey ? resolveIdentity("work", workKey)?.key ?? workKey : undefined,
@@ -143,6 +145,9 @@ export function historyStateRoute(state: unknown): CinemaRoute | undefined {
   const value = state as Partial<CinemaHistoryState> | undefined;
   return value?.app === "wwpdw-cinema" && value.route && isAppTab(value.route.tab) ? value.route : undefined;
 }
+export function workPath(key: string) {
+  return entityPath("work", key) ?? (/^w_[a-zA-Z0-9]+$/.test(key) ? "/works/" + key : "/movie/" + encodeURIComponent(key));
+}
 export function routeUrl(route: CinemaRoute, currentHref = window.location.href) {
   const url = new URL(currentHref); url.search = ""; url.hash = "";
   if (route.page === "notFound") return new URL(currentHref).pathname;
@@ -150,7 +155,7 @@ export function routeUrl(route: CinemaRoute, currentHref = window.location.href)
     ?? (/^v_[a-zA-Z0-9]+$/.test(route.playerAssetKey) ? `/watch/${route.playerAssetKey}` : undefined));
   url.pathname = route.playerAssetKey ? videoPath || "/library"
     : route.personId ? entityPath("person", route.personId) ?? `/people/${encodeURIComponent(route.personId)}`
-    : route.detailAssetKey ? entityPath("work", route.detailAssetKey) ?? (/^w_[a-zA-Z0-9]+$/.test(route.detailAssetKey) ? `/works/${route.detailAssetKey}` : `/movie/${encodeURIComponent(route.detailAssetKey)}`)
+    : route.detailAssetKey ? workPath(route.detailAssetKey)
     : route.page === "search" ? "/search" : route.tab === "home" ? "/" : route.tab === "library" ? "/library" : `/${route.tab}`;
   if (route.graph && (route.personId || route.detailAssetKey)) url.pathname += "/graph";
   if (route.tab === "forum" && route.threadId) url.pathname += `/${encodeURIComponent(route.threadId)}`;
@@ -168,6 +173,7 @@ export function routeUrl(route: CinemaRoute, currentHref = window.location.href)
       if (route.browseView !== defaultBrowseView(route.browseChannel)) url.searchParams.set("view", route.browseView);
     }
     if (route.query.trim() && (route.page === "search" || route.tab === "people")) url.searchParams.set("q", route.query.trim());
+    if (route.page === "search" && route.includeExtras) url.searchParams.set("extras", "1");
     if (route.page === "search" && route.scope && route.scope !== "all") url.searchParams.set("scope", route.scope);
   }
   if (route.graph || (!route.personId && !route.detailAssetKey && !route.playerAssetKey && route.tab === "library" && route.page !== "search")) {

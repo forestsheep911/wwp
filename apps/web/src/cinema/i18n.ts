@@ -249,7 +249,7 @@ export const zhCN = {
     categories: {
       all: "全部",
       movie: "电影",
-      tv: "电视"
+      tv: "剧集"
     },
     sort: {
       latest: "最新",

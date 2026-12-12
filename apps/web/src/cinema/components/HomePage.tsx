@@ -1,9 +1,10 @@
 import { useState, type ReactNode } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, ArrowUpRight, Orbit, ScanSearch, Smile } from "lucide-react";
 import type { SearchResult } from "@wwpdw/shared";
 import { resultMatchesBrowseChannel } from "../browse-channel";
 import { browseFilterGenres, yearForResult } from "../browse-filter";
-import { bestSummary } from "../format";
+import { bestSummary, primaryFilmTitle } from "../format";
+import { calculateCompositeRatingForResult } from "../composite-rating";
 import { genreTone } from "../genre-style";
 import { copy } from "../i18n";
 import { followInternalLink } from "../internal-link";
@@ -24,9 +25,9 @@ interface HomePageProps {
 }
 
 const moods = [
-  { name: "跟着线索走", description: "适合想一边看、一边猜的夜晚", genre: "悬疑", tone: "mystery" },
-  { name: "去别的世界", description: "把今晚交给科幻与想象力", genre: "科幻", tone: "scifi" },
-  { name: "笑一场吧", description: "想放松一下，就从喜剧找起", genre: "喜剧", tone: "comedy" }
+  { name: "跟着线索走", description: "适合想一边看、一边猜的夜晚", genre: "悬疑", tone: "mystery", icon: ScanSearch },
+  { name: "去别的世界", description: "把今晚交给科幻与想象力", genre: "科幻", tone: "scifi", icon: Orbit },
+  { name: "笑一场吧", description: "想放松一下，就从喜剧找起", genre: "喜剧", tone: "comedy", icon: Smile }
 ];
 
 function hasPoster(result: SearchResult) {
@@ -39,25 +40,32 @@ function workFacts(result: SearchResult) {
   return [yearForResult(result), ...browseFilterGenres([result]).slice(0, 2)].filter(Boolean).join(" / ");
 }
 
+function headline(result: SearchResult) {
+  const title = primaryFilmTitle(result).trim().replace(/\s*[(（](?:19|20)\d{2}[)）]$/u, "");
+  // Only condense bilingual titles on the feature. Keep the original title on the detail page.
+  return title.match(/^([\p{Script=Han}·・]+(?:\s*第[一二三四五六七八九十\d]+季)?)\s+[A-Za-z].{3,}$/u)?.[1] || title || result.title;
+}
+
 function viewingNote(result: SearchResult) {
   const genres = browseFilterGenres([result]);
-  const mood = moods.find(({ tone }) => genres.some((genre) => genreTone(genre) === tone));
-  if (mood) return mood.description + "。";
-
-  const director = result.metadata?.work?.display?.directorLine
-    || result.metadata?.display?.directorLine
-    || result.metadata?.directors?.[0];
-  if (director) return `如果你想顺着导演选片，今晚可以从 ${director} 的这部作品看起。`;
-
-  const year = Number(yearForResult(result));
-  if (year > 0 && year < 1980) return "适合留给想看老片的一晚，看看那个年代的电影怎么讲故事。";
-  if (resultMatchesBrowseChannel(result, "tv")) return "今晚想开一部剧，可以先从一集试起。";
-  if (genres.includes("犯罪") && genres.some((genre) => ["爱情", "浪漫"].includes(genre))) {
-    return "可以从人物关系看这部片。除了犯罪线，也可以留意人物之间的情感变化。";
+  const tones = new Set(genres.map(genreTone));
+  if (tones.has("crime") && (tones.has("romance") || genres.includes("浪漫"))) {
+    return "把它当作一段感情来看。到了要做选择的时候，谁更看重情义？";
   }
-  const [genre] = genres;
-  if (genre) return `如果今晚想看一部${genre}片，可以把它放在候选里。`;
-  return "先看看故事和可用版本，再决定要不要把今晚留给它。";
+  if (tones.has("comedy") && resultMatchesBrowseChannel(result, "tv")) {
+    return "留意笑点过后的反应。配角的一个眼神，有时比台词更有戏。";
+  }
+  if (tones.has("mystery")) return "先猜一次结局，再留意镜头把你的注意力引向了谁。";
+  if (tones.has("documentary")) return "谁在讲述，谁一直沉默？带着这个问题看，故事会多一层。";
+  if (tones.has("scifi")) return "先找出这个世界里最反常的一条规则，再看它怎样改变日常生活。";
+  if (tones.has("comedy")) return "留意那些让人笑过之后，又有点替角色尴尬的瞬间。";
+  const director = result.metadata?.directors?.[0];
+  if (director) return director + " 的作品。留意开场和收尾的镜头，看人物发生了什么变化。";
+  const year = Number(yearForResult(result));
+  if (year > 0 && year < 1980) return "看看" + year + "年的街道、衣着和生活节奏，背景里也藏着故事。";
+  if (tones.has("crime")) return "把注意力放在动机上。谁最早越过了自己的底线？";
+  if (tones.has("romance")) return "留意两个人共处时的沉默，看看关系从哪个瞬间开始变化。";
+  return "记住开场时人物最想得到的东西，到结尾再想想，答案变了吗？";
 }
 
 export function HomePage({ items, loading, error, onRetry, workHref, onOpenWork, onBrowse }: HomePageProps) {
@@ -74,6 +82,7 @@ export function HomePage({ items, loading, error, onRetry, workHref, onOpenWork,
   const selectedIndex = Math.max(0, spotlight.findIndex((item) => item.assetKey === selectedKey));
   const lead = spotlight[selectedIndex];
   const featuredKeys = new Set(spotlight.map((item) => item.assetKey));
+  const rating = lead && calculateCompositeRatingForResult(lead);
   const synopsis = lead && bestSummary(lead);
   const furtherViewing = uniqueItems.filter((item) => !featuredKeys.has(item.assetKey)).slice(0, 3);
   const availableGenres = browseFilterGenres(uniqueItems);
@@ -108,21 +117,25 @@ export function HomePage({ items, loading, error, onRetry, workHref, onOpenWork,
             )}
           </div>
           <div className="cinema-home-spotlight" id="cinema-home-spotlight">
+            <div className="cinema-home-backdrop" aria-hidden="true">
+              <PosterImage result={lead} alt="" className="cinema-home-image" priority />
+            </div>
             <div className="cinema-home-feature-copy">
-              <h2 aria-live="polite" title={lead.title}>{lead.title}</h2>
+              <h2 aria-live="polite" title={lead.title}>{headline(lead)}</h2>
               <p className="cinema-home-facts">{workFacts(lead)}</p>
+              {rating && <p className="cinema-home-score">综合评分 <b>{rating.score}</b> / 100</p>}
               {synopsis !== copy.library.missingSummary && synopsis && <p className="cinema-home-synopsis">{synopsis}</p>}
               <div className="cinema-home-note">
-                <span>为什么看</span>
+                <span>观影角度</span>
                 <p>{viewingNote(lead)}</p>
               </div>
-              {workLink(lead, <>查看作品 <span aria-hidden="true">↗</span></>, "cinema-home-primary")}
+              {workLink(lead, <>查看详情 <ChevronRight aria-hidden="true" size={17} /></>, "cinema-home-primary")}
             </div>
-            <div className="cinema-home-feature-art" aria-hidden="true">
-              <div className="cinema-home-poster">
-                <PosterImage alt="" className="cinema-home-image" result={lead} priority />
-              </div>
-            </div>
+            {workLink(lead, (
+              <span className="cinema-home-poster">
+                <PosterImage alt={lead.title} className="cinema-home-image" result={lead} priority />
+              </span>
+            ), "cinema-home-feature-art")}
           </div>
           {spotlight.length > 1 && (
             <div className="cinema-home-feature-options" role="group" aria-label="切换主推作品">
@@ -138,7 +151,7 @@ export function HomePage({ items, loading, error, onRetry, workHref, onOpenWork,
                     <PosterImage alt="" className="cinema-home-image" result={item} />
                   </span>
                   <span className="cinema-home-feature-label">
-                    <strong>{item.title}</strong>
+                    <strong title={item.title}>{headline(item)}</strong>
                     <span>{workFacts(item)}</span>
                   </span>
                 </button>
@@ -169,10 +182,11 @@ export function HomePage({ items, loading, error, onRetry, workHref, onOpenWork,
                 genres: [availableGenres.find((genre) => genreTone(genre) === mood.tone) ?? mood.genre]
               })}
             >
+              <mood.icon size={22} aria-hidden="true" />
               <span className="cinema-home-mood-genre">{mood.genre}</span>
               <strong>{mood.name}</strong>
               <span>{mood.description}</span>
-              <span className="cinema-home-mood-arrow" aria-hidden="true">↗</span>
+              <ArrowUpRight className="cinema-home-mood-arrow" size={17} aria-hidden="true" />
             </button>
           ))}
         </div>

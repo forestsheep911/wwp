@@ -82,9 +82,10 @@ select option { background: var(--wwp-surface); color: var(--wwp-text); }
 .cinema-version-status { font-size: 12px; line-height: 1.5; color: var(--wwp-secondary); overflow-wrap: anywhere; }
 .cinema-play-primary, .cinema-version-download { min-height: 44px; }
 .cinema-version-download { border: 1px solid color-mix(in srgb, var(--wwp-secondary) 40%, transparent); }
-.cinema-episode-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 88px), 1fr)); gap: 8px; }
-.cinema-episode-entry { display: grid; min-width: 0; gap: 2px; }
-.cinema-episode-play { min-height: 64px; display: grid; align-content: center; justify-items: center; gap: 3px; border-radius: 8px; background: var(--wwp-surface); color: var(--wwp-text); padding: 6px; overflow-wrap: anywhere; }
+.cinema-episode-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 74px), 1fr)); gap: 6px; }
+.cinema-episode-mode { margin-inline-start: auto; min-height: 44px; border: 1px solid var(--wwp-secondary); font-size: 13px; }
+.cinema-episode-mode[aria-pressed="true"], .cinema-episode-play[data-download] { color: var(--wwp-accent); box-shadow: inset 0 0 0 1px currentColor; }
+.cinema-episode-play { min-height: 44px; display: flex; align-items: center; justify-content: center; gap: 3px; border-radius: 8px; background: var(--wwp-surface); color: var(--wwp-text); padding: 6px; overflow-wrap: anywhere; }
 .cinema-episode-play:not(:disabled):hover { color: var(--wwp-accent); }
 .cinema-episode-play:focus-visible { outline: 2px solid var(--wwp-accent); outline-offset: 2px; }
 .cinema-episode-play:disabled { opacity: .6; }
@@ -165,7 +166,7 @@ select option { background: var(--wwp-surface); color: var(--wwp-text); }
   .library-home[data-library-layout="list"] .gallery-results-grid { grid-template-columns: minmax(0,1fr); }
   .cinema-detail { gap: 16px; }
   .cinema-detail-aside, .cinema-detail-main { display: contents; }
-  .cinema-detail-grid { grid-template-columns: 92px minmax(0,1fr); grid-template-areas: "back back" "poster heading" "marks marks" "play play" "secondary secondary"; column-gap: 16px; row-gap: 14px; }
+  .cinema-detail-grid { grid-template-columns: 92px minmax(0,1fr); grid-template-areas: "back back" "poster heading" "play play" "secondary secondary"; column-gap: 16px; row-gap: 14px; }
   .cinema-detail-heading h1 { font-size: 23px; line-height: 32px; }
   .cinema-detail-heading { gap: 6px; }
   .cinema-detail-heading p { font-size: 13px; line-height: 20px; }
@@ -174,8 +175,14 @@ select option { background: var(--wwp-surface); color: var(--wwp-text); }
   .cinema-detail-ratings { gap: 6px; }
   .cinema-rating { padding: 3px 7px; font-size: 12px; }
   .cinema-detail-marks button { flex: 1; }
-  .cinema-play-selection { padding: 16px; gap: 12px; border-radius: 12px; }
-  .cinema-detail-tabs { gap: 4px; }
+  .cinema-play-selection { padding: 12px; gap: 10px; border-radius: 12px; }
+  .cinema-version-card { padding: 10px; }
+  .cinema-version-actions > button { flex: 1; }
+  .cinema-episode-grid { grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); }
+  .cinema-episode-mode { padding-inline: 8px; }
+  .cinema-episode-play { padding-inline: 2px; }
+  .cinema-episode-play strong { font-size: 13px; }
+  .cinema-detail-tabs { gap: 4px; max-width: 100%; }
   .cinema-detail-tabs button, .cinema-detail-tabs-row > [data-ui-button] { padding-inline: 12px; font-size: 13px; }
   .cinema-collection [role="tab"] { padding-inline: 8px; }
   .cinema-collection article { padding: 12px; }
@@ -188,12 +195,28 @@ select option { background: var(--wwp-surface); color: var(--wwp-text); }
 }
 @media (prefers-reduced-motion: reduce) { .cinema-film-poster img { transition: none; } }
 
-.cinema-search-form-surface { height: max(480px, calc(100dvh - 240px)); min-height: 0; overflow: hidden; }
+.cinema-search-form-surface { height: max(20rem, calc(100dvh - 250px)); min-height: 0; overflow: hidden; }
+.cinema-search-tools { min-height: 44px; display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--wwp-secondary); }
+.cinema-search .cinema-search-tools > button[aria-pressed] { border: none; background: transparent; padding-inline: 0; }
+.cinema-search .cinema-search-tools > button[aria-pressed="true"] { color: var(--wwp-accent); }
+.cinema-search-form-surface form { height: 100%; }
+.cinema-search .cinema-search-input-row textarea { min-width: 0; }
+@media (max-width: 1023px) {
+  .cinema-search-title { display: none; }
+  .cinema-search-form-surface { height: calc(100dvh - 185px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
+  .cinema-search .cinema-search-scopes { gap: 5px; padding-block: 4px; }
+  .cinema-search .cinema-search-scopes button { flex: 1 0 0; padding-inline: 2px; }
+  .cinema-search form { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+  .cinema-search .cinema-search-count { height: 36px; }
+  .cinema-search .cinema-search-result { min-width: 0; }
+}
+@media (max-width: 380px) {
+  .cinema-search .cinema-search-input-row button { padding-inline: 8px; }
+  .cinema-search .cinema-search-input-row button[type="submit"] svg { display: none; }
+}
 .cinema-line-option { display: grid; grid-template-columns: 36px minmax(0,1fr); align-items: center; gap: 12px; min-height: 68px; padding: 12px; }
 .cinema-line-icon { align-self: center; display: grid; place-items: center; height: 36px; width: 36px; border-radius: 50%; background: var(--wwp-surface); }
 
-.cinema-library-mobile-search { display: none; }
-@media (max-width: 1023px) { .cinema-library-mobile-search { display: flex; width: 100%; min-height: 48px; justify-content: flex-start; margin-bottom: 20px; border-radius: 8px; padding: 0 16px; background: var(--wwp-surface); color: var(--wwp-secondary); font-weight: 400; } }
 
 @media (max-width: 639px) {
   .library-browse-status:not([data-filter-active]) { display: none; }
@@ -217,11 +240,10 @@ select option { background: var(--wwp-surface); color: var(--wwp-text); }
 
 .cinema-detail-tabs { border: 0; background: transparent; padding: 0; border-radius: 0; }
 @media (max-width: 639px) {
-  .cinema-detail-grid[data-series] { grid-template-areas: "back back" "poster heading" "play play" "secondary secondary"; }
-  .cinema-detail-grid[data-series] .cinema-detail-heading { min-height: 138px; padding-bottom: 48px; }
-  .cinema-detail-grid[data-series] .cinema-detail-marks { grid-area: heading; align-self: end; gap: 4px; }
-  .cinema-detail-grid[data-series] .cinema-detail-marks button { min-width: 44px; padding: 0 6px; font-size: 12px; }
-  .cinema-detail-grid[data-series] .cinema-detail-marks svg { display: none; }
+  .cinema-detail-grid .cinema-detail-heading { min-height: 138px; padding-bottom: 50px; align-content: start; }
+  .cinema-detail-grid .cinema-detail-marks { grid-area: heading; align-self: end; gap: 4px; }
+  .cinema-detail-grid .cinema-detail-marks button { min-width: 44px; min-height: 44px; padding: 0 6px; font-size: 12px; }
+  .cinema-detail-grid .cinema-detail-marks svg { display: none; }
 }
 
 .library-applied-filters .library-filter-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 2px 8px; border-radius: 6px; background: var(--wwp-surface); color: var(--wwp-secondary); text-decoration: none; }
@@ -393,8 +415,8 @@ select option { background: var(--wwp-surface); color: var(--wwp-text); }
   .library-home { row-gap: 12px; }
   .library-toolbar-actions .library-filter-trigger { flex: 0 0 120px; min-width: 120px; gap: 8px; }
   .library-toolbar-actions:not(:has(.library-sort)) .library-filter-trigger { flex: 1 1 auto; }
-  .library-controls .library-browse-status { align-items: flex-start; flex-direction: column; }
-  .library-controls .library-applied-filters { width: 100%; }
+  .library-controls .library-browse-status { gap: 8px; }
+  .library-controls .library-applied-filters { flex: 1; }
   .library-filter-dialog {
     inset: auto 0 0;
     width: 100%;
@@ -405,4 +427,70 @@ select option { background: var(--wwp-surface); color: var(--wwp-text); }
   .library-filter-heading { padding: 12px 16px 16px; }
   .library-filter-scroll { padding: 20px 16px; }
   .library-filter-footer { padding: 12px 16px max(12px, env(safe-area-inset-bottom)); }
+}
+
+/* Keep only the toolbar pinned. The result count and filter chips scroll with the posters. */
+@media (max-width: 1023px) and (max-height: 520px) {
+  .cinema-header-inner, .cinema-page {
+    padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right));
+  }
+  .cinema-header-inner { min-height: calc(48px + env(safe-area-inset-top)); padding-block: calc(2px + env(safe-area-inset-top)) 2px; }
+  .cinema-page { padding-block: 0 calc(60px + env(safe-area-inset-bottom)); }
+  .cinema-mobile-nav { min-height: calc(48px + env(safe-area-inset-bottom)); padding-block: 2px calc(2px + env(safe-area-inset-bottom)); }
+  .cinema-mobile-nav a { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 0; }
+  .library-home { row-gap: 10px; }
+  .cinema-detail-main { gap: 8px; }
+  .cinema-detail-heading { gap: 3px; }
+  .cinema-detail-heading h1 { font-size: 22px; }
+  .cinema-play-selection { padding: 10px; gap: 6px; }
+  .cinema-version-card { padding: 8px; gap: 5px; }
+  .library-controls .library-toolbar {
+    display: flex;
+    position: sticky;
+    top: calc(49px + env(safe-area-inset-top));
+    z-index: 80;
+    flex-wrap: nowrap;
+    gap: 6px;
+    background: var(--skin-page-background);
+    padding-block: 4px;
+    border-bottom: 1px solid var(--wwp-raised);
+  }
+  .library-controls .library-toolbar-actions { width: auto; position: static; padding: 0; border: 0; gap: 6px; }
+  .library-categories { gap: 2px; width: auto; }
+  .library-categories button, .library-ranking { font-size: 14px; padding-inline: 9px; white-space: nowrap; }
+  .library-toolbar-actions .library-filter-trigger { min-width: 0; flex: 0 0 auto; padding-inline: 10px; gap: 6px; }
+  .library-toolbar-actions .library-sort { padding-inline: 10px 28px; background-position: right 6px center; }
+  .cinema-search-form-surface { height: calc(100dvh - 100px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
+  .cinema-search[role="dialog"] { height: 100dvh; width: 100%; border-radius: 0; }
+  .cinema-search form { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto minmax(0, 1fr); }
+  .cinema-search .cinema-search-input-row, .cinema-search .cinema-search-results { grid-column: 1 / -1; }
+  .cinema-search .cinema-search-input-row { padding-inline: 8px; }
+  .cinema-search-tools { grid-area: 2 / 2; padding-inline-start: 8px; gap: 16px; }
+  .cinema-search .cinema-search-scopes { grid-area: 2 / 1; }
+  .cinema-search .cinema-search-count { height: 26px; }
+  .cinema-search-result { min-height: 96px; padding: 8px; grid-template-columns: 52px minmax(0, 1fr); }
+  .cinema-search-result > span:first-child { height: 78px; }
+  .cinema-search-result > span:nth-child(2) { gap: 3px; }
+}
+@media (max-width: 720px) and (max-height: 520px) {
+  .library-home:not([data-library-layout="list"]) .gallery-results-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .library-toolbar-actions .library-layout-toggle, .library-filter-trigger > svg { display: none; }
+  .library-categories button, .library-ranking { padding-inline: 5px; }
+}
+@media (max-width: 559px) and (max-height: 520px) {
+  .library-home:not([data-library-layout="list"]) .gallery-results-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .library-controls .library-toolbar { display: contents; }
+  .library-categories { width: 100%; }
+  .library-controls .library-toolbar-actions { position: sticky; top: calc(49px + env(safe-area-inset-top)); padding-block: 4px; }
+  .cinema-search form { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr); }
+  .cinema-search-tools { grid-area: auto; }
+  .cinema-search .cinema-search-scopes { grid-area: auto; }
+}
+
+@media (min-width: 560px) and (max-width: 1023px) and (max-height: 350px) {
+  .cinema-search .cinema-search-input-row { padding-block: 0; }
+  .cinema-search .cinema-search-input-row textarea { height: 44px; padding-block: 10px; }
+  .cinema-search .cinema-search-scopes { min-height: 44px; padding-block: 0; }
+  .cinema-search-result { min-height: 86px; padding-block: 4px; }
+  .cinema-search-result > span:nth-child(2) { gap: 1px; }
 }

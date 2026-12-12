@@ -1,4 +1,5 @@
 import { entityPath } from "../public-identities";
+import { workPath } from "../routing";
 import { followInternalLink } from "../internal-link";
 import { readSession, writeSession } from "../session-state";
 import { useEffect, useMemo, useRef, useState, type ReactNode, type FormEvent } from "react";
@@ -14,7 +15,7 @@ import {
   DialogHeader,
   DialogTitle
 } from "../../components/ui/dialog";
-import { basicInfoLine, bestSummary, formatDate, metadataLine, titleInitial, visibleTags } from "../format";
+import { availabilityLabel, basicInfoLine, bestSummary, formatDate, metadataLine, titleInitial, visibleTags } from "../format";
 import { genreBadgeClass } from "../genre-style";
 import { copy } from "../i18n";
 import type { ResultWithCache } from "../types";
@@ -100,6 +101,22 @@ export function SearchDialog({
     setActiveAssetKey(current => visibleResults.some(result => result.assetKey === current) ? current : visibleResults[0]?.assetKey);
   }, [normalizedQuery, visibleResults]);
 
+  useEffect(() => { setCopyMessage(""); }, [submittedQuery, scope, open, includeExtras]);
+
+  async function copySearchLink() {
+    if (!submittedQuery) return;
+    try {
+      const url = new URL("/search", location.origin);
+      url.searchParams.set("q", submittedQuery);
+      if (scope !== "all") url.searchParams.set("scope", scope);
+      if (scope === "all" && includeExtras) url.searchParams.set("extras", "1");
+      await navigator.clipboard.writeText(url.href);
+      setCopyMessage("已复制");
+    } catch {
+      setCopyMessage("复制失败，请重试");
+    }
+  }
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!submitGuard.current.accept(query, loading)) return;
@@ -163,7 +180,27 @@ export function SearchDialog({
             </Button>
           </div>
 
-          <div className={`flex flex-wrap items-center justify-between gap-x-3 py-1 text-xs text-slate-400 ${inset}`}><span>{submittedQuery ? `搜索结果：${submittedQuery}` : "输入关键词并搜索"}{submittedQuery && query.trim() !== submittedQuery ? "（输入尚未提交）" : ""}</span><button className="-mr-2 min-h-11 px-2" type="button" disabled={!submittedQuery} onClick={async () => { if (!submittedQuery) return; try { const url = new URL("/search", location.origin); url.searchParams.set("q", submittedQuery); if (scope !== "all") url.searchParams.set("scope", scope); await navigator.clipboard.writeText(url.href); setCopyMessage("已复制"); } catch { setCopyMessage("复制失败，请重试"); } }}>{copyMessage || "复制搜索链接"}</button></div>
+          <div className={["cinema-search-tools", inset].join(" ")}>
+            {scope === "all" && canSearchExtras && onIncludeExtrasChange ? (
+              <button
+                type="button"
+                aria-pressed={includeExtras}
+                className={`min-h-11 flex-none rounded-lg border px-2 text-xs font-semibold transition ${
+                  includeExtras
+                    ? "border-sky-400/45 bg-sky-400/15 text-sky-200"
+                    : "border-slate-800 bg-slate-900/70 text-slate-400 hover:text-slate-200"
+                }`}
+                onClick={() => onIncludeExtrasChange(!includeExtras)}
+              >
+                {includeExtras ? "✓ 包含短剧" : "+ 包含短剧"}
+              </button>
+            ) : null}
+            {submittedQuery && query.trim() !== submittedQuery && <span>尚未提交</span>}
+            {!submittedQuery && (scope !== "all" || !canSearchExtras) && <span>输入片名、导演或演员</span>}
+            {submittedQuery && <button className="ml-auto min-h-11" type="button" onClick={copySearchLink}>
+              {copyMessage || "复制搜索链接"}
+            </button>}
+          </div>
           <div className={`cinema-search-scopes scrollbar-none flex min-h-13 items-center gap-2 overflow-x-auto border-b border-slate-900 bg-slate-950 py-2 ${inset}`}>
             {searchScopes.map((option) => (
               <button
@@ -177,7 +214,7 @@ export function SearchDialog({
                 type="button"
                 onClick={() => {
                   setScope(option.id);
-                  if (option.id === "extras" && !includeExtras) {
+                  if (!standalone && option.id === "extras" && !includeExtras) {
                     onIncludeExtrasChange?.(true);
                   }
                 }}
@@ -185,31 +222,11 @@ export function SearchDialog({
                 {option.label}
               </button>
             ))}
-            {canSearchExtras && onIncludeExtrasChange ? (
-              <button
-                type="button"
-                aria-pressed={includeExtras}
-                className={`ml-auto min-h-11 flex-none rounded-lg border px-3 text-xs font-semibold transition ${
-                  includeExtras
-                    ? "border-sky-400/45 bg-sky-400/15 text-sky-200"
-                    : "border-slate-800 bg-slate-900/70 text-slate-400 hover:text-slate-200"
-                }`}
-                onClick={() => {
-                  const next = !includeExtras;
-                  onIncludeExtrasChange(next);
-                  if (!next && scope === "extras") {
-                    setScope("all");
-                  }
-                }}
-              >
-                {includeExtras ? "✓ 包含短剧" : "+ 包含短剧"}
-              </button>
-            ) : null}
           </div>
 
           <div className="cinema-search-results grid min-h-0">
             <section className="flex min-h-0 flex-col border-slate-800 lg:border-r">
-              <div className={`flex h-12 items-center justify-between gap-3 border-b border-slate-900 ${inset}`}>
+              <div className={`cinema-search-count flex h-12 items-center justify-between gap-3 border-b border-slate-900 ${inset}`}>
                 <p className="truncate text-sm font-semibold text-slate-400">
                   {hasQuery
                     ? loading && visibleResults.length === 0 && people.length === 0
@@ -217,6 +234,9 @@ export function SearchDialog({
                       : copy.search.resultCount(visibleResults.length + (scope === "all" ? people.length : 0))
                     : copy.search.start}
                 </p>
+                <span className="grid h-5 w-5 shrink-0 place-items-center" aria-hidden="true">
+                  {loading && <Loader2 className="h-4 w-4 animate-spin" />}
+                </span>
               </div>
 
               <div ref={scrollRef} onScroll={event => writeSession("search-scroll", event.currentTarget.scrollTop)} className={`min-h-0 flex-1 overflow-y-auto overscroll-contain py-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] ${inset} sm:h-full sm:max-h-none sm:min-h-0 sm:pb-2 sm:[scrollbar-gutter:stable]`}>
@@ -330,10 +350,10 @@ function SearchResultRow({
   onSelect: () => void;
 }) {
   const genres = visibleTags(result.metadata?.genres).slice(0, 2);
-  const variantCount = result.variants?.length ?? 0;
+  const availability = availabilityLabel(result.variants);
 
   return (
-    <a href={entityPath("work", result.assetKey)} aria-label={`${result.title}，查看详情`}
+    <a href={workPath(result.assetKey)} aria-label={`${result.title}，查看详情`}
       className={`cinema-search-result w-full text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
         active ? "bg-slate-800/80 text-slate-50" : "text-slate-300 hover:bg-slate-900"
       }`}
@@ -352,7 +372,7 @@ function SearchResultRow({
           {genres.map((genre) => (
             <Badge className={genreBadgeClass(genre)} key={`${result.assetKey}-${genre}`} variant="secondary">{genre}</Badge>
           ))}
-          {variantCount > 0 ? <Badge variant="muted">{copy.library.variantCount(variantCount)}</Badge> : null}
+          {availability ? <Badge variant="muted">{availability}</Badge> : null}
         </span>
       </span>
     </a>
@@ -362,7 +382,7 @@ function SearchResultRow({
 function SearchPreview({ result }: { result: ResultWithCache }) {
   const summary = bestSummary(result);
   const info = basicInfoLine(result);
-  const variantCount = result.variants?.length ?? 0;
+  const availability = availabilityLabel(result.variants);
 
   return (
     <div className="grid max-h-full gap-4 overflow-y-auto p-4 [scrollbar-gutter:stable]">
@@ -376,9 +396,9 @@ function SearchPreview({ result }: { result: ResultWithCache }) {
           {info ? <p className="mt-2 line-clamp-3 text-sm leading-6 text-slate-500">{info}</p> : null}
         </div>
         <p className="line-clamp-5 text-sm leading-6 text-slate-400">{summary}</p>
-        {variantCount > 0 ? (
+        {availability ? (
           <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-md border border-slate-800 bg-slate-950 px-3 py-2">
-            <Badge variant="muted">{copy.library.variantCount(variantCount)}</Badge>
+            <Badge variant="muted">{availability}</Badge>
           </div>
         ) : null}
       </div>
@@ -388,7 +408,7 @@ function SearchPreview({ result }: { result: ResultWithCache }) {
 
 function SearchIdleState() {
   return (
-    <div className="grid min-h-[320px] place-items-center px-6 text-center">
+    <div className="grid min-h-full place-items-center px-6 text-center">
       <div className="grid max-w-sm gap-3">
         <div className="mx-auto grid h-12 w-12 place-items-center rounded-md border border-slate-800 bg-slate-900 text-emerald-200">
           <Search className="h-5 w-5" />
@@ -401,7 +421,7 @@ function SearchIdleState() {
 
 function SearchEmptyState({ query }: { query: string }) {
   return (
-    <div className="grid min-h-[320px] place-items-center px-6 text-center">
+    <div className="grid min-h-full place-items-center px-6 text-center">
       <div className="grid max-w-sm gap-3">
         <div className="mx-auto grid h-12 w-12 place-items-center rounded-md border border-slate-800 bg-slate-900 text-slate-500">
           <Film className="h-5 w-5" />

@@ -1,4 +1,3 @@
-import { useLocationRoute } from "../navigation";
 import { followInternalLink } from "../internal-link";
 import { useState, type ReactNode } from "react";
 import { Bell, ChevronDown, Clapperboard, Compass, House, Library, LogOut, Search, ShieldCheck, UserCircle } from "lucide-react";
@@ -81,7 +80,6 @@ export function CinemaLayout({
   onOpenNotices,
   onOpenSearch
 }: CinemaLayoutProps) {
-  const locationRoute = useLocationRoute();
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const primaryNavigation = [
     { label: "首页", tab: "home", href: "/", icon: House, action: onOpenHome },
@@ -128,7 +126,6 @@ export function CinemaLayout({
 
         <div data-page-content className="cinema-page grid w-full gap-6">
           <div className="min-w-0">
-            {activeTab === "library" && locationRoute.page !== "work" && locationRoute.page !== "search" ? <Button className="cinema-library-mobile-search" variant="outline" onClick={onOpenSearch}><Search className="h-5 w-5" />搜索片名、导演或演员</Button> : null}
             <TabsContent className="mt-0" value="home">{home}</TabsContent>
             <TabsContent className="mt-0" value="library">{library}</TabsContent>
             {extras ? <TabsContent className="mt-0" value="extras">{extras}</TabsContent> : null}
