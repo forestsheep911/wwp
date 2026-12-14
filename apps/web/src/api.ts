@@ -333,9 +333,21 @@ export function resetPassword(token: string, password: string) {
   }, { recoverCsrf: false, publicAuth: true });
 }
 
-export function issueVipCode(type: import("@wwpdw/shared").VipType, durationDays: number) {
-  return request<{ code: string; type: import("@wwpdw/shared").VipType; durationDays: number }>(apiUrl("/api/admin/vip-codes"), {
-    method: "POST", body: JSON.stringify({ type, durationDays })
+export function getVipDashboard() {
+  return request<import("@wwpdw/shared").VipDashboard>(apiUrl("/api/admin/vip"));
+}
+
+export function manageVip(command: import("@wwpdw/shared").VipCommand) {
+  return request<{ ok: true }>(apiUrl("/api/admin/vip"), { method: "POST", body: JSON.stringify(command) });
+}
+
+export function getVipHistory(id?: string) {
+  return request<import("@wwpdw/shared").VipChange[]>(apiUrl("/api/member/vip-history" + (id ? "?id=" + encodeURIComponent(id) : "")));
+}
+
+export function issueVipCode(types: import("@wwpdw/shared").VipType[], durationDays: number, count: number) {
+  return request<{ code: string; codes: string[]; types: import("@wwpdw/shared").VipType[]; durationDays: number }>(apiUrl("/api/admin/vip-codes"), {
+    method: "POST", body: JSON.stringify({ types, durationDays, count })
   });
 }
 

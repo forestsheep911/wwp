@@ -1,7 +1,7 @@
-import { VipCodeIssuer } from "./VipMembership";
+import { VipAdmin } from "./VipAdmin";
 import { commitNavigation, useLocationRoute } from "../navigation";
 import { routeFromLocation, sameRoute } from "../routing";
-import { useState, type FormEvent } from "react";
+import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import {
   Activity,
   Bell,
@@ -164,8 +164,25 @@ export function AdminPanel({
   onRevoke
 }: AdminPanelProps) {
   const route = useLocationRoute();
-  const activeAdminTab = ["cached", "jobs", "passes", "invites", "requests", "notices", "security", "oss-poc"].includes(route.section ?? "") ? route.section! : "cached";
+  const activeAdminTab = ["cached", "jobs", "passes", "vip", "invites", "requests", "notices", "security", "oss-poc"].includes(route.section ?? "") ? route.section! : "cached";
   const setActiveAdminTab = (section: string) => commitNavigation({ ...route, section }, "push");
+
+  const tabList = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const list = tabList.current;
+    const current = list?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!list || !current) return;
+    const reveal = () => {
+      const left = current.getBoundingClientRect().left - list.getBoundingClientRect().left;
+      if (left < 0 || left + current.offsetWidth > list.clientWidth) {
+        list.scrollLeft += left - (list.clientWidth - current.offsetWidth) / 2;
+      }
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [activeAdminTab, adminUnlocked]);
 
   if (!adminUnlocked) {
     return (
@@ -190,8 +207,8 @@ export function AdminPanel({
         </div>
       ) : null}
 
-      <Tabs value={activeAdminTab} onValueChange={setActiveAdminTab}>
-        <TabsList className="max-w-[calc(100vw-1.5rem)] sm:flex sm:w-full sm:max-w-full">
+      <Tabs className="min-w-0" value={activeAdminTab} onValueChange={setActiveAdminTab}>
+        <TabsList ref={tabList} className="sm:flex sm:w-full sm:flex-wrap sm:gap-y-1 sm:[&>button]:px-2 sm:[&>button]:gap-1.5">
           <TabsTrigger value="cached">
             <Database className="h-4 w-4" />
             {copy.admin.tabs.cached}
@@ -204,6 +221,7 @@ export function AdminPanel({
               {cacheJobs.length}
             </Badge>
           </TabsTrigger>
+          <TabsTrigger value="vip"><Users className="h-4 w-4" />会员管理</TabsTrigger>
           <TabsTrigger value="passes">
             <Users className="h-4 w-4" />
             {copy.admin.tabs.passes}
@@ -260,6 +278,7 @@ export function AdminPanel({
           />
         </TabsContent>
 
+        <TabsContent value="vip"><VipAdmin /></TabsContent>
         <TabsContent value="passes">
           <AdminMembersPanel
             adminLoading={adminLoading}
@@ -963,8 +982,8 @@ function AdminInvitesPanel({
   const usedCount = memberInvitations.filter((invitation) => invitation.status === "used").length;
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[380px_minmax(0,1fr)]">
-      <VipCodeIssuer />
+    <div className="grid min-w-0 gap-4">
+      <VipAdmin codesOnly />
 
       <Card className="rounded-xl sm:rounded-lg">
         <CardHeader className="flex flex-col items-start justify-between gap-4 sm:flex-row">

@@ -37,6 +37,40 @@ test("email members browse, redeem independently scoped VIPs, and recover access
     import { createHash } from 'node:crypto';
     import { writeFile } from 'node:fs/promises';
     import { createAccessStore } from './apps/api/src/access-store.ts';
+    const { Membership } = await import('./apps/api/src/membership.ts');
+    const store = createAccessStore();
+    let now = Date.now();
+    const day = 86400000;
+    const service = new Membership(store, () => now);
+    const expiry = new Date(now + day).toISOString();
+    await store.createEmailMember('legacy', 'Legacy', 'email:legacy', {
+      vipExpiresAt: { bl: expiry }, vipTypes: ['cinema']
+    });
+    assert.deepEqual((await service.identity('legacy')).vipTypes, ['cinema', 'short-drama', 'bl']);
+    const extension = await service.issue(['bl', 'cinema'], 2);
+    assert.ok(await service.redeem('legacy', extension.code));
+    now += day;
+    const renewed = await service.identity('legacy');
+    assert.deepEqual(renewed.vipTypes, ['cinema', 'bl']);
+    assert.equal(renewed.vipExpiresAt.cinema, undefined);
+    now += 2 * day;
+    assert.deepEqual((await service.identity('legacy')).vipTypes, ['cinema']);
+    const reminderGrant = await service.issue("cinema", 8);
+    await store.createEmailMember("reminder", "Test", "email:reminder", {});
+    assert.ok(await service.redeem("reminder", reminderGrant.code));
+    const reminders = async () => service.reminders(await service.identity("reminder"));
+    assert.equal((await reminders()).length, 0);
+    for (const [advance, remaining] of [[1,7], [4,3], [2,1]]) {
+      now += advance * day;
+      const notices = await reminders();
+      assert.equal(notices.length, 1);
+      assert.ok(notices[0].title.includes(String(remaining) + " 天"));
+      assert.equal(notices[0].readAt, undefined);
+      await service.reminders(await service.identity("reminder"), notices[0].id);
+      assert.ok((await reminders())[0].readAt);
+    }
+    now += day;
+    assert.equal((await reminders()).length, 0);
     const legacyCodeHash = createHash('sha256').update('${legacyCinemaCode}').digest('hex');
     assert.ok(await createAccessStore().writeMembership([{
       key: 'vip:' + legacyCodeHash,
@@ -151,6 +185,97 @@ test("email members browse, redeem independently scoped VIPs, and recover access
     assert.equal((await request("/oss-playback/prepared/signed-url", undefined, viewer)).status, 403);
     assert.equal((await request("/media/fixture-film.mp4", undefined, viewer)).status, 403);
     assert.equal((await request("/assets/fixture-video", undefined, viewer)).status, 403);
+
+    for (const types of [[], ["music"], ["comics"], ["bl", "bl"], ["adult", "unknown"], "bl"]) {
+      assert.equal((await request("/admin/vip-codes", { types, durationDays: 30 }, admin)).status, 400);
+    }
+    const special = await sessionFrom(await request("/auth/email-register", { ...credentials, email: "special@example.test" }), 201);
+    async function grant(types: string[], durationDays: number) {
+      const issued = await request("/admin/vip-codes", { types, durationDays }, admin);
+      assert.equal(issued.status, 201);
+      const { code } = await issued.json();
+      const redeemed = await request("/member/redeem-vip", { code }, special);
+      assert.equal(redeemed.status, 200);
+      return (await redeemed.json()).member;
+    }
+    const single = await grant(["bl"], 30);
+    assert.deepEqual(single.vipTypes, ["bl"]);
+    assert.equal((await request("/direct-download", { assetKey: film.assetKey, result: film }, special)).status, 403);
+    assert.equal((await request("/playback/fixture-adult-video", {}, special)).status, 403);
+    const mark = (assetKey: string, revision = "0") => request("/member/collection/mark",
+      { assetKey, revision, mark: "wantToWatch", active: true }, special);
+    assert.equal((await mark("fixture-adult")).status, 400);
+    const savedBl = await mark("fixture-bl");
+    assert.equal(savedBl.status, 200);
+    assert.deepEqual((await savedBl.json()).entries.map((item: { assetKey: string }) => item.assetKey), ["fixture-bl"]);
+    const combo = await grant(["cinema", "bl"], 10);
+    assert.deepEqual(combo.vipTypes, ["cinema", "bl"]);
+    assert.equal(Date.parse(combo.vipExpiresAt.bl) - Date.parse(single.vipExpiresAt.bl), 10 * 86_400_000);
+    assert.ok(Date.parse(combo.vipExpiresAt.cinema) < Date.parse(combo.vipExpiresAt.bl));
+    assert.equal((await request("/direct-download", { assetKey: film.assetKey, result: film }, special)).status, 200);
+
+    const dashboard = async () => {
+      const response = await request("/admin/vip", undefined, admin);
+      assert.equal(response.status, 200);
+      const data = await response.json() as import("@wwpdw/shared").VipDashboard;
+      assert.doesNotMatch(JSON.stringify(data), /passwordHash|passwordVersion|resetToken/);
+      return data;
+    };
+    const manage = (body: object) => request("/admin/vip", body, admin);
+    assert.equal((await request("/admin/vip", undefined, viewer)).status, 403);
+    assert.equal((await request("/admin/vip", { action: "cancel" }, viewer)).status, 403);
+    const subject = async () => (await dashboard()).users.find(u => u.email === "special@example.test")!;
+    const target = await subject();
+    assert.equal(target.name, "Viewer");
+    const grantShort = { id: target.id, type: "short-drama", action: "extend", durationDays: 3, revision: target.revision };
+    assert.equal((await manage(grantShort)).status, 200);
+    assert.equal((await manage(grantShort)).status, 409);
+    const inbox = async () => (await (await request("/member/notices", undefined, special)).json()).notices;
+    const reminder = (await inbox())[0];
+    assert.match(reminder.title, /3 天/);
+    assert.equal((await request("/member/notices/" + reminder.id + "/read", {}, viewer)).status, 404);
+    assert.equal((await request("/member/notices/" + reminder.id + "/read", {}, special)).status, 200);
+    assert.ok((await inbox())[0].readAt);
+    assert.equal((await manage({ ...grantShort, revision: (await subject()).revision, action: "permanent" })).status, 200);
+    assert.equal((await subject()).grants["short-drama"], "permanent");
+    assert.equal((await inbox()).length, 0);
+    assert.equal((await manage({ ...grantShort, revision: (await subject()).revision, action: "cancel" })).status, 200);
+    assert.equal((await subject()).grants["short-drama"], undefined);
+    const historyPath = "/member/vip-history?id=" + target.id;
+    const history = await (await request(historyPath, undefined, admin)).json();
+    assert.equal(history.length, 5);
+    assert.deepEqual(await (await request("/member/vip-history", undefined, special)).json(), history);
+    assert.deepEqual(await (await request(historyPath, undefined, viewer)).json(), []);
+    const preset = { name: "组合", types: ["cinema", "bl"], durationDays: 90 };
+    assert.equal((await manage({ action: "save", preset })).status, 200);
+    assert.deepEqual((await dashboard()).presets, [preset]);
+    assert.equal((await manage({ action: "remove", name: preset.name })).status, 200);
+    assert.deepEqual((await dashboard()).presets, []);
+    assert.equal((await request("/admin/vip-codes", { ...preset, count: 51 }, admin)).status, 400);
+    const batch = await (await request("/admin/vip-codes", { ...preset, count: 3 }, admin)).json();
+    assert.equal(new Set(batch.codes).size, 3);
+    const list = await dashboard();
+    assert.ok(!JSON.stringify(list).includes(batch.code));
+    const offer = list.offers.find(item => item.hint === batch.code.slice(-8))!;
+    assert.equal((await manage({ action: "revoke", id: offer.id })).status, 200);
+    assert.equal((await request("/member/redeem-vip", { code: batch.code }, special)).status, 400);
+    assert.equal((await request("/member/redeem-vip", { code: batch.codes[1] }, special)).status, 200);
+    const used = (await dashboard()).offers.find(item => item.hint === batch.codes[1].slice(-8))!;
+    assert.equal(used.redeemedBy, target.id);
+    assert.ok(used.redeemedAt);
+    assert.equal((await manage({ action: "revoke", id: used.id })).status, 409);
+
+    assert.equal((await manage({ action: "cancel", id: target.id, type: "bl", revision: (await subject()).revision })).status, 200);
+    for (const route of ["/member/collection", "/public-routes", "/search?q=Membership&section=extras", "/library-assets/fixture-bl"]) {
+      const response = await request(route, undefined, special);
+      assert.ok([200, 403, 404].includes(response.status), route);
+      assert.doesNotMatch(await response.text(), /fixture-bl|Membership fixture BL/i, route);
+    }
+    assert.equal((await request("/direct-download", { assetKey: "fixture-bl-video" }, special)).status, 403);
+    assert.equal((await request("/playback/fixture-bl-video", {}, special)).status, 403);
+    await grant(["bl"], 7);
+    const restored = await request("/member/collection", undefined, special);
+    assert.equal((await restored.json()).entries[0].assetKey, "fixture-bl");
 
     const cinema = legacyCinemaCode;
     const normalRedeem = await request("/member/redeem-vip", { code: cinema }, viewer);

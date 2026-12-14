@@ -731,3 +731,23 @@ video {
     transform: translateX(320%);
   }
 }
+
+:root[data-theme="light"] [data-vip-panel] :is(input:not([type="checkbox"]), textarea, select) {
+  background-color: white;
+  border-color: #9cacc0;
+  color: #162033;
+  box-shadow: none;
+}
+
+:root[data-theme="light"] [data-vip-panel] input::placeholder {
+  color: #627086;
+}
+
+:root[data-theme="light"] [data-vip-panel] button.bg-slate-800\/45 {
+  background-color: #e1e9ef;
+  color: #24354a;
+}
+
+:root[data-theme="light"] [data-vip-panel] button.bg-slate-800\/45:hover {
+  background-color: #cedce7;
+}

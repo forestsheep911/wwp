@@ -976,6 +976,7 @@ export interface ListMemberNoticesInput {
 
 export interface AccessStore {
   createEmailMember(id: string, name: string, emailIndexKey: string, account: unknown): Promise<boolean>;
+  listMembership<T>(prefix: string): Promise<Map<string, MembershipRecord<T>>>;
   readMembership<T>(key: string): Promise<MembershipRecord<T> | undefined>;
   writeMembership(records: MembershipWrite[]): Promise<boolean>;
   readonly backend: AccessBackend;
@@ -1029,6 +1030,11 @@ class LocalAccessStore implements AccessStore {
       state.codes[id] = { ...storedMemberCode({ name, rawCode: "" }), id, codeHash: "", codePreview: "邮箱账号", emailIndexKey };
       return true;
     });
+  }
+
+  async listMembership<T>(prefix: string) {
+    const rows = Object.entries((await this.readState()).membership ?? {});
+    return new Map(rows.filter(([key]) => key.startsWith(prefix)) as [string, MembershipRecord<T>][]);
   }
 
   async readMembership<T>(key: string) {
@@ -1621,6 +1627,18 @@ class AzureAccessStore implements AccessStore {
     return this.submitMembership(records, [["create", {
       partitionKey: "member", rowKey: id, status: statusFor(member), payload: serialize(member)
     }]]);
+  }
+
+  async listMembership<T>(prefix: string) {
+    await this.ensureReady();
+    const rows = new Map<string, MembershipRecord<T>>();
+    // Internal key prefixes end with ':' so ';' is the exclusive upper bound.
+    if (!/^[a-z0-9-]+(:[a-z0-9-]+)*:$/.test(prefix)) throw new Error("Invalid membership prefix");
+    const filter = `PartitionKey eq 'member' and RowKey ge '~${prefix}' and RowKey lt '~${prefix.slice(0, -1)};'`;
+    for await (const entity of this.table.listEntities<PayloadEntity>({ queryOptions: { filter } })) {
+      rows.set(entity.rowKey!.slice(1), { value: deserialize<T>(entity), version: entity.etag });
+    }
+    return rows;
   }
 
   async readMembership<T>(key: string) {

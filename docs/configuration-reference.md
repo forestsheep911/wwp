@@ -5,13 +5,27 @@ create a dotenv file from it. Current effective values live in App Configuration
 these historical defaults are descriptive and may differ from the cloud values.
 See [cloud configuration](cloud-configuration.md) for labels, priorities and commands.
 
-Email registrations start with browse access. In the admin panel, use
-**兑换码与重置** to issue a single-use code with a VIP type and membership
-duration in days. A code can be redeemed within 30 days. Membership starts at
-redemption, or extends the current expiration when the same type is still active.
-Any VIP type includes standard film and series access. Short drama, BL, and
-adult grants are cumulative and map to the catalog's existing access groups.
-Existing passcode accounts continue to use their assigned permissions.
+Email registrations start with browse access. Use **会员管理** in the admin
+panel to search by email or nickname, inspect grant history, and extend, make
+permanent or cancel one entitlement at a time. Totals count email accounts.
+A member with several grants counts once in the active total and once per
+applicable category. The seven-day count includes anyone with at least one
+active entitlement expiring in that window.
+
+**兑换码与重置** issues 1–50 single-use codes per batch. Save the codes at
+issuance. The server stores a hash and an eight-character hint. Unused codes
+remain valid until revoked. Named presets store both the selected rights and
+the duration on the server. Editing account grants does not invalidate unused
+codes. Each selected entitlement starts at redemption or extends its existing
+expiry, skipping permanent grants. A code remains unused if all its grants
+are already permanent.
+
+Films and series share one right. Ordinary shorts, BL and adult catalogs are
+independent. Music and comics are reserved. Existing accounts and previously
+issued codes retain their original coverage. Passcode accounts keep their
+assigned scopes. History starts when this version is installed. Earlier
+redemptions may lack timestamps. The member inbox shows the current 7-, 3-
+or 1-day reminder when fetched. Renewing or cancelling replaces or clears it.
 
 ```text
 API_PORT=8787

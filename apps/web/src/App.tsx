@@ -1,11 +1,12 @@
 import { useSessionDraft } from "./cinema/use-session-draft";
-import { websitePeopleAvailable } from "./cinema/public-identities";
+import { websitePeopleAvailable, identityRevision, subscribeToIdentities, resolveIdentity } from "./cinema/public-identities";
 import { commitNavigation, navigatePage, backTo, useLocationRoute, historyEntryKey, restoreScroll, saveScroll } from "./cinema/navigation";
 import { readSession, writeSession, setSessionScope, clearSessionState } from "./cinema/session-state";
 import { getMemberCollection, markMemberCollection } from "./api";
+import { membershipPrompt } from "./cinema/vip-access";
 import { canAccessExtrasSection, expandWorkEpisodes, type CollectionResponse } from "@wwpdw/shared";
 import { DoubanImportPanel } from "./cinema/components/DoubanImportPanel";
-import { lazy, Suspense, type FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useSyncExternalStore, type FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   AccessRole,
   AdminCacheJobEntry,
@@ -268,6 +269,7 @@ function CinemaApp() {
     new URLSearchParams(window.location.hash.slice(1)).get("passwordReset") ?? undefined
   );
   const [vipOpen, setVipOpen] = useState(false);
+  const [vipPrompt, setVipPrompt] = useState("");
   const [authHandoffVersion, setAuthHandoffVersion] = useState(0);
   const [role, setRole] = useState<AccessRole | undefined>();
   const [member, setMember] = useState<AuthCheckResponse["member"]>();
@@ -388,14 +390,24 @@ function CinemaApp() {
   const [focusedLibraryAssetKey, setFocusedLibraryAssetKey] = useState<string | undefined>();
   const [cacheRequestAssetKeys, setCacheRequestAssetKeys] = useState<string[]>([]);
   const [error, setError] = useState("");
-  const [history, setHistory] = useState<PlaybackHistoryEntry[]>(() => readJsonStorage(historyStorageKey, []));
+  // The old shared history has no owner. Leave it untouched and never attribute it to a login.
+  const historyKey = memberScopedStorageKey(historyStorageKey, member?.id ?? role ?? "guest");
+  const [storedHistory, setStoredHistory] = useState<{ key: string; items: PlaybackHistoryEntry[] }>({ key: "", items: [] });
+  const routesRevision = useSyncExternalStore(subscribeToIdentities, identityRevision);
+  const history = useMemo(() => {
+    if (storedHistory.key !== historyKey) return [];
+    return storedHistory.items.filter(item => role === "admin" || resolveIdentity("video", item.assetKey));
+  }, [historyKey, storedHistory, routesRevision, role]);
   useEffect(() => {
-    function syncHistory(event: StorageEvent) {
-      if (event.key === historyStorageKey) setHistory(readJsonStorage<PlaybackHistoryEntry[]>(historyStorageKey, []));
+    function syncHistory(event?: StorageEvent) {
+      if (!event || event.key === historyKey || event.key === null) {
+        setStoredHistory({ key: historyKey, items: readJsonStorage<PlaybackHistoryEntry[]>(historyKey, []) });
+      }
     }
+    syncHistory();
     window.addEventListener("storage", syncHistory);
     return () => window.removeEventListener("storage", syncHistory);
-  }, []);
+  }, [historyKey]);
   const [favorites, setFavorites] = useState<FavoriteEntry[]>([]);
   const [collectionRevision, setCollectionRevision] = useState("0");
   const [collectionUndoId, setCollectionUndoId] = useState<string>();
@@ -645,7 +657,7 @@ function CinemaApp() {
 
   const canAccessExtras = canAccessExtrasSection(role ? { role, contentScopes: member?.contentScopes } : undefined);
   const canPlay = member?.canPlay !== false;
-  const currentAccountScopeKey = `${role ?? "guest"}:${member?.id ?? ""}:${canPlay}:${(member?.contentScopes ?? []).join(",")}`;
+  const currentAccountScopeKey = `${role ?? "guest"}:${member?.id ?? ""}:${canPlay}:${member?.vipTypes?.join(",") ?? ""}:${(member?.contentScopes ?? []).join(",")}`;
 
   function permittedRoute(route: CinemaRoute): CinemaRoute {
     if (route.tab === "admin" && role && role !== "admin") {
@@ -1424,19 +1436,26 @@ function CinemaApp() {
     };
   }
 
+  function needsMembership(result?: SearchResult) {
+    const prompt = membershipPrompt(member, result);
+    if (!prompt) return false;
+    setVipPrompt(prompt);
+    setVipOpen(true);
+    return true;
+  }
+
   async function enterFreePlayback(
     assetKey: string,
     result?: SearchResult,
     options: { syncHistory?: boolean; title?: string } = {}
   ) {
-    if (!canPlay) {
+    if (needsMembership(result)) {
       if (options.syncHistory === false) {
         closePlayer();
       } else {
         pendingSeekSecondsRef.current = undefined;
         setPlaybackOpening(false);
       }
-      setVipOpen(true);
       return;
     }
     const owner = playbackOwnershipRef.current;
@@ -1477,6 +1496,7 @@ function CinemaApp() {
     result?: SearchResult,
     options: { workKey?: string; startSeconds?: number; title?: string } = {}
   ) {
+    if (needsMembership(result)) return;
     if (canPlay) {
       const playerUrl = routeUrl(routeForCurrentView({
         detailAssetKey: options.workKey,
@@ -1509,6 +1529,7 @@ function CinemaApp() {
   }
 
   async function startDirectDownload(target: SearchResult) {
+    if (needsMembership(target)) return;
     setError("");
     const downloadWindow = window.open("about:blank", "_blank");
     if (downloadWindow) {
@@ -1640,8 +1661,8 @@ function CinemaApp() {
       contentLength: response.media?.contentLength,
       result
     };
-    setHistory((currentHistory) => {
-      const latestHistory = readJsonStorage(historyStorageKey, currentHistory);
+    setStoredHistory(current => {
+      const latestHistory = readJsonStorage(historyKey, current.key === historyKey ? current.items : []);
       const previous = latestHistory.find(item => item.assetKey === response.assetKey);
       const next = [{
         ...entry,
@@ -1649,8 +1670,10 @@ function CinemaApp() {
         contentType: entry.contentType ?? previous?.contentType,
         contentLength: entry.contentLength ?? previous?.contentLength
       }, ...latestHistory.filter((item) => item.assetKey !== response.assetKey)].slice(0, 20);
-      writeJsonStorage(historyStorageKey, next);
-      return next;
+      // Playback obtains a fresh URL by key. Do not persist signed addresses or catalog snapshots.
+      const items = next.map(({ result: _result, ...item }) => item);
+      writeJsonStorage(historyKey, items);
+      return { key: historyKey, items };
     });
   }
 
@@ -1663,6 +1686,7 @@ function CinemaApp() {
       return;
     }
 
+    if (needsMembership(result)) return;
     if (options.target !== "currentTab") {
       const playerUrl = routeUrl(routeForCurrentView({
         detailAssetKey: undefined,
@@ -1888,8 +1912,8 @@ function CinemaApp() {
   }, [playback?.admission?.ticketId, playback?.assetKey, playback?.line]);
 
   function clearHistory() {
-    setHistory([]);
-    writeJsonStorage(historyStorageKey, []);
+    setStoredHistory({ key: historyKey, items: [] });
+    writeJsonStorage(historyKey, []);
     setHistoryAssetStatus({});
   }
 
@@ -2010,9 +2034,9 @@ function CinemaApp() {
       seed = String(Math.floor(Math.random() * 0x7fffffff));
       commitNavigation({ ...routeFromLocation(), params: { ...routeFromLocation().params, seed } }, "replace");
     }
-    const cacheKey = `${browseViewCacheKey(requestChannel, requestView)}:${seed ?? ""}`;
+    const cacheKey = `${currentAccountScopeKey}:${browseViewCacheKey(requestChannel, requestView)}:${seed ?? ""}`;
     const persistentCacheKey = browseCacheKey(
-      role === "member" && member?.id ? `member:${member.id}` : role ?? "guest",
+      currentAccountScopeKey,
       requestChannel,
       requestView
     );
@@ -3083,6 +3107,11 @@ function CinemaApp() {
     setPersonWorks([]);
     setPersonWorksLoading(false);
     setPersonWorksError("");
+    extrasRequestRef.current += 1;
+    setExtrasLoading(false);
+    setExtrasLoadingMore(false);
+    setExtrasLoadedForAccount(undefined);
+    setExtrasResults([]);
     setSearchPreviewLoading(false);
     setSearchPreviewResults([]);
     setSearchPreviewPeople([]);
@@ -3132,6 +3161,7 @@ function CinemaApp() {
     setMember(undefined);
     setProfileOpen(false);
     setVipOpen(false);
+    setVipPrompt("");
     setProfileError("");
     setCreditUsageOpen(false);
     setCreditUsageError("");
@@ -3222,7 +3252,7 @@ function CinemaApp() {
   }, [unlocked, searchSessionReady]);
 
   useEffect(() => {
-    if (!unlocked || searchSessionReady !== (member?.id ?? role ?? "guest") || (!searchOpen && locationRoute.page !== "search") || !submittedSearch) {
+    if (!unlocked || searchSessionReady !== currentAccountScopeKey || (!searchOpen && locationRoute.page !== "search") || !submittedSearch) {
       searchPreviewRequestRef.current += 1;
       setSearchDialogError("");
       setSearchPreviewLoading(false);
@@ -3594,6 +3624,21 @@ function CinemaApp() {
   }, [unlocked, role, member?.id, ownMovieRequestsLoaded]);
 
   useEffect(() => {
+    if (!vipOpen || !member?.emailAccount) return;
+    let current = true;
+    const snapshot = member;
+    void checkAccess().then(auth => {
+      if (!current || auth.member?.id !== snapshot.id) return;
+      if (snapshot.vipTypes?.join() !== auth.member.vipTypes?.join()) {
+        completeAuth(auth);
+      } else {
+        setMember(previous => previous === snapshot ? auth.member : previous);
+      }
+    }).catch(e => { if (current) handleRequestError(e, "会员状态刷新失败。"); });
+    return () => { current = false; };
+  }, [vipOpen, member?.id, authHandoffVersion]);
+
+  useEffect(() => {
     if (unlocked && role === "member" && !ownNoticesLoaded) {
       void refreshOwnNotices(false);
     }
@@ -3708,17 +3753,17 @@ function CinemaApp() {
     if (!unlocked) return;
     const scope = member?.id ?? role ?? "guest";
     setSessionScope(scope);
-    const saved = readSession<{ draft: string; submitted?: { query: string }; results: ResultWithCache[]; people?: PublicPersonSummary[]; scope: string; includeExtras?: boolean; savedAt: number }>("search", { draft: "", results: [], scope: "all", savedAt: 0 });
+    const saved = readSession<{ draft: string; submitted?: { query: string }; results: ResultWithCache[]; people?: PublicPersonSummary[]; scope: string; includeExtras?: boolean; savedAt: number }>(`search:${currentAccountScopeKey}`, { draft: "", results: [], scope: "all", savedAt: 0 });
     setSearchDraft(saved.draft); setSubmittedSearch(saved.submitted); setSearchPreviewResults(saved.results); setSearchPreviewPeople(saved.people ?? []);
     const includeExtras = canAccessExtras && (saved.scope === "extras" || Boolean(saved.includeExtras));
     setSearchIncludeExtras(includeExtras);
     setSearchScope(saved.scope === "ready" || (saved.scope === "extras" && !includeExtras) ? "all" : saved.scope);
     setSearchSavedAt(includeExtras === saved.includeExtras ? saved.savedAt : 0);
-    setSearchSessionReady(scope);
-  }, [unlocked, member?.id, role]);
+    setSearchSessionReady(currentAccountScopeKey);
+  }, [unlocked, currentAccountScopeKey]);
   useEffect(() => {
-    if (!unlocked || searchSessionReady !== (member?.id ?? role ?? "guest")) return;
-    writeSession("search", { draft: searchDraft, submitted: submittedSearch, results: searchPreviewResults, people: searchPreviewPeople, scope: searchScope, includeExtras: searchIncludeExtras, savedAt: searchSavedAt }, { draft: searchDraft, submitted: submittedSearch, results: [], people: [], scope: searchScope, includeExtras: searchIncludeExtras, savedAt: 0 });
+    if (!unlocked || searchSessionReady !== currentAccountScopeKey) return;
+    writeSession(`search:${currentAccountScopeKey}`, { draft: searchDraft, submitted: submittedSearch, results: searchPreviewResults, people: searchPreviewPeople, scope: searchScope, includeExtras: searchIncludeExtras, savedAt: searchSavedAt }, { draft: searchDraft, submitted: submittedSearch, results: [], people: [], scope: searchScope, includeExtras: searchIncludeExtras, savedAt: 0 });
   }, [unlocked, searchSessionReady, searchDraft, submittedSearch, searchPreviewResults, searchPreviewPeople, searchScope, searchIncludeExtras, searchSavedAt, member?.id, role]);
   useEffect(() => {
     if (!unlocked || !searchSessionReady || locationRoute.page !== "search") return;
@@ -3985,13 +4030,15 @@ function CinemaApp() {
       {serviceWakePreviewButton}
       {member?.emailAccount && (
         <VipMembershipDialog
-          key={member.id}
+          key={`vip-${member.id}`}
           member={member}
           open={vipOpen}
-          onOpenChange={setVipOpen}
+          prompt={vipPrompt}
+          onOpenChange={open => { setVipOpen(open); if (!open) setVipPrompt(""); }}
           onRedeemed={(auth) => {
+            setVipPrompt("");
             completeAuth(auth);
-            showToast({ title: "VIP 观看权限已更新。" });
+            void refreshOwnNotices();
           }}
         />
       )}
@@ -4067,7 +4114,7 @@ function CinemaApp() {
       />
       <CinemaLayout
         onOpenVip={member?.emailAccount ? () => setVipOpen(true) : undefined}
-        vipLabel={member?.canPlay === false ? "升级为 VIP" : "VIP 会员"}
+        vipLabel="会员中心"
         activeTab={activeTab}
         accountDetail={accountDetail}
         accountLabel={accountLabel}
@@ -4272,6 +4319,8 @@ function CinemaApp() {
         help={<HelpPanel />}
         profile={(
           <ProfilePage
+            vipActive={Boolean(member?.emailAccount && member.canPlay)}
+            onOpenVip={member?.emailAccount ? () => setVipOpen(true) : undefined}
             accountDetail={accountDetail}
             accountLabel={accountLabel}
             canChangePasscode={role === "member"}

@@ -21,6 +21,8 @@ import type { AppSkin } from "../appearance";
 import { SkinChoices } from "./AppearancePicker";
 
 interface ProfilePageProps {
+  vipActive?: boolean;
+  onOpenVip?: () => void;
   accountLabel: string;
   accountDetail: string;
   canChangePasscode: boolean;
@@ -47,6 +49,8 @@ interface ProfilePageProps {
 }
 
 export function ProfilePage({
+  vipActive,
+  onOpenVip,
   accountLabel,
   accountDetail,
   canChangePasscode,
@@ -82,9 +86,17 @@ export function ProfilePage({
             <h1 id="profile-page-title" className="mt-1 truncate text-2xl font-semibold text-slate-50">
               {accountLabel}
             </h1>
-            <p className="mt-1 text-sm text-slate-400">{accountDetail}</p>
+            {vipActive ? <span className="mt-1 inline-flex rounded-full bg-amber-300/10 px-2 py-0.5 text-xs font-semibold text-amber-200">VIP 会员</span>
+              : <p className="mt-1 text-sm text-slate-400">{accountDetail}</p>}
           </div>
         </div>
+        {onOpenVip && (
+          <button type="button" onClick={onOpenVip} className="relative mt-5 flex min-h-11 w-full items-center gap-2 border-t border-emerald-300/15 pt-3 text-sm">
+            <span className="font-semibold text-emerald-300">会员中心</span>
+            <span className="ml-auto text-xs text-slate-400">查看权益与兑换</span>
+            <ChevronRight className="size-4" />
+          </button>
+        )}
       </div>
 
       <ProfileSection title="我的片库">

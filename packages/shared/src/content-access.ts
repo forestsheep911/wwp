@@ -2,9 +2,14 @@ export type CatalogSection = "library" | "extras";
 
 export const EXTRAS_ACCESS_SCOPE = "extras";
 
+export const VIP_BITS = {
+  cinema: 1, "short-drama": 2, bl: 4, adult: 8,
+  music: 16, comics: 32 // Reserved. Only VIP_TYPES can be issued.
+} as const;
+
 export const VIP_TYPES = [
   { id: "cinema", label: "电影和剧集 VIP", scopes: [] },
-  { id: "short-drama", label: "短剧 VIP", scopes: ["extras"] },
+  { id: "short-drama", label: "普通短剧 VIP", scopes: ["extras"] },
   { id: "bl", label: "BL 短剧 VIP", scopes: ["extras", "bl"] },
   { id: "adult", label: "成人向 VIP", scopes: ["extras", "adult"] }
 ] as const;
@@ -100,6 +105,7 @@ export interface AccessControlledMetadata {
 export interface AccessControlledIdentity {
   role?: "admin" | "member";
   contentScopes?: readonly string[];
+  vipTypes?: readonly VipType[];
 }
 
 export function isExtrasResult(
@@ -134,6 +140,12 @@ export function canAccessResult(
   if (!result || !identity) return false;
   if (identity.role === "admin") return true;
   const required = requiredAccessScopesForResult(result);
+  // Free accounts can browse the public library with media stripped by the API.
+  // Active email accounts receive playable results only. Passcodes retain scope rules.
+  if (identity.vipTypes?.length && !required.includes("bl") && !required.includes("adult")) {
+    const type = isExtrasResult(result) ? "short-drama" : "cinema";
+    if (!identity.vipTypes.includes(type)) return false;
+  }
   if (required.length === 0) return true;
   const granted = new Set(normalizeAccessScopes(identity.contentScopes));
   return required.every((scope) => granted.has(scope));

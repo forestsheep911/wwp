@@ -123,7 +123,7 @@ export function routeFromUrl(url: URL): CinemaRoute {
   const start = params.get("t");
   const startSeconds = start?.trim() ? Number(start) : undefined;
   const known = basePath === "/" || isAppTab(pathTab) || basePath === "/search" || work || person || legacyPerson || legacyWork || watch || thread || section;
-  const invalidSection = section && !(section[1] === "profile" ? ["notices", "requests", "usage"] : ["cached", "jobs", "passes", "invites", "requests", "notices", "security", "oss-poc"]).includes(section[2]);
+  const invalidSection = section && !(section[1] === "profile" ? ["notices", "requests", "usage"] : ["cached", "jobs", "passes", "vip", "invites", "requests", "notices", "security", "oss-poc"]).includes(section[2]);
   const page = !known || invalidSection ? "notFound" : videoKey ? "watch" : graph ? "graph" : personKey ? "person" : workKey ? "work" : basePath === "/search" || (basePath === "/" && params.has("q")) ? "search" : thread ? "thread" : "list";
   const browseChannel = isBrowseChannel(params.get("channel")) ? params.get("channel") as BrowseChannel : "recommended";
   if (!peopleEnabled && !videoKey && (tab === "people" || personKey)) {

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { CollectionDocumentStore } from "@wwpdw/cache-store";
 import { CollectionConflict } from "@wwpdw/cache-store";
-import { collectionDoubanId, collectionStatus, parseDoubanImport } from "@wwpdw/shared";
+import { canAccessResult, type AccessControlledIdentity, collectionDoubanId, collectionStatus, parseDoubanImport } from "@wwpdw/shared";
 import type { CollectionPreview, CollectionPreviewRow, CollectionResponse, DoubanRecord, ImportStrategy, MemberCollectionEntry as Entry, SearchResult } from "@wwpdw/shared";
 import { publicLibraryResults } from "./public-library.js";
 
@@ -100,7 +100,28 @@ export function buildCollectionPlan(records: DoubanRecord[], current: Entry[], c
 }
 
 export class MemberCollectionService {
-  constructor(private readonly store: CollectionDocumentStore, private readonly catalog: () => Promise<SearchResult[]>, private readonly hydrate: (result: SearchResult) => Promise<SearchResult> = async result => result) {}
+  constructor(private readonly store: CollectionDocumentStore, private readonly catalog: () => Promise<SearchResult[]>, private readonly hydrate: (result: SearchResult) => Promise<SearchResult> = async result => result,
+    private readonly viewer?: AccessControlledIdentity) {}
+
+  forViewer(viewer: AccessControlledIdentity) {
+    return new MemberCollectionService(this.store, this.catalog, this.hydrate, viewer);
+  }
+
+  private async visibleCatalog() {
+    const all = await this.catalog();
+    const denied = new Set<string>();
+    const allows = (item: SearchResult) => !this.viewer || this.viewer.role === "admin" ||
+      (!item.metadata?.hideFromWebsite && canAccessResult(item, this.viewer));
+    const catalog = all.filter(item => {
+      if (allows(item)) return true;
+      denied.add(item.assetKey);
+      for (const variant of item.variants ?? []) denied.add(variant.assetKey);
+      return false;
+    });
+    const visible = (entry: Entry) => !denied.has(entry.assetKey) && allows(entry.result);
+    return { catalog, visible, denied };
+  }
+
   private key(owner: string) { return `collection:${owner}`; }
   private async document(owner: string) {
     const stored = await this.store.read<Document>(this.key(owner));
@@ -108,9 +129,11 @@ export class MemberCollectionService {
   }
   async get(owner: string): Promise<CollectionResponse> {
     const { value } = await this.document(owner);
-    const index = catalogMap(await this.catalog());
+    const { catalog, visible } = await this.visibleCatalog();
+    const index = catalogMap(catalog);
     const entries: Entry[] = [];
     for (const saved of value.entries) {
+      if (!visible(saved)) continue;
       const entry = bind(saved, index);
       entries.push({ ...entry, result: await this.hydrate(entry.result) });
     }
@@ -120,13 +143,15 @@ export class MemberCollectionService {
     if (!["replace", "douban", "site"].includes(strategy)) throw new Error("请选择有效的导入策略。");
     const records = parseDoubanImport(data);
     const { value } = await this.document(owner);
-    const catalog = await this.catalog();
-    const plan = buildCollectionPlan(records, value.entries, catalog, strategy);
+    const { catalog, visible } = await this.visibleCatalog();
+    const plan = buildCollectionPlan(records, value.entries.filter(visible), catalog, strategy);
+    // Hidden marks must survive a replace import without appearing in its preview.
+    const hidden = value.entries.filter(entry => !visible(entry));
     const preview: CollectionPreview = { id: randomUUID(), strategy, expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(), rows: plan.rows, duplicates: plan.duplicates, total: plan.entries.length, catalogCount: catalog.length, dateFiltered: Boolean((data as { dateFilter?: unknown }).dateFilter) };
     // One expiring preview per account avoids accumulating uploaded private files.
     const key = `preview:${owner}`;
     const prior = await this.store.read<Pending>(key);
-    await this.store.write(key, { preview, baseRevision: value.revision, entries: plan.entries } satisfies Pending, prior?.etag);
+    await this.store.write(key, { preview, baseRevision: value.revision, entries: [...plan.entries, ...hidden] } satisfies Pending, prior?.etag);
     return preview;
   }
   async commit(owner: string, id: string, confirmReplace: boolean) {
@@ -150,10 +175,11 @@ export class MemberCollectionService {
     if (!["wantToWatch", "watching", "watched"].includes(mark) || typeof active !== "boolean") throw new Error("观看状态无效。");
     const current = await this.document(owner);
     if (revision !== current.value.revision) throw new CollectionConflict("片单已变化，请刷新后重试。");
-    const catalog = await this.catalog();
+    const { catalog, visible, denied } = await this.visibleCatalog();
+    if (denied.has(assetKey)) throw new Error("未找到影片。");
     const result = catalog.find(item => item.assetKey === assetKey);
     const id = result && collectionDoubanId(result);
-    const previous = current.value.entries.find(entry => entry.assetKey === assetKey || (id && entryId(entry) === id));
+    const previous = current.value.entries.find(entry => visible(entry) && (entry.assetKey === assetKey || (id && entryId(entry) === id)));
     if (!previous && !result) throw new Error("未找到影片。");
     const target = result ?? previous!.result;
     const kind = target.metadata?.work?.kind ?? target.metadata?.kind;
