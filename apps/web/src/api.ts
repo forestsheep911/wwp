@@ -345,9 +345,9 @@ export function getVipHistory(id?: string) {
   return request<import("@wwpdw/shared").VipChange[]>(apiUrl("/api/member/vip-history" + (id ? "?id=" + encodeURIComponent(id) : "")));
 }
 
-export function issueVipCode(types: import("@wwpdw/shared").VipType[], durationDays: number, count: number) {
-  return request<{ code: string; codes: string[]; types: import("@wwpdw/shared").VipType[]; durationDays: number }>(apiUrl("/api/admin/vip-codes"), {
-    method: "POST", body: JSON.stringify({ types, durationDays, count })
+export function issueVipCode(order: { types: import("@wwpdw/shared").VipType[]; durationDays: number; count: number } | { requestCode: string }) {
+  return request<{ daysByType?: import("@wwpdw/shared").VipDays; code: string; codes: string[]; types: import("@wwpdw/shared").VipType[]; durationDays: number }>(apiUrl("/api/admin/vip-codes"), {
+    method: "POST", body: JSON.stringify(order)
   });
 }
 

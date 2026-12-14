@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "no
 import { promisify } from "node:util";
 import { EmailClient } from "@azure/communication-email";
 import { DefaultAzureCredential } from "@azure/identity";
-import type { VipCommand, VipPreset, VipDashboard, VipChange, MemberNoticeEntry } from "@wwpdw/shared";
+import type { VipDays, VipCommand, VipPreset, VipDashboard, VipChange, MemberNoticeEntry } from "@wwpdw/shared";
 import { VIP_MAX_DURATION_DAYS, normalizeAccessScopes, VIP_BITS, VIP_TYPES, type VipExpirations, type VipType } from "@wwpdw/shared";
 import { membershipAccountKey, type AccessIdentity, type AccessStore } from "./access-store.js";
 
@@ -49,6 +49,7 @@ interface VipCode {
   type?: StoredType;
   mask?: number;
   durationDays?: number;
+  daysByType?: VipDays;
   redeemedBy?: string;
   issuedAt?: string;
   redeemedAt?: string;
@@ -202,7 +203,7 @@ export class Membership {
     const codes = await this.store.listMembership<VipCode>("vip:");
     const offers = [...codes].map(([key, { value }]) => ({
       id: key.slice(4), hint: value.hint ?? key.slice(-8), types: offerTypes(value),
-      durationDays: value.durationDays, issuedAt: value.issuedAt, redeemedAt: value.redeemedAt,
+      durationDays: value.durationDays, daysByType: value.daysByType, issuedAt: value.issuedAt, redeemedAt: value.redeemedAt,
       redeemedBy: value.redeemedBy, revokedAt: value.revokedAt
     })).sort((a, b) => (b.issuedAt ?? "").localeCompare(a.issuedAt ?? ""));
     const presets = await this.store.readMembership<VipPreset[]>("settings:vip");
@@ -271,16 +272,16 @@ export class Membership {
     ]);
   }
 
-  async issue(selection: VipType | VipType[], durationDays: number, count = 1) {
+  async issue(selection: VipType | VipType[], durationDays: number, count = 1, daysByType?: VipDays) {
     const types = Array.isArray(selection) ? selection : [selection];
     const mask = types.reduce((bits, type) => bits | VIP_BITS[type], 0);
     const issuedAt = new Date(this.now()).toISOString();
     const codes = Array.from({ length: count }, () => randomBytes(16).toString("hex").toUpperCase());
     const records = codes.map(code => ({
-      key: `vip:${hash(code)}`, value: { mask, durationDays, issuedAt, hint: code.slice(-8) }
+      key: `vip:${hash(code)}`, value: { mask, durationDays, daysByType, issuedAt, hint: code.slice(-8) }
     }));
     if (!await this.store.writeMembership(records)) throw new Error("VIP codes could not be issued");
-    return { code: codes[0], codes, types, durationDays, type: Array.isArray(selection) ? undefined : selection };
+    return { code: codes[0], codes, types, durationDays, daysByType, type: Array.isArray(selection) ? undefined : selection };
   }
 
   async redeem(id: string, code: string) {
@@ -291,7 +292,7 @@ export class Membership {
       const offer = await this.store.readMembership<VipCode>(codeKey);
       if (!account || !offer) return false;
       if (offer.value.redeemedBy === id) return true;
-      const { durationDays, redeemedBy, revokedAt } = offer.value;
+      const { durationDays, daysByType, redeemedBy, revokedAt } = offer.value;
       if (redeemedBy || revokedAt) return false;
       const types = offerTypes(offer.value);
       const value = independentAccount(account.value);
@@ -301,19 +302,21 @@ export class Membership {
       const dates = { ...value.vipExpiresAt };
       const now = this.now();
       for (const id of pending) {
-        if (durationDays === undefined) {
+        const days = daysByType ? daysByType[id] : durationDays;
+        if (daysByType && !validDays(days)) return false;
+        if (days === undefined) {
           permanent.add(id);
           delete dates[id];
         } else {
           const start = Math.max(now, Date.parse(dates[id] ?? "") || 0);
-          dates[id] = new Date(start + durationDays * dayMs).toISOString();
+          dates[id] = new Date(start + days * dayMs).toISOString();
         }
       }
       value.vipTypes = [...permanent];
       value.vipExpiresAt = dates;
       const redeemedAt = new Date(now).toISOString();
       const updated = await this.store.writeMembership([
-        changeRow(id, { action: "redeem", types: pending, durationDays, at: redeemedAt, codeHint: code.slice(-8) }),
+        changeRow(id, { action: "redeem", types: pending, durationDays, daysByType, at: redeemedAt, codeHint: code.slice(-8) }),
         { key, version: account.version, value },
         { key: codeKey, version: offer.version, value: { ...offer.value, redeemedBy: id, redeemedAt } }
       ]);

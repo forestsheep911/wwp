@@ -80,7 +80,7 @@ import {
 import { createCacheStore, createPersonCatalogStore, createSearchIndexStore, createTspdtBrowseStore, emptyPersonCatalogState, isFreshReady } from "@wwpdw/cache-store";
 import { createAccessStore, type AccessIdentity, type MemberCreditUsageList } from "./access-store.js";
 import { configuredAdministrator, matchesPassword, Membership, normalizedEmail, passwordResetMailer, validPassword } from "./membership.js";
-import { VIP_MAX_DURATION_DAYS, VIP_TYPES } from "@wwpdw/shared";
+import { parseVipRequest, VIP_MAX_DURATION_DAYS, VIP_TYPES } from "@wwpdw/shared";
 import { AiSummaryConfigError, AiSummaryTimeoutError, summarizeMovie } from "./ai-summary.js";
 import { isDirectMediaDownloadUrl } from "./direct-download.js";
 import { stableBrowseTie } from "./browse-order.js";
@@ -5316,7 +5316,19 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
 
     if (request.method === "POST" && pathname === "/api/admin/vip-codes") {
       if (!requireAdmin(identity, response, context)) return;
-      const { type, types, durationDays, count = 1 } = await readBody<{ count?: unknown; type?: unknown; types?: unknown; durationDays?: unknown }>(request);
+      const body = await readBody<{ requestCode?: unknown; count?: unknown; type?: unknown; types?: unknown; durationDays?: unknown }>(request);
+      if (body.requestCode !== undefined) {
+        const quote = parseVipRequest(body.requestCode);
+        if (!quote || Object.keys(body).length !== 1) {
+          sendJson(response, 400, { error: "需求码无效或资费已变更，请重新生成。" });
+          return;
+        }
+        const days = Object.fromEntries(quote.items.map(item => [item.id, item.days]));
+        const issued = await membership.issue(quote.items.map(item => item.id), Math.min(...Object.values(days)), 1, days);
+        sendJson(response, 201, issued, { "Cache-Control": "no-store" });
+        return;
+      }
+      const { type, types, durationDays, count = 1 } = body;
       const plan = VIP_TYPES.find((item) => item.id === type);
       const selected = VIP_TYPES.filter(item => Array.isArray(types) && types.includes(item.id)).map(item => item.id);
       if (types === undefined ? !plan : !Array.isArray(types) || type !== undefined || !selected.length || selected.length !== types.length) {

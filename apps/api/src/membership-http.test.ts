@@ -1,3 +1,4 @@
+import { quoteVip } from "@wwpdw/shared";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -395,6 +396,25 @@ test("email members browse, redeem independently scoped VIPs, and recover access
     const recreated = await sessionFrom(await request("/auth/email-register", credentials), 201);
     assert.notEqual(recreated.auth.member.id, viewer.auth.member.id);
     assert.equal(recreated.auth.member.canPlay, false);
+    const requestCode = quoteVip({ cinema: 16, bl: 5 })!.code;
+    assert.equal((await request("/admin/vip-codes", { requestCode }, recreated)).status, 403);
+    for (const body of [{ requestCode: requestCode + "1" }, { requestCode, types: ["adult"] }, { requestCode, count: 2 }]) {
+      assert.equal((await request("/admin/vip-codes", body, admin)).status, 400);
+    }
+    const order = await request("/admin/vip-codes", { requestCode }, admin);
+    assert.equal(order.status, 201);
+    const issued = await order.json();
+    assert.equal(issued.codes.length, 1);
+    assert.deepEqual(issued.daysByType, { cinema: 485, bl: 150 });
+    const before = Date.now();
+    const result = await request("/member/redeem-vip", { code: issued.code }, recreated);
+    assert.equal(result.status, 200);
+    const member = (await result.json()).member;
+    assert.deepEqual(member.vipTypes, ["cinema", "bl"]);
+    for (const [id, days] of Object.entries({ cinema: 485, bl: 150 })) {
+      const start = Date.parse(member.vipExpiresAt[id]) - days * 86400000;
+      assert.ok(start >= before && start <= Date.now());
+    }
   } finally {
     if (child.exitCode === null && child.signalCode === null) {
       const closed = once(child, "close");

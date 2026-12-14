@@ -95,8 +95,15 @@ try {
   await member.getByRole("dialog").getByText("即将到期", { exact: true }).waitFor();
   const center = member.getByRole("dialog");
   assert.doesNotMatch(await center.innerText(), /成人/);
+  await center.getByLabel("选择普通影视").check();
+  await center.getByLabel("选择BL 短剧").check();
+  await center.getByLabel("普通影视月数", { exact: true }).fill("16");
+  await center.getByLabel("BL 短剧月数", { exact: true }).fill("5");
+  const slip = center.getByRole("region", { name: "开通清单" });
+  await slip.getByText("¥80").waitFor();
+  const requestCode = await slip.locator("code").innerText();
   for (const width of [320, 390, 1200]) {
-    await member.setViewportSize({ width, height: 820 });
+    await member.setViewportSize({ width, height: 1320 });
     assert.ok(await center.evaluate(el => el.scrollWidth <= el.clientWidth));
     for (const [plan, prices] of [["普通影视", [5, 13, 48]], ["BL 短剧", [3, 8, 28]]]) {
       const fees = await center.getByRole("region", { name: plan }).locator("dd").allTextContents();
@@ -108,6 +115,14 @@ try {
   }
   await member.setViewportSize({ width: 360, height: 800 });
   await admin.goto(origin + "/admin/invites");
+  await admin.getByLabel("按需求码发放").fill(requestCode + "9");
+  await admin.getByText(/需求码无效/).waitFor();
+  await admin.getByLabel("按需求码发放").fill(requestCode);
+  await admin.getByText("¥80", { exact: true }).waitFor();
+  await click(admin, "已收款，生成一张兑换码");
+  await admin.locator("#issued-vip-code").waitFor();
+  await admin.getByText(/普通影视 VIP · 485 天、BL 短剧 VIP · 150 天/).first().waitFor();
+  await admin.reload();
   await admin.getByLabel("BL 短剧 VIP").check();
   await admin.getByLabel("套餐名称").fill("双权益");
   await click(admin, "保存套餐");
@@ -130,7 +145,7 @@ try {
   await member.getByRole("dialog").getByText(new RegExp(codes[0].slice(-8))).waitFor();
   await click(admin, "刷新");
   await admin.getByText(/兑换于/).waitFor();
-  await click(admin, "作废");
+  await admin.locator("li").filter({ hasText: codes[1].slice(-8) }).getByRole("button", { name: "作废" }).click();
   await admin.getByText(/作废于/).waitFor();
   await admin.setViewportSize({ width: 360, height: 800 });
   await admin.goto(origin + "/admin/vip");

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { VIP_MAX_DURATION_DAYS, VIP_TYPES, type VipCommand, type VipDashboard, type VipType, type VipUser } from "@wwpdw/shared";
+import { vipDurationText, VIP_MAX_DURATION_DAYS, VIP_TYPES, type VipCommand, type VipDashboard, type VipType, type VipUser } from "@wwpdw/shared";
 import { errorMessage, getVipDashboard, manageVip } from "../../api";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
@@ -117,7 +117,7 @@ function Offers({ data, change }: { data: VipDashboard; change: Change }) {
                 if (confirm(`确认作废 ${o.hint}？此操作不可撤销。`)) void change({ action: "revoke", id: o.id });
               }}>作废</Button>}
             </div>
-            <p>{VIP_TYPES.filter(p => o.types.includes(p.id)).map(p => p.label).join("、")} · {o.durationDays ? o.durationDays + " 天" : "永久"}</p>
+            <p>{vipDurationText(o)}{!o.durationDays && !o.daysByType && " · 永久"}</p>
             <p className="text-xs text-slate-400">生成于 {date(o.issuedAt)}</p>
             {o.redeemedBy && <p className="break-all text-emerald-300">{emails.get(o.redeemedBy) ?? o.redeemedBy} · 兑换于 {date(o.redeemedAt)}</p>}
             {o.revokedAt && <p className="text-slate-400">作废于 {date(o.revokedAt)}</p>}

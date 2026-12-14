@@ -301,3 +301,9 @@ VPN_TRAFFIC_CHECK_LABEL_2=London temporary
 # Baseline, every five minutes during transfer, and final sample by default.
 VPN_TRAFFIC_CHECK_INTERVAL_SECONDS=300
 ```
+
+### VIP 需求码
+
+会员中心按权益独立选择 1 至 120 个整月。每满 12 个月按年卡计费（365 天），余下每 3 个月按季卡计费（90 天），再按月卡计费（30 天）。例如普通影视 16 个月和 BL 短剧 5 个月合计 80 元，分别到账 485 天和 150 天。
+
+Q1 需求码只记录普通影视和 BL 短剧的月数及校验值，相同选择可生成相同需求码。它不绑定用户，不证明已经付款，也不能兑换。管理员粘贴后核对清单，线下确认收款，再生成一张一次性兑换码。每次发放都会生成新码。每项从现有到期日和兑换日中较晚者开始计算。
