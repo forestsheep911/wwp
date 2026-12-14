@@ -304,7 +304,8 @@ function ArtPlayerView({
   return (
     <div
       ref={containerRef}
-      className={portrait ? "mx-auto aspect-[9/16] h-[min(80dvh,760px)] w-full max-w-[440px] bg-black" : "aspect-video w-full bg-black"}
+      className={portrait ? "mx-auto aspect-[9/16] h-[min(80dvh,760px)] w-full max-w-[440px] bg-black" : "mx-auto aspect-video w-full bg-black"}
+      style={portrait ? undefined : { maxWidth: "calc((100dvh - 9rem) * 16 / 9)" }}
     />
   );
 }
@@ -412,9 +413,88 @@ export function Player({
     setRuntimeFailure(undefined);
   }, [playback.assetKey, playback.playbackUrl]);
 
+  const sidebarListRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const list = sidebarListRef.current;
+    const active = list?.querySelector<HTMLElement>('[aria-current="true"]');
+    if (!list || !active) return;
+    const top = active.offsetTop;
+    if (top < list.scrollTop || top + active.offsetHeight > list.scrollTop + list.clientHeight) {
+      list.scrollTop = top - (list.clientHeight - active.offsetHeight) / 2;
+    }
+  }, [currentEpisodeIndex, episodes?.length]);
+
+  function episodeShortLabel(episode: PlayerEpisodeItem, index: number) {
+    return episode.episodeNumber !== undefined
+      ? `第 ${episode.episodeNumber} 集`
+      : episode.label.length <= 12
+        ? episode.label
+        : `第 ${index + 1} 集`;
+  }
+
+  const collapsedEpisodeLimit = 16;
+  const inlineEpisodeStart = episodes && !episodesExpanded && episodes.length > collapsedEpisodeLimit
+    ? Math.min(Math.max(0, currentEpisodeIndex - Math.floor(collapsedEpisodeLimit / 2)), episodes.length - collapsedEpisodeLimit)
+    : 0;
+  const inlineEpisodes = episodes && !episodesExpanded && episodes.length > collapsedEpisodeLimit
+    ? episodes.slice(inlineEpisodeStart, inlineEpisodeStart + collapsedEpisodeLimit)
+    : episodes;
+
+  const episodeControls = episodes && onSelectEpisode ? (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={!previousEpisode}
+        onClick={() => previousEpisode && triggerEpisode(previousEpisode)}
+      >
+        <ChevronLeft className="h-4 w-4" />
+        上一集
+      </Button>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={!nextEpisode}
+        onClick={() => nextEpisode && triggerEpisode(nextEpisode)}
+      >
+        下一集
+        <ChevronRight className="h-4 w-4" />
+      </Button>
+      {onToggleAutoPlayNext ? (
+        <Button
+          type="button"
+          size="sm"
+          variant={autoPlayNext ? "default" : "outline"}
+          aria-pressed={autoPlayNext}
+          onClick={() => onToggleAutoPlayNext(!autoPlayNext)}
+        >
+          <Repeat className="h-4 w-4" />
+          {autoPlayNext ? "自动连播：开" : "自动连播：关"}
+        </Button>
+      ) : null}
+    </div>
+  ) : null;
+
+  const episodeHeading = episodes ? (
+    <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+      <ListVideo className="h-4 w-4 text-emerald-300" />
+      <span>
+        选集{currentEpisodeIndex >= 0 ? ` · 第 ${currentEpisodeIndex + 1} / ${episodes.length} 集` : ` · 共 ${episodes.length} 集`}
+      </span>
+    </div>
+  ) : null;
+
+  function episodeButtonClass(active: boolean) {
+    return active
+      ? "border-emerald-300/60 bg-emerald-300 font-semibold text-slate-950"
+      : "border-slate-800 bg-slate-900/90 text-slate-300 hover:border-slate-600 hover:text-slate-50";
+  }
+
   return (
     <main className="min-h-[100dvh] px-0 py-0 sm:px-5 sm:py-6 md:px-8">
-      <div className="mx-auto grid max-w-6xl gap-4 sm:gap-5">
+      <div className={`mx-auto grid gap-4 sm:gap-5 ${episodes ? "max-w-[1500px]" : "max-w-6xl"}`}>
         <div className="grid gap-3 px-3 pt-4 sm:flex sm:items-center sm:justify-between sm:px-0 sm:pt-0">
           <div className="min-w-0">
             {currentEpisode?.episodeNumber !== undefined && (
@@ -438,6 +518,7 @@ export function Player({
             </Button>
           </div>
         </div>
+        <div className={episodes && onSelectEpisode ? "grid gap-4 lg:grid-cols-[minmax(0,1fr)_18rem] xl:grid-cols-[minmax(0,1fr)_20rem]" : "grid"}>
         <div className="overflow-hidden border-y border-slate-800 bg-black shadow-2xl sm:rounded-lg sm:border">
           {playbackBlocked ? (
             <div className="grid min-h-[16rem] place-items-center px-5 py-10 text-center sm:aspect-video">
@@ -473,50 +554,41 @@ export function Player({
             />
           )}
         </div>
-        <div className="px-3 sm:px-0">
-          {episodes && onSelectEpisode ? (
-            <div className="mb-4 grid gap-3 rounded-xl border border-slate-800 bg-slate-950/85 p-3 sm:p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-                  <ListVideo className="h-4 w-4 text-emerald-300" />
-                  <span>
-                    选集{currentEpisodeIndex >= 0 ? ` · 第 ${currentEpisodeIndex + 1} / ${episodes.length} 集` : ` · 共 ${episodes.length} 集`}
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={!previousEpisode}
-                    onClick={() => previousEpisode && triggerEpisode(previousEpisode)}
-                  >
-                    <ChevronLeft className="h-4 w-4" />
-                    上一集
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={!nextEpisode}
-                    onClick={() => nextEpisode && triggerEpisode(nextEpisode)}
-                  >
-                    下一集
-                    <ChevronRight className="h-4 w-4" />
-                  </Button>
-                  {onToggleAutoPlayNext ? (
-                    <Button
+        {episodes && onSelectEpisode ? (
+          <aside className="relative hidden lg:block" aria-label="选集">
+            <div className="absolute inset-0 flex flex-col gap-3 rounded-lg border border-slate-800 bg-slate-950/85 p-3">
+              {episodeHeading}
+              {episodeControls}
+              <div ref={sidebarListRef} className="relative -mr-1 grid min-h-0 flex-1 content-start gap-1.5 overflow-y-auto pr-1">
+                {episodes.map((episode, index) => {
+                  const active = index === currentEpisodeIndex;
+                  return (
+                    <button
+                      key={episode.id}
                       type="button"
-                      size="sm"
-                      variant={autoPlayNext ? "default" : "outline"}
-                      aria-pressed={autoPlayNext}
-                      onClick={() => onToggleAutoPlayNext(!autoPlayNext)}
+                      title={episode.label}
+                      aria-current={active ? "true" : undefined}
+                      onClick={() => !active && triggerEpisode(episode)}
+                      className={`flex min-h-10 items-center gap-2 rounded-lg border px-3 text-left text-sm transition ${episodeButtonClass(active)}`}
                     >
-                      <Repeat className="h-4 w-4" />
-                      {autoPlayNext ? "自动连播：开" : "自动连播：关"}
-                    </Button>
-                  ) : null}
-                  {episodes.length > 16 ? (
+                      {active ? <Play className="h-3.5 w-3.5 shrink-0 fill-current" /> : null}
+                      <span className="truncate">{episodeShortLabel(episode, index)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </aside>
+        ) : null}
+        </div>
+        <div className="px-3 sm:px-0">
+          {episodes && inlineEpisodes && onSelectEpisode ? (
+            <div className="mb-4 grid gap-3 rounded-xl border border-slate-800 bg-slate-950/85 p-3 sm:p-4 lg:hidden">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {episodeHeading}
+                <div className="flex flex-wrap items-center gap-2">
+                  {episodeControls}
+                  {episodes.length > collapsedEpisodeLimit ? (
                     <Button
                       type="button"
                       size="sm"
@@ -528,14 +600,10 @@ export function Player({
                   ) : null}
                 </div>
               </div>
-              <div className={`grid grid-cols-3 gap-1.5 sm:grid-cols-6 md:grid-cols-8 ${episodesExpanded ? "max-h-72 overflow-y-auto pr-1" : "max-h-32 overflow-y-auto pr-1"}`}>
-                {episodes.map((episode, index) => {
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(5.5rem,1fr))] gap-1.5">
+                {inlineEpisodes.map((episode, offset) => {
+                  const index = inlineEpisodeStart + offset;
                   const active = index === currentEpisodeIndex;
-                  const shortLabel = episode.episodeNumber !== undefined
-                    ? `第 ${episode.episodeNumber} 集`
-                    : episode.label.length <= 12
-                      ? episode.label
-                      : `第 ${index + 1} 集`;
                   return (
                     <button
                       key={episode.id}
@@ -543,13 +611,9 @@ export function Player({
                       title={episode.label}
                       aria-current={active ? "true" : undefined}
                       onClick={() => !active && triggerEpisode(episode)}
-                      className={`flex min-h-9 items-center justify-center gap-1 rounded-lg border px-2 text-xs font-medium transition ${
-                        active
-                          ? "border-emerald-300/60 bg-emerald-300 text-slate-950 font-semibold"
-                          : "border-slate-800 bg-slate-900/90 text-slate-300 hover:border-slate-600 hover:text-slate-50"
-                      }`}
+                      className={`flex min-h-9 items-center justify-center gap-1 rounded-lg border px-2 text-xs font-medium transition ${episodeButtonClass(active)}`}
                     >
-                      <span className="truncate">{shortLabel}</span>
+                      <span className="truncate">{episodeShortLabel(episode, index)}</span>
                     </button>
                   );
                 })}

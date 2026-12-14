@@ -45,6 +45,7 @@ import {
   titleInitial,
   variantEpisodeLabel,
   variantEpisodeNumber,
+  variantSizeLabel,
   variantSpecText,
   variantsNeedDefaultEditionLabel,
   visibleTags
@@ -2734,6 +2735,8 @@ function MovieDetailView({
   </section>;
 }
 
+const episodePageSize = 50;
+
 function DetailPlaybackSelection({ result, pendingDownloadAssetKeys, onSelect, onDownload }: {
   result: ResultWithCache;
   pendingDownloadAssetKeys: string[];
@@ -2741,10 +2744,13 @@ function DetailPlaybackSelection({ result, pendingDownloadAssetKeys, onSelect, o
   onDownload: (result: ResultWithCache, variant: MediaVariant) => void;
 }) {
   const variants = sortedVariants(result.variants ?? []);
-  const groups = groupEpisodeVariantsBySpec(result.title, variants);
+  const groups = groupEpisodeVariantsBySpec(result.title, variants, { allowSingle: true })
+    .map(group => ({ ...group, episodes: expandWorkEpisodes(group.variants) }))
+    .filter(group => group.episodes.length > 1 || group.variants.length > 1);
   const groupedAssetKeys = new Set(groups.flatMap(group => group.variants.map(variant => variant.assetKey)));
   const standaloneVariants = variants.filter(variant => !groupedAssetKeys.has(variant.assetKey));
   const includeDefaultEdition = variantsNeedDefaultEditionLabel(variants);
+  const [rangeByGroup, setRangeByGroup] = useState<Record<string, number>>({});
 
   function downloadButton(variant: MediaVariant, label: string, compact = false) {
     const pending = pendingDownloadAssetKeys.includes(variant.assetKey);
@@ -2754,6 +2760,20 @@ function DetailPlaybackSelection({ result, pendingDownloadAssetKeys, onSelect, o
         {pending ? "准备中" : <><Download className="h-4 w-4 shrink-0" aria-hidden="true" />下载</>}
       </Button>
     );
+  }
+
+  function episodeTileLabel(episode: (typeof groups)[number]["episodes"][number]) {
+    if (!episode.isChapter) return variantEpisodeLabel(episode.variant) ?? episode.label;
+    return episode.episodeNumber !== undefined ? `第${episode.episodeNumber}集` : episode.label;
+  }
+
+  function episodeRangeLabel(items: (typeof groups)[number]["episodes"]) {
+    const first = items[0]?.episodeNumber;
+    const lastItem = items.at(-1);
+    const last = lastItem && !lastItem.isChapter
+      ? lastItem.variant.metadata?.episodeEndNumber ?? lastItem.episodeNumber
+      : lastItem?.episodeNumber;
+    return first !== undefined && last !== undefined ? `${first}-${last}` : `${items.length} 集`;
   }
 
   return (
@@ -2766,30 +2786,65 @@ function DetailPlaybackSelection({ result, pendingDownloadAssetKeys, onSelect, o
           <p className="cinema-play-note">这部作品暂时没有可用片源，可以先加入想看。</p>
         )}
       </div>
-      {groups.map(group => (
-        <section className="cinema-version-card" key={group.key} aria-label={group.label}>
-          <div className="cinema-version-heading">
-            <h3>{group.label}</h3>
-            <span className="cinema-version-status">{group.rangeLabel}</span>
-          </div>
-          <div className="cinema-episode-grid">
-            {group.variants.map(variant => {
-              const episode = variantEpisodeLabel(variant) ?? "正片";
-              const label = `${group.label} · ${episode}`;
-              return (
-                <div className="cinema-episode-entry" key={variant.assetKey}>
-                  <button type="button" className="cinema-episode-play" data-episode-tile={variant.assetKey}
-                    aria-label={`播放 · ${label}`}
-                    onClick={() => onSelect(result, variant)}>
-                    <strong>{episode}</strong>
+      {groups.map(group => {
+        const pages: Array<(typeof group.episodes)> = [];
+        for (let index = 0; index < group.episodes.length; index += episodePageSize) {
+          pages.push(group.episodes.slice(index, index + episodePageSize));
+        }
+        const pageIndex = Math.min(rangeByGroup[group.key] ?? 0, pages.length - 1);
+        const visibleEpisodes = pages[pageIndex] ?? [];
+        return (
+          <section className="cinema-version-card" key={group.key} aria-label={group.label}>
+            <div className="cinema-version-heading">
+              <h3>{group.label}</h3>
+              <span className="cinema-version-status">{group.rangeLabel}</span>
+            </div>
+            {pages.length > 1 ? (
+              <div className="cinema-episode-ranges" role="tablist" aria-label={`${group.label} 集数区间`}>
+                {pages.map((page, index) => (
+                  <button type="button" role="tab" key={index} aria-selected={index === pageIndex}
+                    className="cinema-episode-range" onClick={() => setRangeByGroup(current => ({ ...current, [group.key]: index }))}>
+                    {episodeRangeLabel(page)}
                   </button>
-                  {downloadButton(variant, label, true)}
+                ))}
+              </div>
+            ) : null}
+            <div className="cinema-episode-grid">
+              {visibleEpisodes.map(episode => {
+                const tileLabel = episodeTileLabel(episode);
+                return (
+                  <button type="button" key={episode.id} className="cinema-episode-play" data-episode-tile={episode.variantAssetKey}
+                    title={episode.label} aria-label={`播放 · ${group.label} · ${tileLabel}`}
+                    onClick={() => onSelect(result, episode.variant, episode.startSeconds)}>
+                    <strong>{tileLabel}</strong>
+                  </button>
+                );
+              })}
+            </div>
+            {group.variants.length === 1 ? (
+              <div className="cinema-version-actions">
+                {downloadButton(group.variants[0], `${group.label} · ${variantEpisodeLabel(group.variants[0]) ?? ""}`)}
+              </div>
+            ) : (
+              <details className="cinema-episode-downloads">
+                <summary>下载原始文件（{group.variants.length} 个文件）</summary>
+                <div className="cinema-episode-download-list">
+                  {group.variants.map(variant => {
+                    const episodeLabel = variantEpisodeLabel(variant) ?? variant.label;
+                    const size = variantSizeLabel(variant);
+                    return (
+                      <div className="cinema-episode-download-row" key={variant.assetKey}>
+                        <span>{episodeLabel}{size ? ` · ${size}` : ""}</span>
+                        {downloadButton(variant, `${group.label} · ${episodeLabel}`, true)}
+                      </div>
+                    );
+                  })}
                 </div>
-              );
-            })}
-          </div>
-        </section>
-      ))}
+              </details>
+            )}
+          </section>
+        );
+      })}
       {standaloneVariants.length > 0 ? (
         <div className="cinema-version-list">
           {standaloneVariants.map(variant => {
