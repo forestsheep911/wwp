@@ -53,6 +53,7 @@ export function VipMembershipDialog({ prompt, open, onOpenChange, member, onRede
   const [code, setCode] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const bodyRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const descriptionId = useId();
@@ -70,6 +71,7 @@ export function VipMembershipDialog({ prompt, open, onOpenChange, member, onRede
     setError("");
     setCode("");
     dialog.showModal();
+    if (bodyRef.current) bodyRef.current.scrollTop = 0;
     activeVipDialog = dialog;
     const removePenTap = installPenTapCompatibility(dialog);
     return () => {
@@ -116,12 +118,12 @@ export function VipMembershipDialog({ prompt, open, onOpenChange, member, onRede
       ref={dialogRef}
       aria-labelledby={titleId}
       aria-describedby={descriptionId}
-      className="fixed inset-x-0 top-auto bottom-0 m-0 max-h-[calc(100dvh-0.75rem)] w-full max-w-none overflow-y-auto overscroll-contain rounded-t-2xl border border-slate-800 bg-slate-950 text-slate-100 shadow-2xl backdrop:bg-black/70 backdrop:backdrop-blur-sm sm:m-auto sm:top-0 sm:w-[min(92vw,540px)] sm:rounded-2xl"
+      className="fixed inset-x-0 top-auto bottom-0 m-0 h-[min(56rem,calc(100dvh-0.75rem))] max-h-none w-full max-w-none overflow-hidden rounded-t-2xl border border-slate-800 bg-slate-950 text-slate-100 shadow-2xl backdrop:bg-black/70 backdrop:backdrop-blur-sm sm:m-auto sm:top-0 sm:w-[min(92vw,540px)] sm:rounded-2xl"
       onCancel={event => { event.preventDefault(); dismiss(); }}
       onClick={event => { if (event.target === event.currentTarget) dismiss(); }}
     >
-      <div className="vip-center relative grid grid-cols-1 gap-4 p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:p-6">
-        <header className="grid gap-1.5 pr-10">
+      <div className="vip-center relative flex h-full flex-col">
+        <header className="grid shrink-0 gap-1.5 p-4 pr-14 sm:px-6 sm:pt-6 sm:pr-16">
           <h2 id={titleId} className="text-2xl font-semibold">会员中心</h2>
           <p id={descriptionId} className="truncate text-sm text-slate-400">
             {member.name} · {memberships.length ? `已开通 ${memberships.length} 项权益` : "浏览会员"}
@@ -130,92 +132,94 @@ export function VipMembershipDialog({ prompt, open, onOpenChange, member, onRede
         <Button type="button" size="icon" variant="ghost" className="absolute right-3 top-3 text-slate-500 sm:right-4 sm:top-4" aria-label="关闭" onClick={dismiss}>
           <X className="h-4 w-4" />
         </Button>
-        {prompt && <p className="text-sm text-amber-200">{prompt}</p>}
-        {success && <p role="status" className="text-sm text-emerald-300">{success}</p>}
-        <p className="text-sm text-slate-300">勾选想开通或续期的权益，按月选择时长。</p>
-        <div className="grid min-w-0 gap-3" aria-label="会员资费">
-          {PUBLIC_PLANS.map(plan => {
-            const enabled = memberships.some(item => item.id === plan.id);
-            const expiry = member.vipExpiresAt?.[plan.id];
-            const soon = enabled && expiry && Date.parse(expiry) - now <= 7 * 86400000;
-            const months = choices[plan.id];
-            const update = (value: string | undefined) => setChoices(previous => {
-              const next = { ...previous };
-              if (value === undefined) delete next[plan.id];
-              else next[plan.id] = value;
-              return next;
-            });
-            const Icon = plan.id === "cinema" ? Film : Clapperboard;
-            return (
-              <section key={plan.id} className="vip-plan has-[:checked]:ring-1 has-[:checked]:ring-emerald-400" aria-label={plan.title}>
-                <label className="flex cursor-pointer items-center gap-2.5">
-                  <input type="checkbox" className="size-5 shrink-0 accent-emerald-400" aria-label={"选择" + plan.title}
-                    disabled={enabled && !expiry} checked={months !== undefined}
-                    onChange={e => update(e.target.checked ? "1" : undefined)} />
-                  <span className="vip-plan-icon"><Icon size={19} aria-hidden /></span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-1">
-                      <h3 className="font-semibold">{plan.title}</h3>
-                      <span className={soon ? "text-xs text-amber-200" : enabled ? "text-xs text-emerald-300" : "text-xs text-slate-400"}>
-                        {soon ? "即将到期" : enabled ? "已开通" : expiry ? "已到期" : "未开通"}
-                      </span>
-                    </div>
-                    <p className="mt-0.5 text-xs leading-5 text-slate-400">{plan.description}</p>
-                  </div>
-                </label>
-                {enabled && <p className="mt-2 text-xs tabular-nums text-emerald-300">
-                  {expiry ? `${new Date(expiry).toLocaleString("zh-CN", { dateStyle: "medium", timeStyle: "short" })} 到期` : "长期有效"}
-                </p>}
-                <dl className="vip-prices">
-                  {VIP_TERMS.map(({ title, days, months }, i) => {
-                    const saved = plan.prices[0] * months - plan.prices[i];
-                    return (
-                      <div key={days}>
-                        <dt>{title} · {days} 天</dt>
-                        <dd><span>¥</span>{plan.prices[i]}
-                          {saved > 0 && <small>省 {saved} 元</small>}
-                        </dd>
+        <div ref={bodyRef} className="grid min-h-0 grid-cols-1 content-start gap-4 overflow-y-auto overscroll-contain px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:px-6 sm:pb-6 [scrollbar-gutter:stable]">
+          {prompt && <p className="text-sm text-amber-200">{prompt}</p>}
+          {success && <p role="status" className="text-sm text-emerald-300">{success}</p>}
+          <p className="text-sm text-slate-300">勾选想开通或续期的权益，按月选择时长。</p>
+          <div className="grid min-w-0 gap-3" aria-label="会员资费">
+            {PUBLIC_PLANS.map(plan => {
+              const enabled = memberships.some(item => item.id === plan.id);
+              const expiry = member.vipExpiresAt?.[plan.id];
+              const soon = enabled && expiry && Date.parse(expiry) - now <= 7 * 86400000;
+              const months = choices[plan.id];
+              const update = (value: string | undefined) => setChoices(previous => {
+                const next = { ...previous };
+                if (value === undefined) delete next[plan.id];
+                else next[plan.id] = value;
+                return next;
+              });
+              const Icon = plan.id === "cinema" ? Film : Clapperboard;
+              return (
+                <section key={plan.id} className="vip-plan has-[:checked]:ring-1 has-[:checked]:ring-emerald-400" aria-label={plan.title}>
+                  <label className="flex cursor-pointer items-center gap-2.5">
+                    <input type="checkbox" className="size-5 shrink-0 accent-emerald-400" aria-label={"选择" + plan.title}
+                      disabled={enabled && !expiry} checked={months !== undefined}
+                      onChange={e => update(e.target.checked ? "1" : undefined)} />
+                    <span className="vip-plan-icon"><Icon size={19} aria-hidden /></span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <h3 className="font-semibold">{plan.title}</h3>
+                        <span className={soon ? "text-xs text-amber-200" : enabled ? "text-xs text-emerald-300" : "text-xs text-slate-400"}>
+                          {soon ? "即将到期" : enabled ? "已开通" : expiry ? "已到期" : "未开通"}
+                        </span>
                       </div>
-                    );
-                  })}
-                </dl>
-                {months !== undefined && <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-500/25 pt-3 text-sm">
-                  <span>开通月数</span>
-                  <div className="flex items-center gap-1">
-                    <Button type="button" variant="outline" aria-label={"减少" + plan.title + "月数"} disabled={Number(months) <= 1}
-                      onClick={() => update(String(Number(months) - 1))}>−</Button>
-                    <Input className="w-16 px-1 text-center" inputMode="numeric" aria-label={plan.title + "月数"} value={months}
-                      onChange={e => { if (/^\d{0,3}$/.test(e.target.value)) update(e.target.value); }} />
-                    <Button type="button" variant="outline" aria-label={"增加" + plan.title + "月数"} disabled={Number(months) >= MAX_REQUEST_MONTHS}
-                      onClick={() => update(String(Number(months) + 1))}>+</Button>
-                  </div>
-                  {(!Number(months) || Number(months) > MAX_REQUEST_MONTHS) && <p role="alert" className="w-full text-rose-300">请输入 1 至 {MAX_REQUEST_MONTHS} 个月</p>}
-                </div>}
-              </section>
-            );
-          })}
-          {memberships.some(item => item.id === "adult") && (
-            <p className="flex flex-wrap justify-between gap-1 px-1 text-sm">
-              <span>成人权益</span>
-              <span className="text-slate-400">{member.vipExpiresAt?.adult
-                ? `${new Date(member.vipExpiresAt.adult).toLocaleString("zh-CN")} 到期` : "长期有效"}</span>
-            </p>
-          )}
-        </div>
-        {quote && <RequestSlip key={quote.code} quote={quote} />}
-        <form className="grid min-w-0 gap-2.5" onSubmit={redeem}>
-          <Label htmlFor="vip-code">开通或续期</Label>
-          <p className="text-sm leading-5 text-slate-400">请联系管理员获取兑换码，本站不在线收款。</p>
-          <div className="flex min-w-0 items-stretch gap-2">
-            <Input className="min-w-0 flex-1" id="vip-code" placeholder="输入 VIP 兑换码" disabled={loading} autoComplete="off" spellCheck={false} required value={code} onChange={event => setCode(event.target.value)} />
-            <Button type="submit" className="h-auto shrink-0 sm:h-auto" disabled={loading || !code.trim()}>{loading ? "正在兑换…" : "兑换"}</Button>
+                      <p className="mt-0.5 text-xs leading-5 text-slate-400">{plan.description}</p>
+                    </div>
+                  </label>
+                  {enabled && <p className="mt-2 text-xs tabular-nums text-emerald-300">
+                    {expiry ? `${new Date(expiry).toLocaleString("zh-CN", { dateStyle: "medium", timeStyle: "short" })} 到期` : "长期有效"}
+                  </p>}
+                  <dl className="vip-prices">
+                    {VIP_TERMS.map(({ title, days, months }, i) => {
+                      const saved = plan.prices[0] * months - plan.prices[i];
+                      return (
+                        <div key={days}>
+                          <dt>{title} · {days} 天</dt>
+                          <dd><span>¥</span>{plan.prices[i]}
+                            {saved > 0 && <small>省 {saved} 元</small>}
+                          </dd>
+                        </div>
+                      );
+                    })}
+                  </dl>
+                  <fieldset disabled={months === undefined} className="mt-3 flex min-w-0 flex-wrap disabled:text-slate-400 items-center justify-between gap-2 border-t border-slate-500/25 pt-3 text-sm">
+                    <span>开通月数</span>
+                    <div className="flex items-center gap-1">
+                      <Button type="button" variant="outline" aria-label={"减少" + plan.title + "月数"} disabled={Number(months) <= 1}
+                        onClick={() => update(String(Number(months) - 1))}>−</Button>
+                      <Input className="w-16 px-1 text-center" inputMode="numeric" aria-label={plan.title + "月数"} value={months ?? "1"}
+                        onChange={e => { if (/^\d{0,3}$/.test(e.target.value)) update(e.target.value); }} />
+                      <Button type="button" variant="outline" aria-label={"增加" + plan.title + "月数"} disabled={Number(months) >= MAX_REQUEST_MONTHS}
+                        onClick={() => update(String(Number(months) + 1))}>+</Button>
+                    </div>
+                    {months !== undefined && (!Number(months) || Number(months) > MAX_REQUEST_MONTHS) && <p role="alert" className="w-full text-rose-300">请输入 1 至 {MAX_REQUEST_MONTHS} 个月</p>}
+                  </fieldset>
+                </section>
+              );
+            })}
+            {memberships.some(item => item.id === "adult") && (
+              <p className="flex flex-wrap justify-between gap-1 px-1 text-sm">
+                <span>成人权益</span>
+                <span className="text-slate-400">{member.vipExpiresAt?.adult
+                  ? `${new Date(member.vipExpiresAt.adult).toLocaleString("zh-CN")} 到期` : "长期有效"}</span>
+              </p>
+            )}
           </div>
-          {error && <p role="alert" className="text-sm text-rose-200">{error}</p>}
-        </form>
-        {open && <details className="grid gap-3 text-sm">
-          <summary className="cursor-pointer py-2 text-slate-300">兑换与权益变更记录</summary>
-          <VipHistory key={success} />
-        </details>}
+          {quote && <RequestSlip key={quote.code} quote={quote} />}
+          <form className="grid min-w-0 gap-2.5" onSubmit={redeem}>
+            <Label htmlFor="vip-code">开通或续期</Label>
+            <p className="text-sm leading-5 text-slate-400">请联系管理员获取兑换码，本站不在线收款。</p>
+            <div className="flex min-w-0 items-stretch gap-2">
+              <Input className="min-w-0 flex-1" id="vip-code" placeholder="输入 VIP 兑换码" disabled={loading} autoComplete="off" spellCheck={false} required value={code} onChange={event => setCode(event.target.value)} />
+              <Button type="submit" className="h-auto shrink-0 sm:h-auto" disabled={loading || !code.trim()}>{loading ? "正在兑换…" : "兑换"}</Button>
+            </div>
+            {error && <p role="alert" className="text-sm text-rose-200">{error}</p>}
+          </form>
+          {open && <details className="grid gap-3 text-sm">
+            <summary className="cursor-pointer py-2 text-slate-300">兑换与权益变更记录</summary>
+            <VipHistory key={success} />
+          </details>}
+        </div>
       </div>
     </dialog>
   );

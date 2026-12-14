@@ -95,7 +95,30 @@ try {
   await member.getByRole("dialog").getByText("即将到期", { exact: true }).waitFor();
   const center = member.getByRole("dialog");
   assert.doesNotMatch(await center.innerText(), /成人/);
-  await center.getByLabel("选择普通影视").check();
+  const cinema = center.getByLabel("选择普通影视");
+  const bl = center.getByLabel("选择BL 短剧");
+  const months = center.getByLabel("普通影视月数", { exact: true });
+  const layout = () => Promise.all([center, center.getByLabel("关闭"), cinema, bl].map(el => el.boundingBox()));
+  for (const [width, height] of [[320, 568], [390, 844], [1280, 960]]) {
+    await member.setViewportSize({ width, height });
+    const initial = await layout();
+    if (width === 390 && process.env.WWP_VIP_SCREENSHOTS) {
+      await center.screenshot({ path: path.join(process.env.WWP_VIP_SCREENSHOTS, "empty.png") });
+    }
+    assert.ok(await months.isDisabled());
+    await cinema.check();
+    if (width === 390 && process.env.WWP_VIP_SCREENSHOTS) {
+      await center.screenshot({ path: path.join(process.env.WWP_VIP_SCREENSHOTS, "selected.png") });
+    }
+    assert.ok(await months.isEnabled());
+    assert.deepEqual(await layout(), initial);
+    await bl.check();
+    assert.deepEqual(await layout(), initial);
+    await cinema.uncheck();
+    await bl.uncheck();
+    assert.deepEqual(await layout(), initial);
+  }
+  await cinema.check();
   await center.getByLabel("选择BL 短剧").check();
   await center.getByLabel("普通影视月数", { exact: true }).fill("16");
   await center.getByLabel("BL 短剧月数", { exact: true }).fill("5");
