@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   canAccessExtrasSection,
+  VIP_TYPES,
   canAccessResult,
   contentScopeDisplayLabel,
   EXTRAS_ACCESS_SCOPE,
@@ -68,4 +69,23 @@ test("canAccessResult enforces extras section gate and per-group restrictions", 
   // Having BL without extras gate still blocks Extras DB entries.
   assert.equal(canAccessExtrasSection(blWithoutExtras), false);
   assert.equal(canAccessResult(blShort, blWithoutExtras), false);
+});
+
+test("all nonempty VIP combinations expose only the selected catalogs", () => {
+  const results = [
+    { metadata: { catalogSection: "library" } },
+    { metadata: { catalogSection: "extras" } },
+    { metadata: { catalogSection: "extras", accessGroups: ["bl"] } },
+    { metadata: { catalogSection: "extras", accessGroups: ["adult"] } }
+  ] as const;
+  for (let mask = 1; mask < 16; mask++) {
+    const active = VIP_TYPES.filter((_, index) => mask & (1 << index));
+    const identity = {
+      vipTypes: active.map(plan => plan.id),
+      contentScopes: active.flatMap(plan => [...plan.scopes])
+    };
+    results.forEach((result, index) => {
+      assert.equal(canAccessResult(result, identity), Boolean(mask & (1 << index)), String(mask));
+    });
+  }
 });

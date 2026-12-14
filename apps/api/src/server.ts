@@ -326,7 +326,7 @@ async function refreshPublicIdentities() {
 
 function publicIdentityScopeCacheKey(identity: AccessIdentity | undefined) {
   if (!identity || identity.role === "admin") return "admin";
-  return `member:${normalizeAccessScopes(identity.contentScopes).slice().sort().join(",")}`;
+  return `member:${identity.vipTypes?.join(",") ?? "passcode"}:${normalizeAccessScopes(identity.contentScopes).slice().sort().join(",")}`;
 }
 
 function publicIdentityPayloadFor(identity: AccessIdentity | undefined) {
@@ -379,7 +379,7 @@ function publicIdentitiesForIdentity(identity: AccessIdentity | undefined): Publ
   return publicIdentities.filter((entry) => {
     if (entry.kind === "person") return true;
     const owner = publicIdentityResultByKey.get(entry.key);
-    return !owner || canAccessResult(owner, identity);
+    return !!owner && !owner.metadata?.hideFromWebsite && canAccessResult(owner, identity);
   });
 }
 const mediaAddressFields = new Set(["sourceUrl", "downloadUrl", "playbackUrl", "mediaUrl", "trailerUrl"]);
@@ -4167,7 +4167,9 @@ async function handleListOwnMemberNotices(
     limit,
     durationMs: durationMs(startedAt)
   });
-  sendJson(response, 200, memberNoticePayload(notices));
+  const reminders = await membership.reminders(identity);
+  const inbox = [...reminders, ...notices].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  sendJson(response, 200, memberNoticePayload(inbox.slice(0, limit)));
 }
 
 async function handleMarkOwnMemberNoticeRead(
@@ -4182,7 +4184,9 @@ async function handleMarkOwnMemberNoticeRead(
     return;
   }
 
-  const notice = await accessStore.markMemberNoticeRead(noticeId, identity.memberId);
+  const notice = noticeId.startsWith("vip-")
+    ? (await membership.reminders(identity, noticeId))[0]
+    : await accessStore.markMemberNoticeRead(noticeId, identity.memberId);
   if (!notice) {
     logWarn("api.member.notices.read_not_found", {
       requestId: context.requestId,
@@ -5283,19 +5287,45 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
       }
     }
 
+    if (pathname === "/api/admin/vip" && (request.method === "GET" || request.method === "POST")) {
+      if (!requireAdmin(identity, response, context)) return;
+      if (request.method === "POST") {
+        const ok = await membership.manage(await readBody<import("@wwpdw/shared").VipCommand>(request));
+        sendJson(response, ok ? 200 : 409, ok ? { ok } : { error: "操作无效或数据已变化，请刷新后核对。" });
+      } else {
+        sendJson(response, 200, await membership.dashboard(), { "Cache-Control": "no-store" });
+      }
+      return;
+    }
+
+    if (request.method === "GET" && pathname === "/api/member/vip-history") {
+      const id = identity?.role === "admin" ? url.searchParams.get("id") : identity?.emailAccount && identity.memberId;
+      if (!id || !/^[a-f0-9-]{36}$/.test(id)) {
+        sendJson(response, 403, { error: "请使用邮箱账号查看记录。" });
+        return;
+      }
+      sendJson(response, 200, await membership.history(id), { "Cache-Control": "no-store" });
+      return;
+    }
+
     if (request.method === "POST" && pathname === "/api/admin/vip-codes") {
       if (!requireAdmin(identity, response, context)) return;
-      const { type, durationDays } = await readBody<{ type?: unknown; durationDays?: unknown }>(request);
+      const { type, types, durationDays, count = 1 } = await readBody<{ count?: unknown; type?: unknown; types?: unknown; durationDays?: unknown }>(request);
       const plan = VIP_TYPES.find((item) => item.id === type);
-      if (!plan) {
-        sendJson(response, 400, { error: "请选择有效的 VIP 类型。" });
+      const selected = VIP_TYPES.filter(item => Array.isArray(types) && types.includes(item.id)).map(item => item.id);
+      if (types === undefined ? !plan : !Array.isArray(types) || type !== undefined || !selected.length || selected.length !== types.length) {
+        sendJson(response, 400, { error: "请选择有效且不重复的会员权益。" });
         return;
       }
       if (typeof durationDays !== "number" || !Number.isInteger(durationDays) || durationDays < 1 || durationDays > VIP_MAX_DURATION_DAYS) {
         sendJson(response, 400, { error: `会员时长须为 1 至 ${VIP_MAX_DURATION_DAYS} 天的整数。` });
         return;
       }
-      sendJson(response, 201, await membership.issue(plan.id, durationDays), { "Cache-Control": "no-store" });
+      if (typeof count !== "number" || !Number.isInteger(count) || count < 1 || count > 50) {
+        sendJson(response, 400, { error: "每批可生成 1 至 50 个兑换码。" });
+        return;
+      }
+      sendJson(response, 201, await membership.issue(plan?.id ?? selected, durationDays, count), { "Cache-Control": "no-store" });
       return;
     }
 
@@ -5317,7 +5347,7 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
 
     if (pathname === "/api/member/collection" || pathname.startsWith("/api/member/collection/")) {
       if (identity?.emailAccount && identity.canPlay) await refreshPublicIdentities();
-      await handleMemberCollection(request, response, pathname, identity!, memberCollections,
+      await handleMemberCollection(request, response, pathname, identity!, memberCollections.forViewer(identity!),
         identity?.emailAccount ? (payload) => publicPayload(payload, identity?.canPlay === false, identity) : undefined);
       return;
     }
@@ -5715,8 +5745,8 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
       await refreshPublicIdentities();
       const gzip = /\bgzip\b/.test(request.headers["accept-encoding"] ?? "");
       const payload = publicIdentityPayloadFor(identity);
-      const cacheControl = identity?.role === "admin" ? "private, max-age=60" : "private, no-store";
-      const vary = identity?.role === "admin" ? "Accept-Encoding" : "Cookie, Accept-Encoding";
+      const cacheControl = "private, no-store";
+      const vary = "Cookie, Accept-Encoding";
       response.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": cacheControl, "Vary": vary, ...(gzip ? { "Content-Encoding": "gzip" } : {}) });
       response.end(gzip ? payload.gzip : payload.json);
       return;

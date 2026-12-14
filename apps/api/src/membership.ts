@@ -2,7 +2,8 @@ import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "no
 import { promisify } from "node:util";
 import { EmailClient } from "@azure/communication-email";
 import { DefaultAzureCredential } from "@azure/identity";
-import { normalizeAccessScopes, VIP_TYPES, type VipExpirations, type VipType } from "@wwpdw/shared";
+import type { VipCommand, VipPreset, VipDashboard, VipChange, MemberNoticeEntry } from "@wwpdw/shared";
+import { VIP_MAX_DURATION_DAYS, normalizeAccessScopes, VIP_BITS, VIP_TYPES, type VipExpirations, type VipType } from "@wwpdw/shared";
 import { membershipAccountKey, type AccessIdentity, type AccessStore } from "./access-store.js";
 
 const derivePassword = promisify(scrypt);
@@ -13,15 +14,55 @@ interface EmailAccount {
   email: string;
   passwordHash: string;
   passwordVersion: string;
+  independentVip?: true;
   vipTypes?: VipType[];
   vipExpiresAt?: VipExpirations;
   reset?: { hash: string; expiresAt: number };
 }
 
+// Original grants included cinema and, for special sections, ordinary shorts.
+function legacyTypes(type: VipType): VipType[] {
+  if (type === "cinema") return ["cinema"];
+  if (type === "short-drama") return ["cinema", type];
+  return ["cinema", "short-drama", type];
+}
+
+function independentAccount(account: EmailAccount): EmailAccount {
+  if (account.independentVip) return account;
+  const permanent = new Set((account.vipTypes ?? []).flatMap(legacyTypes));
+  const dates: VipExpirations = {};
+  for (const { id } of VIP_TYPES) {
+    const date = account.vipExpiresAt?.[id];
+    if (!date) continue;
+    for (const type of legacyTypes(id)) {
+      if (!permanent.has(type) && Date.parse(date) > (Date.parse(dates[type] ?? "") || 0)) dates[type] = date;
+    }
+  }
+  return { ...account, independentVip: true, vipTypes: [...permanent], vipExpiresAt: dates };
+}
+
 interface VipCode {
-  type: VipType;
+  type?: VipType;
+  mask?: number;
   durationDays?: number;
   redeemedBy?: string;
+  issuedAt?: string;
+  redeemedAt?: string;
+  revokedAt?: string;
+  hint?: string;
+}
+
+function validDays(days: unknown) {
+  return typeof days === "number" && Number.isInteger(days) && days > 0 && days <= VIP_MAX_DURATION_DAYS;
+}
+
+function offerTypes(offer: VipCode) {
+  return offer.type ? legacyTypes(offer.type) : VIP_TYPES
+    .filter(({ id }) => (offer.mask ?? 0) & VIP_BITS[id]).map(({ id }) => id);
+}
+
+function changeRow(id: string, value: VipChange) {
+  return { key: `history:${id}:${randomUUID()}`, value };
 }
 
 function hash(value: string) {
@@ -92,7 +133,7 @@ export class Membership {
     if (!member?.emailAccount) return member;
     const account = await this.store.readMembership<EmailAccount>(membershipAccountKey(id));
     if (!account) return undefined;
-    const { passwordVersion, vipTypes: permanent = [], vipExpiresAt = {} } = account.value;
+    const { passwordVersion, vipTypes: permanent = [], vipExpiresAt = {} } = independentAccount(account.value);
     const now = this.now();
     const active = VIP_TYPES.filter(({ id }) => permanent.includes(id) || Date.parse(vipExpiresAt[id] ?? "") > now);
     return {
@@ -105,13 +146,134 @@ export class Membership {
     };
   }
 
-  async issue(type: VipType, durationDays: number) {
-    const code = randomBytes(16).toString("hex").toUpperCase();
-    const value: VipCode = { type, durationDays };
-    if (!await this.store.writeMembership([{ key: `vip:${hash(code)}`, value }])) {
-      throw new Error("VIP code could not be issued");
+  // Materialize the current reminder on inbox access. Renewal changes the key,
+  // so a read receipt never suppresses the next term's notification.
+  async reminders(identity: AccessIdentity, markId?: string) {
+    const notices: MemberNoticeEntry[] = [];
+    if (!identity.emailAccount || !identity.memberId) return notices;
+    const now = this.now();
+    for (const { id, label } of VIP_TYPES) {
+      if (!identity.vipTypes?.includes(id)) continue;
+      const expiry = Date.parse(identity.vipExpiresAt?.[id] ?? "");
+      const days = [1, 3, 7].find(d => expiry > now && expiry - now <= d * dayMs);
+      if (!days) continue;
+      const noticeId = "vip-" + hash([identity.memberId, id, expiry, days].join(":")).slice(0, 32);
+      if (markId && noticeId !== markId) continue;
+      const key = "read:" + noticeId;
+      let readAt = (await this.store.readMembership<string>(key))?.value;
+      if (markId && !readAt) {
+        readAt = new Date(now).toISOString();
+        if (!await this.store.writeMembership([{ key, value: readAt }])) {
+          readAt = (await this.store.readMembership<string>(key))?.value;
+        }
+      }
+      notices.push({ id: noticeId, audience: "member", targetMemberId: identity.memberId,
+        createdByRole: "admin", createdAt: new Date(expiry - days * dayMs).toISOString(), readAt,
+        title: `${label} 将在 ${days} 天内到期`, body: "可前往个人中心的会员中心查看到期时间，使用兑换码续期。" });
     }
-    return { code, type, durationDays };
+    return notices;
+  }
+
+  async history(id: string) {
+    const rows = await this.store.listMembership<VipChange>(`history:${id}:`);
+    return [...rows.values()].map(row => row.value).sort((a, b) => b.at.localeCompare(a.at));
+  }
+
+  async dashboard(): Promise<VipDashboard> {
+    const members = await this.store.listMemberCodes();
+    const accounts = await this.store.listMembership<EmailAccount>("account:");
+    const users = members.flatMap(member => {
+      const record = accounts.get(membershipAccountKey(member.id));
+      if (!member.emailAccount || !record) return [];
+      const account = independentAccount(record.value);
+      const grants = { ...account.vipExpiresAt };
+      for (const id of account.vipTypes ?? []) grants[id] = "permanent";
+      return [{
+        id: member.id, email: account.email, name: member.name, active: member.status === "active",
+        createdAt: member.createdAt, revision: record.version, grants
+      }];
+    });
+    const codes = await this.store.listMembership<VipCode>("vip:");
+    const offers = [...codes].map(([key, { value }]) => ({
+      id: key.slice(4), hint: value.hint ?? key.slice(-8), types: offerTypes(value),
+      durationDays: value.durationDays, issuedAt: value.issuedAt, redeemedAt: value.redeemedAt,
+      redeemedBy: value.redeemedBy, revokedAt: value.revokedAt
+    })).sort((a, b) => (b.issuedAt ?? "").localeCompare(a.issuedAt ?? ""));
+    const presets = await this.store.readMembership<VipPreset[]>("settings:vip");
+    return { users, offers, presets: presets?.value ?? [] };
+  }
+
+  async manage(command: VipCommand) {
+    if (!command || typeof command !== "object") return false;
+    if (command.action === "revoke") {
+      if (typeof command.id !== "string" || !/^[a-f0-9]{64}$/.test(command.id)) return false;
+      const key = "vip:" + command.id;
+      const row = await this.store.readMembership<VipCode>(key);
+      if (!row || row.value.redeemedBy || row.value.revokedAt) return false;
+      return this.store.writeMembership([{ key, version: row.version,
+        value: { ...row.value, revokedAt: new Date(this.now()).toISOString() } }]);
+    }
+    if (command.action === "save" || command.action === "remove") {
+      const key = "settings:vip";
+      const row = await this.store.readMembership<VipPreset[]>(key);
+      const presets = row?.value ?? [];
+      let value: VipPreset[];
+      if (command.action === "save") {
+        const preset = command.preset;
+        if (typeof preset?.name !== "string" || !preset.name.trim() || preset.name.length > 24 ||
+          !validDays(preset.durationDays) || !Array.isArray(preset.types) || !preset.types.length ||
+          presets.length >= 50 || presets.some(p => p.name === preset.name.trim())) return false;
+        const types = VIP_TYPES.filter(plan => preset.types.includes(plan.id)).map(plan => plan.id);
+        if (types.length !== preset.types.length) return false;
+        value = [...presets, { name: preset.name.trim(), types, durationDays: preset.durationDays }];
+      } else {
+        value = presets.filter(p => p.name !== command.name);
+        if (value.length === presets.length) return false;
+      }
+      return this.store.writeMembership([{ key, version: row?.version, value }]);
+    }
+    const { action, type, id, revision, durationDays } = command;
+    if (!["extend", "permanent", "cancel"].includes(action) || !VIP_TYPES.some(p => p.id === type)
+      || typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id)
+      || (action === "extend" && !validDays(durationDays))) return false;
+    const key = membershipAccountKey(id);
+    const record = await this.store.readMembership<EmailAccount>(key);
+    if (!record || revision !== record.version || !(await this.store.getMemberIdentity(id))?.emailAccount) return false;
+    const value = independentAccount(record.value);
+    const permanent = new Set(value.vipTypes);
+    const dates = { ...value.vipExpiresAt };
+    const now = this.now();
+    const expiry = Date.parse(dates[type] ?? "") || 0;
+    if (action === "cancel") {
+      if (!permanent.delete(type) && expiry <= now) return false;
+      delete dates[type];
+    } else if (permanent.has(type)) {
+      return false;
+    } else if (action === "permanent") {
+      permanent.add(type);
+      delete dates[type];
+    } else {
+      dates[type] = new Date(Math.max(expiry, now) + durationDays! * dayMs).toISOString();
+    }
+    value.vipTypes = [...permanent];
+    value.vipExpiresAt = dates;
+    return this.store.writeMembership([
+      { key, version: revision, value },
+      changeRow(id, { action, types: [type], durationDays: action === "extend" ? durationDays : undefined,
+        at: new Date(now).toISOString() })
+    ]);
+  }
+
+  async issue(selection: VipType | VipType[], durationDays: number, count = 1) {
+    const types = Array.isArray(selection) ? selection : [selection];
+    const mask = types.reduce((bits, type) => bits | VIP_BITS[type], 0);
+    const issuedAt = new Date(this.now()).toISOString();
+    const codes = Array.from({ length: count }, () => randomBytes(16).toString("hex").toUpperCase());
+    const records = codes.map(code => ({
+      key: `vip:${hash(code)}`, value: { mask, durationDays, issuedAt, hint: code.slice(-8) }
+    }));
+    if (!await this.store.writeMembership(records)) throw new Error("VIP codes could not be issued");
+    return { code: codes[0], codes, types, durationDays, type: Array.isArray(selection) ? undefined : selection };
   }
 
   async redeem(id: string, code: string) {
@@ -122,24 +284,31 @@ export class Membership {
       const offer = await this.store.readMembership<VipCode>(codeKey);
       if (!account || !offer) return false;
       if (offer.value.redeemedBy === id) return true;
-      const { type, durationDays, redeemedBy } = offer.value;
-      if (redeemedBy) return false;
-      const permanent = account.value.vipTypes ?? [];
-      if (permanent.includes(type)) return false;
-      const value = { ...account.value };
-      if (durationDays === undefined) {
-        value.vipTypes = [...permanent, type];
-        if (value.vipExpiresAt) delete value.vipExpiresAt[type];
-      } else {
-        const currentExpiry = Date.parse(value.vipExpiresAt?.[type] ?? "") || 0;
-        value.vipExpiresAt = {
-          ...value.vipExpiresAt,
-          [type]: new Date(Math.max(this.now(), currentExpiry) + durationDays * dayMs).toISOString()
-        };
+      const { durationDays, redeemedBy, revokedAt } = offer.value;
+      if (redeemedBy || revokedAt) return false;
+      const types = offerTypes(offer.value);
+      const value = independentAccount(account.value);
+      const permanent = new Set(value.vipTypes);
+      const pending = types.filter(id => !permanent.has(id));
+      if (!pending.length) return false;
+      const dates = { ...value.vipExpiresAt };
+      const now = this.now();
+      for (const id of pending) {
+        if (durationDays === undefined) {
+          permanent.add(id);
+          delete dates[id];
+        } else {
+          const start = Math.max(now, Date.parse(dates[id] ?? "") || 0);
+          dates[id] = new Date(start + durationDays * dayMs).toISOString();
+        }
       }
+      value.vipTypes = [...permanent];
+      value.vipExpiresAt = dates;
+      const redeemedAt = new Date(now).toISOString();
       const updated = await this.store.writeMembership([
+        changeRow(id, { action: "redeem", types: pending, durationDays, at: redeemedAt, codeHint: code.slice(-8) }),
         { key, version: account.version, value },
-        { key: codeKey, version: offer.version, value: { ...offer.value, redeemedBy: id } }
+        { key: codeKey, version: offer.version, value: { ...offer.value, redeemedBy: id, redeemedAt } }
       ]);
       if (updated) return true;
     }

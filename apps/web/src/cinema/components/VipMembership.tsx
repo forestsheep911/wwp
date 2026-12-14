@@ -1,7 +1,7 @@
-import { X } from "lucide-react";
-import { type FormEvent, useId, useLayoutEffect, useRef, useState } from "react";
-import { VIP_MAX_DURATION_DAYS, VIP_TYPES, type AuthCheckResponse, type VipType } from "@wwpdw/shared";
-import { errorMessage, issueVipCode, redeemVipCode } from "../../api";
+import { Film, Tv, X } from "lucide-react";
+import { type FormEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { VIP_MAX_DURATION_DAYS, VIP_TYPES, type VipChange, type VipPreset, type VipCommand, type AuthCheckResponse, type VipType } from "@wwpdw/shared";
+import { errorMessage, getVipHistory, issueVipCode, redeemVipCode } from "../../api";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
@@ -9,12 +9,14 @@ import { installPenTapCompatibility } from "../../components/ui/pen-tap";
 
 let activeVipDialog: HTMLDialogElement | undefined;
 
-export function VipMembershipDialog({ open, onOpenChange, member, onRedeemed }: {
+export function VipMembershipDialog({ prompt, open, onOpenChange, member, onRedeemed }: {
+  prompt?: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   member: NonNullable<AuthCheckResponse["member"]>;
   onRedeemed: (auth: AuthCheckResponse) => void;
 }) {
+  const [success, setSuccess] = useState("");
   const [code, setCode] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -31,6 +33,9 @@ export function VipMembershipDialog({ open, onOpenChange, member, onRedeemed }: 
     const dialog = dialogRef.current;
     if (!open || !dialog) return;
     if (activeVipDialog !== dialog) activeVipDialog?.close();
+    setSuccess("");
+    setError("");
+    setCode("");
     dialog.showModal();
     activeVipDialog = dialog;
     const removePenTap = installPenTapCompatibility(dialog);
@@ -43,13 +48,17 @@ export function VipMembershipDialog({ open, onOpenChange, member, onRedeemed }: 
 
   async function redeem(event: FormEvent) {
     event.preventDefault();
-    if (loading) return;
+    if (loading || !code.trim()) return;
+    setSuccess("");
     setLoading(true);
     setError("");
     try {
       const auth = await redeemVipCode(code);
       setCode("");
-      dismiss();
+      const updated = auth.member;
+      const changed = VIP_TYPES.filter(({ id }) => updated?.vipTypes?.includes(id) &&
+        (!member.vipTypes?.includes(id) || updated.vipExpiresAt?.[id] !== member.vipExpiresAt?.[id]));
+      setSuccess(changed.length ? `兑换成功，已更新${changed.map(item => item.label).join("、")}` : "此兑换码已在当前账号生效。");
       onRedeemed(auth);
     } catch (cause) {
       setError(errorMessage(cause, "兑换失败，请稍后重试。"));
@@ -58,9 +67,14 @@ export function VipMembershipDialog({ open, onOpenChange, member, onRedeemed }: 
     }
   }
 
-  const memberships = VIP_TYPES.filter((type) => member.vipTypes?.includes(type.id));
+  const now = Date.now();
+  const memberships = VIP_TYPES.filter(({ id }) => {
+    const expiry = member.vipExpiresAt?.[id];
+    return member.vipTypes?.includes(id) && (!expiry || Date.parse(expiry) > now);
+  });
   return (
     <dialog
+      data-vip-panel=""
       ref={dialogRef}
       aria-labelledby={titleId}
       aria-describedby={descriptionId}
@@ -70,34 +84,93 @@ export function VipMembershipDialog({ open, onOpenChange, member, onRedeemed }: 
     >
       <div className="relative grid gap-4 p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:p-6">
         <header className="grid gap-1.5 pr-10">
-          <h2 id={titleId} className="text-lg font-semibold">{member.canPlay ? "VIP 会员" : "升级为 VIP"}</h2>
-          <p id={descriptionId} className="text-sm leading-6 text-slate-400">
-            {memberships.length ? "可兑换新类型或为已有的限时 VIP 续期。" : "当前账号可以浏览片库。输入运营方发放的兑换码后即可观看对应片源。"}
+          <h2 id={titleId} className="text-xl font-semibold">会员中心</h2>
+          <p id={descriptionId} className="truncate text-sm text-slate-400">
+            {member.name} · {memberships.length ? `已开通 ${memberships.length} 项权益` : "浏览会员"}
           </p>
         </header>
         <Button type="button" size="icon" variant="ghost" className="absolute right-3 top-3 text-slate-500 sm:right-4 sm:top-4" aria-label="关闭" onClick={dismiss}>
           <X className="h-4 w-4" />
         </Button>
-        {memberships.length > 0 && (
-          <ul className="grid gap-1 text-sm">
-            {memberships.map(({ id, label }) => (
-              <li key={id}>{label} · {member.vipExpiresAt?.[id] ? `到期 ${new Date(member.vipExpiresAt[id]!).toLocaleString()}` : "长期有效"}</li>
-            ))}
-          </ul>
-        )}
+        {prompt && <p className="text-sm text-amber-200">{prompt}</p>}
+        {success && <p role="status" className="text-sm text-emerald-300">{success}</p>}
+        <ul aria-label="我的权益" className="grid divide-y divide-slate-800 rounded-xl border border-slate-800 bg-slate-900 px-4">
+          {VIP_TYPES.map(({ id, label }) => {
+            const enabled = memberships.some(item => item.id === id);
+            if (!enabled && (id === "bl" || id === "adult")) return null;
+            const expiry = member.vipExpiresAt?.[id];
+            const remaining = expiry ? Date.parse(expiry) - now : Infinity;
+            const soon = enabled && remaining <= 7 * 86400000;
+            const Icon = id === "cinema" ? Film : Tv;
+            return (
+              <li key={id} className="flex items-center gap-3 py-4">
+                <Icon aria-hidden className={enabled ? "size-5 shrink-0 text-emerald-300" : "size-5 shrink-0 text-slate-500"} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center justify-between gap-1">
+                    <span className="text-sm font-medium">{label.replace(/ VIP$/, "")}</span>
+                    <span className={soon ? "text-xs text-amber-200" : enabled ? "text-xs text-emerald-300" : "text-xs text-slate-400"}>
+                      {soon ? "即将到期" : enabled ? "已开通" : remaining <= 0 ? "已到期" : "未开通"}
+                    </span>
+                  </div>
+                  {enabled && <p className="mt-1 text-xs text-slate-400">{expiry
+                    ? `${new Date(expiry).toLocaleString("zh-CN", { dateStyle: "medium", timeStyle: "short" })} 到期`
+                    : "长期有效"}</p>}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
         <form className="grid gap-3" onSubmit={redeem}>
-          <Label htmlFor="vip-code">VIP 兑换码</Label>
-          <Input id="vip-code" autoComplete="off" spellCheck={false} required value={code} onChange={(event) => setCode(event.target.value)} />
-          {error && <p role="alert" className="text-sm text-rose-300">{error}</p>}
-          <Button type="submit" disabled={loading}>{loading ? "正在兑换…" : "兑换"}</Button>
+          <Label htmlFor="vip-code">开通或续期</Label>
+          <p className="text-xs leading-5 text-slate-400">新权益立即生效，已有权益从到期日续期。</p>
+          <Input id="vip-code" placeholder="输入 VIP 兑换码" disabled={loading} autoComplete="off" spellCheck={false} required value={code} onChange={(event) => setCode(event.target.value)} />
+          {error && <p role="alert" className="text-sm text-rose-200">{error}</p>}
+          <Button type="submit" className="min-h-11" disabled={loading || !code.trim()}>{loading ? "正在兑换…" : "兑换"}</Button>
         </form>
+        {open && <details className="grid gap-3 text-sm">
+          <summary className="cursor-pointer py-2 text-slate-300">兑换与权益变更记录</summary>
+          <VipHistory key={success} />
+        </details>}
       </div>
     </dialog>
   );
 }
 
-export function VipCodeIssuer() {
-  const [type, setType] = useState<VipType>("cinema");
+export function VipHistory({ id }: { id?: string }) {
+  const [entries, setEntries] = useState<VipChange[]>();
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let current = true;
+    getVipHistory(id).then(data => {
+      if (current) setEntries(data);
+    }).catch(e => {
+      if (current) setError(errorMessage(e, "无法加载记录"));
+    });
+    return () => { current = false; };
+  }, [id]);
+  if (!entries?.length) return <p className="text-sm text-slate-400">{error || (entries ? "暂无变更记录" : "正在加载…")}</p>;
+  const actions = { redeem: "兑换", extend: "开通或续期", permanent: "设为永久", cancel: "取消" };
+  return (
+    <ol className="grid max-h-60 gap-3 overflow-y-auto text-sm">
+      {entries.map((entry, i) => (
+        <li key={i}>
+          {actions[entry.action]} · {VIP_TYPES.filter(p => entry.types.includes(p.id)).map(p => p.label).join("、")}
+          {entry.durationDays ? ` · ${entry.durationDays} 天` : ""}
+          <p className="text-xs text-slate-400">{new Date(entry.at).toLocaleString()}{entry.codeHint && ` · 尾号 ${entry.codeHint}`}</p>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+export function VipCodeIssuer({ presets, change, refresh }: {
+  presets: VipPreset[];
+  change: (command: VipCommand) => Promise<boolean>;
+  refresh: () => void;
+}) {
+  const [count, setCount] = useState("1");
+  const [types, setTypes] = useState<VipType[]>(["cinema", "short-drama"]);
+  const [name, setName] = useState("");
   const [durationDays, setDurationDays] = useState("30");
   const [issued, setIssued] = useState<Awaited<ReturnType<typeof issueVipCode>>>();
   const [loading, setLoading] = useState(false);
@@ -111,7 +184,8 @@ export function VipCodeIssuer() {
     setCopied(false);
     setError("");
     try {
-      setIssued(await issueVipCode(type, Number(durationDays)));
+      setIssued(await issueVipCode(types, Number(durationDays), Number(count)));
+      refresh();
     } catch (cause) {
       setError(errorMessage(cause, "发码失败，请稍后重试。"));
     } finally {
@@ -122,7 +196,7 @@ export function VipCodeIssuer() {
   async function copyCode() {
     if (!issued) return;
     try {
-      await navigator.clipboard.writeText(issued.code);
+      await navigator.clipboard.writeText(issued.codes.join("\n"));
       setCopied(true);
     } catch {
       setError("无法访问剪贴板，请手动复制。");
@@ -130,27 +204,54 @@ export function VipCodeIssuer() {
   }
 
   return (
-    <section className="grid gap-4 rounded-xl border border-slate-800 p-4">
+    <section className="grid min-w-0 grid-cols-1 gap-4 rounded-xl border border-slate-800 p-4">
       <h2 className="text-lg font-semibold">发行 VIP 兑换码</h2>
-      <p className="text-sm text-slate-400">兑换码可随时使用一次。VIP 自兑换起生效，同类型续期从当前到期日算起。</p>
-      <form className="grid gap-3" onSubmit={issue}>
-        <Label htmlFor="vip-type">VIP 类型</Label>
-        <select id="vip-type" className="h-10 rounded-md border border-input bg-background px-3" value={type} onChange={(event) => setType(event.target.value as VipType)}>
-          {VIP_TYPES.map((plan) => <option key={plan.id} value={plan.id}>{plan.label}</option>)}
-        </select>
+      <p className="text-sm text-slate-400">兑换码可随时使用一次。VIP 自兑换起生效，各项权益独立续期，已永久拥有的权益会跳过。</p>
+      <form className="grid min-w-0 grid-cols-1 gap-3" onSubmit={issue}>
+        <fieldset disabled={loading} className="grid min-w-0 grid-cols-1 gap-3">
+          <legend className="mb-2 text-sm font-medium">会员权益（可多选）</legend>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {VIP_TYPES.map(({ id, label }) => (
+              <label key={id} className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border border-input px-3 text-sm has-[:checked]:border-emerald-400 has-[:checked]:bg-emerald-400/10">
+                <input type="checkbox" className="size-4 accent-emerald-400" checked={types.includes(id)}
+                  onChange={event => setTypes(event.target.checked ? [...types, id] : types.filter(type => type !== id))} />
+                {label}
+              </label>
+            ))}
+          </div>
+          {presets.map(item => (
+            <div key={item.name} className="flex gap-2">
+              <Button type="button" variant="outline" className="min-w-0 flex-1" onClick={() => { setTypes(item.types); setDurationDays(String(item.durationDays)); }}>
+                <span className="truncate">{item.name} · {item.durationDays} 天</span>
+              </Button>
+              <Button type="button" variant="ghost" aria-label={`删除套餐${item.name}`}
+                onClick={() => { if (confirm(`删除套餐「${item.name}」？`)) void change({ action: "remove", name: item.name }); }}>删除</Button>
+            </div>
+          ))}
+          <div className="flex gap-2">
+            <Input className="min-w-0" aria-label="套餐名称" placeholder="套餐名称" maxLength={24}
+              value={name} onChange={event => setName(event.target.value)} />
+            <Button type="button" variant="outline" disabled={!types.length || !name.trim() || presets.some(p => p.name === name.trim())}
+              onClick={async () => {
+                if (await change({ action: "save", preset: { name: name.trim(), types, durationDays: Number(durationDays) } })) setName("");
+              }}>保存套餐</Button>
+          </div>
+        </fieldset>
         <Label htmlFor="vip-duration">会员有效期（天）</Label>
         <Input id="vip-duration" type="number" min={1} max={VIP_MAX_DURATION_DAYS} step={1} required value={durationDays} onChange={(event) => setDurationDays(event.target.value)} />
-        <Button type="submit" disabled={loading}>{loading ? "正在生成…" : "生成兑换码"}</Button>
+        <Label htmlFor="vip-count">生成数量（最多 50 个）</Label>
+        <Input id="vip-count" type="number" min={1} max={50} required value={count} onChange={e => setCount(e.target.value)} />
+        <Button type="submit" disabled={loading || !types.length}>{loading ? "正在生成…" : "生成兑换码"}</Button>
       </form>
       {issued && (
-        <div className="grid gap-2">
-          <Label htmlFor="issued-vip-code">兑换码</Label>
-          <Input id="issued-vip-code" readOnly value={issued.code} />
-          <p className="text-sm">{VIP_TYPES.find(({ id }) => id === issued.type)?.label} · {issued.durationDays} 天</p>
+        <div className="grid min-w-0 grid-cols-1 gap-2">
+          <Label htmlFor="issued-vip-code">共 {issued.codes.length} 个，离开前请复制保存完整码</Label>
+          <textarea wrap="off" className="min-w-0 w-full rounded-md bg-slate-950 p-2 font-mono text-[11px] sm:text-xs" id="issued-vip-code" readOnly rows={Math.min(8, issued.codes.length + 1)} value={issued.codes.join("\n")} />
+          <p className="text-sm">{VIP_TYPES.filter(({ id }) => issued.types.includes(id)).map(plan => plan.label).join(" + ")} · {issued.durationDays} 天</p>
           <Button type="button" variant="outline" onClick={() => void copyCode()}>{copied ? "已复制" : "复制兑换码"}</Button>
         </div>
       )}
-      {error && <p role="alert" className="text-sm text-rose-300">{error}</p>}
+      {error && <p role="alert" className="text-sm text-rose-200">{error}</p>}
     </section>
   );
 }

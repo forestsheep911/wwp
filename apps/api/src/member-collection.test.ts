@@ -108,3 +108,26 @@ test("conditional storage permits only one concurrent writer",async()=>{
     assert.equal(outcomes.filter(item=>item.status==="fulfilled").length,1);
   }finally{await rm(root,{recursive:true,force:true});}
 });
+
+test("a restricted saved work stays private through preview, replace and reactivation", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "wwp-collection-visibility-"));
+  try {
+    const work = movie("123", "private-work");
+    const service = new MemberCollectionService(new LocalCollectionDocumentStore(root), async () => [work]);
+    const viewer = service.forViewer({ role: "member", vipTypes: ["cinema"] });
+    const saved = await viewer.mark("a", work.assetKey, "wantToWatch", true, "0");
+    assert.equal(saved.entries.length, 1);
+    work.metadata = { ...work.metadata, catalogSection: "extras", accessGroups: ["bl"] };
+    assert.deepEqual((await viewer.get("a")).entries, []);
+    await assert.rejects(viewer.mark("a", work.assetKey, "wantToWatch", false, saved.revision), /未找到/);
+    const preview = await viewer.preview("a", { records: [record("456")] }, "replace");
+    assert.equal(preview.catalogCount, 0);
+    assert.deepEqual(preview.rows.map(r => r.subjectId), ["456"]);
+    const replaced = await viewer.commit("a", preview.id, true);
+    assert.equal(replaced.entries.length, 1);
+    const renewed = service.forViewer({ role: "member", vipTypes: ["cinema", "bl"], contentScopes: ["extras", "bl"] });
+    assert.ok((await renewed.get("a")).entries.some(entry => entry.assetKey === work.assetKey));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
