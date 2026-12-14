@@ -30,7 +30,7 @@ try {
     const sourceUrl = "https://media.example.test/" + key;
     await index.upsertResult({
       assetKey: key, title: key, source: "notion", sourceUrl, summary: "", durationLabel: "",
-      updatedAt: "2026-10-01", metadata: key === "film" ? { kind: "movie" } : { catalogSection: "extras" },
+      updatedAt: "2026-10-01", metadata: key === "film" ? { kind: "movie" } : { catalogSection: "extras", accessGroups: ["bl"] },
       variants: [{ assetKey: key + "-video", label: "HD", kind: "video", summary: "", sourceUrl }]
     });
   }
@@ -93,7 +93,22 @@ try {
   await member.getByText("查看权益与兑换").click();
   assert.equal(await member.locator("#vip-code").count(), 1);
   await member.getByRole("dialog").getByText("即将到期", { exact: true }).waitFor();
+  const center = member.getByRole("dialog");
+  assert.doesNotMatch(await center.innerText(), /成人/);
+  for (const width of [320, 390, 1200]) {
+    await member.setViewportSize({ width, height: 820 });
+    assert.ok(await center.evaluate(el => el.scrollWidth <= el.clientWidth));
+    for (const [plan, prices] of [["普通影视", [5, 13, 48]], ["BL 短剧", [3, 8, 28]]]) {
+      const fees = await center.getByRole("region", { name: plan }).locator("dd").allTextContents();
+      assert.deepEqual(fees.map(value => Number(value.match(/¥([0-9]+)/)?.[1])), prices);
+    }
+    if (process.env.WWP_VIP_SCREENSHOTS) {
+      await center.screenshot({ path: path.join(process.env.WWP_VIP_SCREENSHOTS, "vip-" + width + ".png") });
+    }
+  }
+  await member.setViewportSize({ width: 360, height: 800 });
   await admin.goto(origin + "/admin/invites");
+  await admin.getByLabel("BL 短剧 VIP").check();
   await admin.getByLabel("套餐名称").fill("双权益");
   await click(admin, "保存套餐");
   await admin.getByText("双权益 · 30 天").waitFor();
@@ -123,7 +138,7 @@ try {
   await click(admin, "设为永久");
   await admin.getByText("永久", { exact: true }).waitFor();
   await click(admin, "取消权益");
-  await admin.getByText(/取消 · 电影和剧集/).waitFor();
+  await admin.getByText(/取消 · 普通影视/).waitFor();
   await member.getByRole("dialog").getByLabel("关闭").click();
   await member.getByText("查看权益与兑换").click();
   await member.getByRole("dialog").getByText(/已开通 1 项权益/).waitFor();

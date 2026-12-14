@@ -20,29 +20,33 @@ interface EmailAccount {
   reset?: { hash: string; expiresAt: number };
 }
 
-// Original grants included cinema and, for special sections, ordinary shorts.
-function legacyTypes(type: VipType): VipType[] {
-  if (type === "cinema") return ["cinema"];
-  if (type === "short-drama") return ["cinema", type];
-  return ["cinema", "short-drama", type];
+type StoredType = VipType | "short-drama";
+
+function currentTypes(types: StoredType[]): VipType[] {
+  return [...new Set(types.map(type => type === "short-drama" ? "cinema" : type))];
+}
+
+// Pre-mask plans also granted the public library. Later independent grants did not.
+function legacyTypes(type: StoredType): VipType[] {
+  return currentTypes(["cinema", type]);
 }
 
 function independentAccount(account: EmailAccount): EmailAccount {
-  if (account.independentVip) return account;
-  const permanent = new Set((account.vipTypes ?? []).flatMap(legacyTypes));
+  const permanent = new Set((account.vipTypes ?? []).flatMap(type =>
+    account.independentVip ? currentTypes([type]) : legacyTypes(type)));
   const dates: VipExpirations = {};
-  for (const { id } of VIP_TYPES) {
-    const date = account.vipExpiresAt?.[id];
-    if (!date) continue;
-    for (const type of legacyTypes(id)) {
-      if (!permanent.has(type) && Date.parse(date) > (Date.parse(dates[type] ?? "") || 0)) dates[type] = date;
+  for (const [key, date] of Object.entries(account.vipExpiresAt ?? {})) {
+    if (key !== "short-drama" && !VIP_TYPES.some(p => p.id === key)) continue;
+    const type = key as StoredType;
+    for (const id of account.independentVip ? currentTypes([type]) : legacyTypes(type)) {
+      if (!permanent.has(id) && Date.parse(date) > (Date.parse(dates[id] ?? "") || 0)) dates[id] = date;
     }
   }
   return { ...account, independentVip: true, vipTypes: [...permanent], vipExpiresAt: dates };
 }
 
 interface VipCode {
-  type?: VipType;
+  type?: StoredType;
   mask?: number;
   durationDays?: number;
   redeemedBy?: string;
@@ -57,8 +61,10 @@ function validDays(days: unknown) {
 }
 
 function offerTypes(offer: VipCode) {
-  return offer.type ? legacyTypes(offer.type) : VIP_TYPES
-    .filter(({ id }) => (offer.mask ?? 0) & VIP_BITS[id]).map(({ id }) => id);
+  if (offer.type) return legacyTypes(offer.type);
+  const mask = offer.mask ?? 0;
+  return VIP_TYPES.filter(({ id }) => (mask & VIP_BITS[id]) ||
+    (id === "cinema" && (mask & VIP_BITS["short-drama"]))).map(({ id }) => id);
 }
 
 function changeRow(id: string, value: VipChange) {
@@ -142,7 +148,7 @@ export class Membership {
       vipTypes: active.map(({ id }) => id),
       vipExpiresAt,
       canPlay: active.length > 0,
-      contentScopes: normalizeAccessScopes(active.flatMap(({ scopes }) => [...scopes]))
+      contentScopes: normalizeAccessScopes(["extras", ...active.flatMap(({ scopes }) => [...scopes])])
     };
   }
 
@@ -176,7 +182,7 @@ export class Membership {
 
   async history(id: string) {
     const rows = await this.store.listMembership<VipChange>(`history:${id}:`);
-    return [...rows.values()].map(row => row.value).sort((a, b) => b.at.localeCompare(a.at));
+    return [...rows.values()].map(({ value }) => ({ ...value, types: currentTypes(value.types) })).sort((a, b) => b.at.localeCompare(a.at));
   }
 
   async dashboard(): Promise<VipDashboard> {
@@ -200,7 +206,7 @@ export class Membership {
       redeemedBy: value.redeemedBy, revokedAt: value.revokedAt
     })).sort((a, b) => (b.issuedAt ?? "").localeCompare(a.issuedAt ?? ""));
     const presets = await this.store.readMembership<VipPreset[]>("settings:vip");
-    return { users, offers, presets: presets?.value ?? [] };
+    return { users, offers, presets: (presets?.value ?? []).map(p => ({ ...p, types: currentTypes(p.types) })) };
   }
 
   async manage(command: VipCommand) {
@@ -233,6 +239,7 @@ export class Membership {
       return this.store.writeMembership([{ key, version: row?.version, value }]);
     }
     const { action, type, id, revision, durationDays } = command;
+    if (type === "adult" && action !== "cancel") return false;
     if (!["extend", "permanent", "cancel"].includes(action) || !VIP_TYPES.some(p => p.id === type)
       || typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id)
       || (action === "extend" && !validDays(durationDays))) return false;

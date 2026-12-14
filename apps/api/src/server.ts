@@ -14,6 +14,7 @@ import http from "node:http";
 import path from "node:path";
 import { URL } from "node:url";
 import {
+  canBrowseResult,
   canAccessExtrasSection,
   canAccessResult,
   durationMs,
@@ -130,6 +131,7 @@ const tspdtBrowseStore = createTspdtBrowseStore();
 const accessStore = createAccessStore();
 const membership = new Membership(accessStore);
 const browseOnlyResponses = new WeakSet<http.ServerResponse>();
+const catalogViewers = new WeakMap<http.ServerResponse, AccessIdentity>();
 const sessionStore = createSessionStore();
 const workerTrigger = new CacheWorkerTrigger();
 const aliyunOssPoc = createAliyunOssPoc();
@@ -379,7 +381,7 @@ function publicIdentitiesForIdentity(identity: AccessIdentity | undefined): Publ
   return publicIdentities.filter((entry) => {
     if (entry.kind === "person") return true;
     const owner = publicIdentityResultByKey.get(entry.key);
-    return !!owner && !owner.metadata?.hideFromWebsite && canAccessResult(owner, identity);
+    return !!owner && !owner.metadata?.hideFromWebsite && (entry.kind === "video" ? canAccessResult(owner, identity) : canBrowseResult(owner, identity));
   });
 }
 const mediaAddressFields = new Set(["sourceUrl", "downloadUrl", "playbackUrl", "mediaUrl", "trailerUrl"]);
@@ -413,7 +415,8 @@ function sendJson(response: http.ServerResponse, statusCode: number, payload: un
     "Content-Type": "application/json; charset=utf-8",
     ...headers
   });
-  response.end(JSON.stringify(publicPayload(payload, browseOnlyResponses.has(response))));
+  const viewer = catalogViewers.get(response);
+  response.end(JSON.stringify(publicPayload(payload, browseOnlyResponses.has(response), viewer)));
 }
 
 function headerValue(value: string | string[] | undefined) {
@@ -1646,7 +1649,7 @@ async function handleSearch(
   const rawResults = requestedSection === "extras" && !extrasAllowed
     ? []
     : searchFilms(await searchIndex.listAllResults(), query, 100, { section: requestedSection });
-  const searchResults = rawResults.filter((result) => canAccessResult(result, identity));
+  const searchResults = rawResults.filter((result) => canBrowseResult(result, identity));
   rememberResults(searchResults);
   const line = optionalPlaybackLine(url.searchParams.get("line"));
   const results = await enrichResultsWithCache(searchResults, line);
@@ -1674,7 +1677,7 @@ async function handleLibraryAsset(
   const startedAt = Date.now();
   const searchLoad = await loadSearchResults(assetKey);
   const result = findSearchResultByAssetKey(searchLoad.results, assetKey);
-  if (!result || !canAccessResult(result, identity)) {
+  if (!result || !canBrowseResult(result, identity)) {
     sendJson(response, 404, { error: "片目不存在或已不再公开。" });
     return;
   }
@@ -2116,7 +2119,7 @@ async function handleBrowseAssets(
       browseSnapshotCache.set(snapshotKey, sortedResults);
     }
   }
-  const accessibleResults = sortedResults.filter((result) => canAccessResult(result, identity));
+  const accessibleResults = sortedResults.filter((result) => canBrowseResult(result, identity));
   const identityFilteredResults = personWorkIds
     ? accessibleResults.filter((result) => {
       const workId = result.metadata?.work?.workId ?? result.metadata?.workId;
@@ -2256,7 +2259,7 @@ async function serveStaticTspdtBrowse(
     }
 
     const publicResults = publicLibraryResults(state.entries.map((entry) => entry.result))
-      .filter((result) => canAccessResult(result, options.identity));
+      .filter((result) => canBrowseResult(result, options.identity));
     const catalogRevision = `tspdt:${state.generatedAt}:${publicResults.length}`;
     const pagination = resolveBrowseOffset({
       requestedOffset: options.offset,
@@ -5278,6 +5281,9 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
       if (!identity) {
         return;
       }
+      if (identity.emailAccount && /^\/api\/(?:search|browse-assets|library-assets|people|site-statistics)(?:\/|$)/.test(pathname)) {
+        catalogViewers.set(response, identity);
+      }
       if (identity.canPlay === false) {
         browseOnlyResponses.add(response);
         if (/^\/api\/(?:assets|cached-assets|cache|direct-download|credit-preview|playback|playback-admission|media|hls|oss-playback)(?:\/|$)/.test(pathname)) {
@@ -5755,7 +5761,9 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
     const resolvePublicMatch = pathname.match(/^\/api\/public-resolve\/(work|person|video)\/([^/]+)$/);
     if (request.method === "GET" && resolvePublicMatch) {
       const entry = publicIdentity(resolvePublicMatch[1] as PublicIdentity["kind"], decodeURIComponent(resolvePublicMatch[2]));
-      const allowed = entry && (entry.kind === "person" || await canIdentityAccessAssetKey(entry.key, identity));
+      const allowed = entry && (entry.kind === "person" || (entry.kind === "work"
+        ? canBrowseResult(publicIdentityResultByKey.get(entry.key), identity)
+        : await canIdentityAccessAssetKey(entry.key, identity)));
       sendJson(response, allowed ? 200 : 404, allowed ? entry : { error: "内容不存在或已不再公开。" }); return;
     }
     if (request.method === "GET" && pathname === "/api/search") {

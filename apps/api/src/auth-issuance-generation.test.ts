@@ -70,7 +70,7 @@ async function fixture(t: TestContext) {
     },
     requestDevice: () => ({ device: "isolated-http-test" }), requestIp: () => "127.0.0.1",
     membership: { identity: access.getMemberIdentity.bind(access) },
-    browseOnlyResponses: new WeakSet(), publicPayload: (value: unknown) => value,
+    catalogViewers: new WeakMap(), browseOnlyResponses: new WeakSet(), publicPayload: (value: unknown) => value,
     invitationCodeFromInput: (value: string) => value, passcodeValidationError: () => undefined,
     logInfo() {}, logWarn() {}, logError() {}, durationMs: () => 0,
     sendInvitationClaimError: (_reason: unknown, response: http.ServerResponse) => { response.writeHead(400); response.end(); },

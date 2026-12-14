@@ -45,12 +45,13 @@ function MemberEditor({ user, now, change }: { user: VipUser; now: number; chang
           <select className={selectStyle} aria-label="调整权益" value={type} onChange={e => setType(e.target.value as VipType)}>
             {VIP_TYPES.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
           </select>
+          {type === "adult" && <p className="text-xs text-slate-400">成人权益仅通过管理员发放的兑换码开通或续期。</p>}
           <label className="grid gap-2 text-sm">增加天数
-            <Input type="number" min={1} max={VIP_MAX_DURATION_DAYS} required value={duration} disabled={days === Infinity} onChange={e => setDuration(e.target.value)} />
+            <Input type="number" min={1} max={VIP_MAX_DURATION_DAYS} required value={duration} disabled={type === "adult" || days === Infinity} onChange={e => setDuration(e.target.value)} />
           </label>
           <div className="grid grid-cols-2 gap-2 lg:flex lg:flex-wrap [&>button]:min-h-11">
-            <Button type="submit" disabled={days === Infinity}>{days ? "延长权益" : "开通权益"}</Button>
-            <Button type="button" disabled={days === Infinity} variant="outline" onClick={() => apply("permanent")}>设为永久</Button>
+            <Button type="submit" disabled={type === "adult" || days === Infinity}>{days ? "延长权益" : "开通权益"}</Button>
+            <Button type="button" disabled={type === "adult" || days === Infinity} variant="outline" onClick={() => apply("permanent")}>设为永久</Button>
             <Button type="button" disabled={!days} variant="ghost" className="col-span-2 text-rose-200" onClick={() => apply("cancel")}>取消权益</Button>
           </div>
         </form>
@@ -175,7 +176,7 @@ export function VipAdmin({ codesOnly = false }: { codesOnly?: boolean }) {
           </div>
         ) : (
           <>
-            <dl className="grid grid-cols-2 gap-2 sm:grid-cols-5 max-sm:[&>div]:flex max-sm:[&>div]:items-center max-sm:[&>div]:justify-between max-sm:[&>div]:gap-1 max-sm:[&>div]:p-2">
+            <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3 max-sm:[&>div]:flex max-sm:[&>div]:items-center max-sm:[&>div]:justify-between max-sm:[&>div]:gap-1 max-sm:[&>div]:p-2">
               {vipReport(data, now).map(({ label, count }) => (
                 <div key={label} className="rounded-lg border border-slate-800 p-3">
                   <dt className="text-xs text-slate-400">{label}</dt>

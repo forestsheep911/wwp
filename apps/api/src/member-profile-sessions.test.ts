@@ -47,7 +47,7 @@ async function fixture(t: TestContext) {
     sessionStore: sessions,
     passcodeValidationError: () => undefined,
     membership: { identity: async () => member },
-    browseOnlyResponses: new WeakSet(), publicPayload: (value: unknown) => value,
+    catalogViewers: new WeakMap(), browseOnlyResponses: new WeakSet(), publicPayload: (value: unknown) => value,
     logInfo() {}, logWarn() {}, logError() {}, durationMs: () => 0,
     sendAuthenticatedSession: () => assert.fail("an authenticated profile mutation must preserve the current session")
   });

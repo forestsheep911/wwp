@@ -15,15 +15,15 @@ test("VIP report counts people once and separately counts each active entitlemen
       user("a", { cinema: end, bl: end }),
       user("b", { cinema: "permanent" }),
       user("c", { adult: new Date(now).toISOString() }),
-      user("d", { "short-drama": end }, false),
+      user("d", { cinema: end }, false),
       user("e", {})
     ],
     offers: [{ ...offer, id: "1" }, { ...offer, id: "2", redeemedBy: "a" }, { ...offer, id: "3", revokedAt: end }],
     presets: []
   }, now);
   assert.deepEqual(Object.fromEntries(report.map(row => [row.label, row.count])), {
-    "注册账号": 5, "有效会员": 2, "7 天内有权益到期": 1, "电影和剧集 VIP": 2,
-    "普通短剧 VIP": 0, "BL 短剧 VIP": 1, "成人向 VIP": 0,
+    "注册账号": 5, "有效会员": 2, "7 天内有权益到期": 1, "普通影视 VIP": 2,
+    "BL 短剧 VIP": 1, "成人向 VIP": 0,
     "未使用兑换码": 1, "已使用兑换码": 1, "已作废兑换码": 1
   });
 });

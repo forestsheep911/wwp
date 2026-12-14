@@ -4,6 +4,7 @@ import {
   canAccessExtrasSection,
   VIP_TYPES,
   canAccessResult,
+  canBrowseResult,
   contentScopeDisplayLabel,
   EXTRAS_ACCESS_SCOPE,
   isExtrasResult,
@@ -71,21 +72,23 @@ test("canAccessResult enforces extras section gate and per-group restrictions", 
   assert.equal(canAccessResult(blShort, blWithoutExtras), false);
 });
 
-test("all nonempty VIP combinations expose only the selected catalogs", () => {
+test("ordinary films and shorts share playback, sensitive catalogs are private and adult overrides BL", () => {
   const results = [
     { metadata: { catalogSection: "library" } },
     { metadata: { catalogSection: "extras" } },
     { metadata: { catalogSection: "extras", accessGroups: ["bl"] } },
-    { metadata: { catalogSection: "extras", accessGroups: ["adult"] } }
+    { metadata: { catalogSection: "extras", accessGroups: ["adult"] } },
+    { metadata: { catalogSection: "extras", accessGroups: ["BL", "成人向"] } },
+    { metadata: { catalogSection: "extras", accessGroups: ["BL成人"] } }
   ] as const;
-  for (let mask = 1; mask < 16; mask++) {
+  for (let mask = 0; mask < 8; mask++) {
     const active = VIP_TYPES.filter((_, index) => mask & (1 << index));
-    const identity = {
-      vipTypes: active.map(plan => plan.id),
-      contentScopes: active.flatMap(plan => [...plan.scopes])
-    };
+    const identity = { vipTypes: active.map(plan => plan.id), contentScopes: ["extras", ...active.flatMap(plan => [...plan.scopes])] };
     results.forEach((result, index) => {
-      assert.equal(canAccessResult(result, identity), Boolean(mask & (1 << index)), String(mask));
+      const right = [1, 1, 2, 4, 4, 4][index];
+      assert.equal(canAccessResult(result, identity), Boolean(mask & right));
+      assert.equal(canBrowseResult(result, identity), right === 1 || Boolean(mask & right));
     });
+    assert.equal(canAccessResult({ metadata: { accessGroups: ["bl", "adult", "family"] } }, identity), false);
   }
 });

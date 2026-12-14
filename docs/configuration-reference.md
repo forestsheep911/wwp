@@ -20,10 +20,18 @@ codes. Each selected entitlement starts at redemption or extends its existing
 expiry, skipping permanent grants. A code remains unused if all its grants
 are already permanent.
 
-Films and series share one right. Ordinary shorts, BL and adult catalogs are
-independent. Music and comics are reserved. Existing accounts and previously
-issued codes retain their original coverage. Passcode accounts keep their
-assigned scopes. History starts when this version is installed. Earlier
+For email accounts, **普通影视** covers films, series and ordinary shorts.
+All email members can browse their listings and details. Playback and downloads
+require the grant. BL shorts have their own grant. Only an admin-issued code
+can unlock or renew adult content, which has no public price listing. Tag adult
+BL works with the adult access group. Adult takes precedence over BL, while
+other custom groups remain required. The site displays offline rates from
+`PUBLIC_PLANS` for 30, 90 and 365 days. It does not process payments.
+
+The combined right inherits the later of the two old expiry dates or permanent
+status. Old codes containing both rights extend the combined grant only once.
+Music and comics remain reserved. Passcode accounts keep their assigned scopes.
+History starts when this version is installed. Earlier
 redemptions may lack timestamps. The member inbox shows the current 7-, 3-
 or 1-day reminder when fetched. Renewing or cancelling replaces or clears it.
 

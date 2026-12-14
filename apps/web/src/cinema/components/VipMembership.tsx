@@ -1,6 +1,6 @@
-import { Film, Tv, X } from "lucide-react";
+import { Clapperboard, Film, X } from "lucide-react";
 import { type FormEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { VIP_MAX_DURATION_DAYS, VIP_TYPES, type VipChange, type VipPreset, type VipCommand, type AuthCheckResponse, type VipType } from "@wwpdw/shared";
+import { PUBLIC_PLANS, VIP_TERMS, VIP_MAX_DURATION_DAYS, VIP_TYPES, type VipChange, type VipPreset, type VipCommand, type AuthCheckResponse, type VipType } from "@wwpdw/shared";
 import { errorMessage, getVipHistory, issueVipCode, redeemVipCode } from "../../api";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
@@ -78,13 +78,13 @@ export function VipMembershipDialog({ prompt, open, onOpenChange, member, onRede
       ref={dialogRef}
       aria-labelledby={titleId}
       aria-describedby={descriptionId}
-      className="fixed inset-x-0 top-auto bottom-0 m-0 max-h-[calc(100dvh-0.75rem)] w-full max-w-none overflow-y-auto overscroll-contain rounded-t-2xl border border-slate-800 bg-slate-950 text-slate-100 shadow-2xl backdrop:bg-black/70 backdrop:backdrop-blur-sm sm:m-auto sm:top-0 sm:w-[min(92vw,520px)] sm:rounded-lg"
+      className="fixed inset-x-0 top-auto bottom-0 m-0 max-h-[calc(100dvh-0.75rem)] w-full max-w-none overflow-y-auto overscroll-contain rounded-t-2xl border border-slate-800 bg-slate-950 text-slate-100 shadow-2xl backdrop:bg-black/70 backdrop:backdrop-blur-sm sm:m-auto sm:top-0 sm:w-[min(92vw,540px)] sm:rounded-2xl"
       onCancel={event => { event.preventDefault(); dismiss(); }}
       onClick={event => { if (event.target === event.currentTarget) dismiss(); }}
     >
-      <div className="relative grid gap-4 p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:p-6">
+      <div className="vip-center relative grid grid-cols-1 gap-4 p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:p-6">
         <header className="grid gap-1.5 pr-10">
-          <h2 id={titleId} className="text-xl font-semibold">会员中心</h2>
+          <h2 id={titleId} className="text-2xl font-semibold">会员中心</h2>
           <p id={descriptionId} className="truncate text-sm text-slate-400">
             {member.name} · {memberships.length ? `已开通 ${memberships.length} 项权益` : "浏览会员"}
           </p>
@@ -94,38 +94,61 @@ export function VipMembershipDialog({ prompt, open, onOpenChange, member, onRede
         </Button>
         {prompt && <p className="text-sm text-amber-200">{prompt}</p>}
         {success && <p role="status" className="text-sm text-emerald-300">{success}</p>}
-        <ul aria-label="我的权益" className="grid divide-y divide-slate-800 rounded-xl border border-slate-800 bg-slate-900 px-4">
-          {VIP_TYPES.map(({ id, label }) => {
-            const enabled = memberships.some(item => item.id === id);
-            if (!enabled && (id === "bl" || id === "adult")) return null;
-            const expiry = member.vipExpiresAt?.[id];
-            const remaining = expiry ? Date.parse(expiry) - now : Infinity;
-            const soon = enabled && remaining <= 7 * 86400000;
-            const Icon = id === "cinema" ? Film : Tv;
+        <div className="grid min-w-0 gap-3" aria-label="会员资费">
+          {PUBLIC_PLANS.map(plan => {
+            const enabled = memberships.some(item => item.id === plan.id);
+            const expiry = member.vipExpiresAt?.[plan.id];
+            const soon = enabled && expiry && Date.parse(expiry) - now <= 7 * 86400000;
+            const Icon = plan.id === "cinema" ? Film : Clapperboard;
             return (
-              <li key={id} className="flex items-center gap-3 py-4">
-                <Icon aria-hidden className={enabled ? "size-5 shrink-0 text-emerald-300" : "size-5 shrink-0 text-slate-500"} />
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center justify-between gap-1">
-                    <span className="text-sm font-medium">{label.replace(/ VIP$/, "")}</span>
-                    <span className={soon ? "text-xs text-amber-200" : enabled ? "text-xs text-emerald-300" : "text-xs text-slate-400"}>
-                      {soon ? "即将到期" : enabled ? "已开通" : remaining <= 0 ? "已到期" : "未开通"}
-                    </span>
+              <section key={plan.id} className="vip-plan" aria-label={plan.title}>
+                <div className="flex items-center gap-2.5">
+                  <span className="vip-plan-icon"><Icon size={19} aria-hidden /></span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <h3 className="font-semibold">{plan.title}</h3>
+                      <span className={soon ? "text-xs text-amber-200" : enabled ? "text-xs text-emerald-300" : "text-xs text-slate-400"}>
+                        {soon ? "即将到期" : enabled ? "已开通" : expiry ? "已到期" : "未开通"}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-xs leading-5 text-slate-400">{plan.description}</p>
                   </div>
-                  {enabled && <p className="mt-1 text-xs text-slate-400">{expiry
-                    ? `${new Date(expiry).toLocaleString("zh-CN", { dateStyle: "medium", timeStyle: "short" })} 到期`
-                    : "长期有效"}</p>}
                 </div>
-              </li>
+                {enabled && <p className="mt-2 text-xs tabular-nums text-emerald-300">
+                  {expiry ? `${new Date(expiry).toLocaleString("zh-CN", { dateStyle: "medium", timeStyle: "short" })} 到期` : "长期有效"}
+                </p>}
+                <dl className="vip-prices">
+                  {VIP_TERMS.map(({ title, days, months }, i) => {
+                    const saved = plan.prices[0] * months - plan.prices[i];
+                    return (
+                      <div key={days}>
+                        <dt>{title} · {days} 天</dt>
+                        <dd><span>¥</span>{plan.prices[i]}
+                          {saved > 0 && <small>省 {saved} 元</small>}
+                        </dd>
+                      </div>
+                    );
+                  })}
+                </dl>
+              </section>
             );
           })}
-        </ul>
-        <form className="grid gap-3" onSubmit={redeem}>
+          {memberships.some(item => item.id === "adult") && (
+            <p className="flex flex-wrap justify-between gap-1 px-1 text-sm">
+              <span>成人权益</span>
+              <span className="text-slate-400">{member.vipExpiresAt?.adult
+                ? `${new Date(member.vipExpiresAt.adult).toLocaleString("zh-CN")} 到期` : "长期有效"}</span>
+            </p>
+          )}
+        </div>
+        <form className="grid min-w-0 gap-2.5" onSubmit={redeem}>
           <Label htmlFor="vip-code">开通或续期</Label>
-          <p className="text-xs leading-5 text-slate-400">新权益立即生效，已有权益从到期日续期。</p>
-          <Input id="vip-code" placeholder="输入 VIP 兑换码" disabled={loading} autoComplete="off" spellCheck={false} required value={code} onChange={(event) => setCode(event.target.value)} />
+          <p className="text-sm leading-5 text-slate-400">请联系管理员获取兑换码，本站不在线收款。</p>
+          <div className="flex min-w-0 items-stretch gap-2">
+            <Input className="min-w-0 flex-1" id="vip-code" placeholder="输入 VIP 兑换码" disabled={loading} autoComplete="off" spellCheck={false} required value={code} onChange={event => setCode(event.target.value)} />
+            <Button type="submit" className="h-auto shrink-0 sm:h-auto" disabled={loading || !code.trim()}>{loading ? "正在兑换…" : "兑换"}</Button>
+          </div>
           {error && <p role="alert" className="text-sm text-rose-200">{error}</p>}
-          <Button type="submit" className="min-h-11" disabled={loading || !code.trim()}>{loading ? "正在兑换…" : "兑换"}</Button>
         </form>
         {open && <details className="grid gap-3 text-sm">
           <summary className="cursor-pointer py-2 text-slate-300">兑换与权益变更记录</summary>
@@ -169,7 +192,7 @@ export function VipCodeIssuer({ presets, change, refresh }: {
   refresh: () => void;
 }) {
   const [count, setCount] = useState("1");
-  const [types, setTypes] = useState<VipType[]>(["cinema", "short-drama"]);
+  const [types, setTypes] = useState<VipType[]>(["cinema"]);
   const [name, setName] = useState("");
   const [durationDays, setDurationDays] = useState("30");
   const [issued, setIssued] = useState<Awaited<ReturnType<typeof issueVipCode>>>();
@@ -238,6 +261,11 @@ export function VipCodeIssuer({ presets, change, refresh }: {
           </div>
         </fieldset>
         <Label htmlFor="vip-duration">会员有效期（天）</Label>
+        <div className="grid grid-cols-3 gap-2">
+          {VIP_TERMS.map(({ title, days }) => <Button key={days} type="button" variant="outline"
+            aria-pressed={durationDays === String(days)} className="px-1 text-xs aria-pressed:ring-1 aria-pressed:ring-emerald-400"
+            onClick={() => setDurationDays(String(days))}>{title} · {days} 天</Button>)}
+        </div>
         <Input id="vip-duration" type="number" min={1} max={VIP_MAX_DURATION_DAYS} step={1} required value={durationDays} onChange={(event) => setDurationDays(event.target.value)} />
         <Label htmlFor="vip-count">生成数量（最多 50 个）</Label>
         <Input id="vip-count" type="number" min={1} max={50} required value={count} onChange={e => setCount(e.target.value)} />

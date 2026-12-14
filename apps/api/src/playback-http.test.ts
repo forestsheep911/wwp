@@ -67,7 +67,7 @@ async function fixture(t: TestContext) {
     creditPolicyPayload: () => ({}), playbackReplayFreeHours: 24,
     playbackVideoCodec: async () => "hevc",
     emailAuthPaths: new Set(["/api/auth/email-register", "/api/auth/email-login", "/api/auth/forgot-password", "/api/auth/reset-password"]), membership: { identity: async (id: string) => ({ role: "member", memberId: id, memberName: id }) }, canIdentityAccessAssetKey: async () => true,
-    browseOnlyResponses: new WeakSet(), publicPayload: (value: unknown) => value,
+    catalogViewers: new WeakMap(), browseOnlyResponses: new WeakSet(), publicPayload: (value: unknown) => value,
     logWarn() {}, logInfo() {}, logError() {}, durationMs: () => 0,
     errorLogFields: () => ({}), internalServerErrorPayload: () => ({ error: "Isolated handler failure" })
   });

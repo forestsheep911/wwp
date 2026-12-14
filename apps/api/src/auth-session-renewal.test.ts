@@ -34,7 +34,7 @@ async function fixture(t: TestContext, absoluteDays = 90, activeMember = true) {
     accessStore: { getMemberIdentity: async () => activeMember ? { role: "member", memberId: "isolated-member" } : undefined },
     readCookie, csrfValid, requestOrigin, sessionCookie,
     logWarn() {}, logError() {}, membership: { identity: async () => activeMember ? { role: "member", memberId: "isolated-member" } : undefined },
-    browseOnlyResponses: new WeakSet(), publicPayload: (value: unknown) => value
+    catalogViewers: new WeakMap(), browseOnlyResponses: new WeakSet(), publicPayload: (value: unknown) => value
   });
   const server = http.createServer(async (request, response) => {
     try {

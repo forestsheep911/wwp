@@ -751,3 +751,52 @@ video {
 :root[data-theme="light"] [data-vip-panel] button.bg-slate-800\/45:hover {
   background-color: #cedce7;
 }
+
+.vip-center {
+  background: radial-gradient(ellipse 90% 34% at 90% 0%, color-mix(in srgb, var(--color-emerald-400) 13%, transparent), transparent);
+}
+.vip-plan {
+  min-width: 0;
+  border-radius: 16px;
+  padding: clamp(12px, 3vw, 18px);
+  background: color-mix(in srgb, var(--color-emerald-400) 5%, #0c1626);
+  border: 1px solid color-mix(in srgb, var(--color-emerald-400) 15%, #1c293a);
+}
+.vip-plan-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--color-emerald-400) 12%, transparent);
+  color: var(--color-emerald-300);
+}
+.vip-prices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-top: 1px solid #8499ac35;
+  margin-top: 12px;
+  padding-top: 12px;
+  text-align: center;
+}
+.vip-prices > div + div { border-left: 1px solid #8499ac35; }
+.vip-prices dt { font-size: 12px; color: #a9bdd2; }
+.vip-prices dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  font-size: 23px;
+  line-height: 1.3;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  margin-top: 4px;
+}
+.vip-prices dd span { font-size: 14px; margin-right: 2px; }
+.vip-prices small { font-size: 11px; margin-left: 5px; color: var(--color-emerald-300); }
+@media (max-width: 410px) {
+  .vip-prices small { flex-basis: 100%; margin-left: 0; }
+}
+:root[data-theme="light"] .vip-plan { background: #fff; border-color: #d3dfe7; }
+:root[data-theme="light"] .vip-prices dt { color: #52637a; }
+:root[data-theme="light"] :is(.vip-prices small, .vip-plan-icon) { color: var(--skin-accent-ink); }

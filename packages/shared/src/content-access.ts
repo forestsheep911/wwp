@@ -8,8 +8,7 @@ export const VIP_BITS = {
 } as const;
 
 export const VIP_TYPES = [
-  { id: "cinema", label: "电影和剧集 VIP", scopes: [] },
-  { id: "short-drama", label: "普通短剧 VIP", scopes: ["extras"] },
+  { id: "cinema", label: "普通影视 VIP", scopes: ["extras"] },
   { id: "bl", label: "BL 短剧 VIP", scopes: ["extras", "bl"] },
   { id: "adult", label: "成人向 VIP", scopes: ["extras", "adult"] }
 ] as const;
@@ -66,7 +65,14 @@ const SCOPE_ALIASES: Record<string, string> = {
   adult: "adult",
   "18+": "adult",
   成人: "adult",
-  成人向: "adult"
+  成人向: "adult",
+  成人短剧: "adult",
+  bl成人: "adult",
+  成人bl: "adult",
+  bl成人短剧: "adult",
+  成人bl短剧: "adult",
+  "bl 成人": "adult",
+  "成人 bl": "adult"
 };
 
 export function normalizeAccessScope(raw: string | undefined | null): string {
@@ -118,7 +124,9 @@ export function requiredAccessScopesForResult(
   result: { metadata?: AccessControlledMetadata } | undefined | null
 ): string[] {
   if (!result) return [];
-  const groups = normalizeAccessScopes(result.metadata?.accessGroups);
+  const tags = normalizeAccessScopes(result.metadata?.accessGroups);
+  // Adult takes precedence over BL. Keep other custom restrictions conjunctive.
+  const groups = tags.includes("adult") ? tags.filter(tag => tag !== "bl") : tags;
   if (isExtrasResult(result) && !groups.includes(EXTRAS_ACCESS_SCOPE)) {
     return [EXTRAS_ACCESS_SCOPE, ...groups];
   }
@@ -140,13 +148,23 @@ export function canAccessResult(
   if (!result || !identity) return false;
   if (identity.role === "admin") return true;
   const required = requiredAccessScopesForResult(result);
-  // Free accounts can browse the public library with media stripped by the API.
-  // Active email accounts receive playable results only. Passcodes retain scope rules.
-  if (identity.vipTypes?.length && !required.includes("bl") && !required.includes("adult")) {
-    const type = isExtrasResult(result) ? "short-drama" : "cinema";
-    if (!identity.vipTypes.includes(type)) return false;
+  if (identity.vipTypes && !required.includes("bl") && !required.includes("adult")) {
+    if (!identity.vipTypes.includes("cinema")) return false;
   }
   if (required.length === 0) return true;
   const granted = new Set(normalizeAccessScopes(identity.contentScopes));
   return required.every((scope) => granted.has(scope));
+}
+
+
+// Email members can inspect both ordinary catalogs before unlocking playback.
+export function canBrowseResult(
+  result: { metadata?: AccessControlledMetadata } | undefined | null,
+  identity: AccessControlledIdentity | undefined | null
+) {
+  if (!identity?.vipTypes) return canAccessResult(result, identity);
+  if (!result) return false;
+  const groups = requiredAccessScopesForResult(result);
+  if (groups.every(group => group === EXTRAS_ACCESS_SCOPE)) return true;
+  return canAccessResult(result, identity);
 }

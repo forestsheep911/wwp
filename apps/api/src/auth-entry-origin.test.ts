@@ -36,7 +36,7 @@ async function fixture(t: TestContext) {
     handleLogin: authHandler,
     handleEmailAuth: authHandler,
     handleResetMemberPasscode: authHandler,
-    emailAuthPaths: new Set(["/api/auth/email-register", "/api/auth/email-login", "/api/auth/forgot-password", "/api/auth/reset-password"]), browseOnlyResponses: new WeakSet(), publicPayload: (value: unknown) => value,
+    emailAuthPaths: new Set(["/api/auth/email-register", "/api/auth/email-login", "/api/auth/forgot-password", "/api/auth/reset-password"]), catalogViewers: new WeakMap(), browseOnlyResponses: new WeakSet(), publicPayload: (value: unknown) => value,
     logInfo() {}, logError() {}, durationMs: () => 0,
     errorLogFields: () => ({}), internalServerErrorPayload: () => ({ error: "isolated failure" })
   });

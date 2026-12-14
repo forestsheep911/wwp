@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { CollectionDocumentStore } from "@wwpdw/cache-store";
 import { CollectionConflict } from "@wwpdw/cache-store";
-import { canAccessResult, type AccessControlledIdentity, collectionDoubanId, collectionStatus, parseDoubanImport } from "@wwpdw/shared";
+import { canBrowseResult, type AccessControlledIdentity, collectionDoubanId, collectionStatus, parseDoubanImport } from "@wwpdw/shared";
 import type { CollectionPreview, CollectionPreviewRow, CollectionResponse, DoubanRecord, ImportStrategy, MemberCollectionEntry as Entry, SearchResult } from "@wwpdw/shared";
 import { publicLibraryResults } from "./public-library.js";
 
@@ -111,7 +111,7 @@ export class MemberCollectionService {
     const all = await this.catalog();
     const denied = new Set<string>();
     const allows = (item: SearchResult) => !this.viewer || this.viewer.role === "admin" ||
-      (!item.metadata?.hideFromWebsite && canAccessResult(item, this.viewer));
+      (!item.metadata?.hideFromWebsite && canBrowseResult(item, this.viewer));
     const catalog = all.filter(item => {
       if (allows(item)) return true;
       denied.add(item.assetKey);

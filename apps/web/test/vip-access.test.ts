@@ -8,9 +8,11 @@ test("restricted playback suggests the right public grant while keeping private 
   const shorts = { metadata: { catalogSection: "extras" as const } };
   const special = { metadata: { ...shorts.metadata, accessGroups: ["bl"] } };
   assert.equal(membershipPrompt(undefined, {}), "");
-  assert.match(membershipPrompt(viewer, {}), /电影和剧集/);
+  assert.match(membershipPrompt(viewer, {}), /普通影视/);
   assert.equal(membershipPrompt(cinema, {}), "");
-  assert.match(membershipPrompt(cinema, shorts), /普通短剧/);
-  assert.equal(membershipPrompt(cinema, special), "请兑换对应权益后再观看。");
+  assert.match(membershipPrompt(viewer, shorts), /普通影视/);
+  assert.equal(membershipPrompt({ ...cinema, contentScopes: ["extras"] }, shorts), "");
+  assert.match(membershipPrompt(cinema, special), /BL 短剧/);
+  assert.equal(membershipPrompt(cinema, { metadata: { accessGroups: ["adult", "bl"] } }), "请兑换对应权益后再观看。");
   assert.equal(membershipPrompt({ ...cinema, vipTypes: ["bl"], contentScopes: ["extras", "bl"] }, special), "");
 });
