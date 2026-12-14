@@ -725,11 +725,11 @@ export function availabilityLabel(variants: MediaVariant[] = []) {
   return variants.length ? copy.library.variantCount(variants.length) : "";
 }
 
-export function groupEpisodeVariantsBySpec(title: string, variants: MediaVariant[]) {
+export function groupEpisodeVariantsBySpec(title: string, variants: MediaVariant[], options: { allowSingle?: boolean } = {}) {
   const episodeVariants = variants
     .filter((variant) => typeof variantEpisodeNumber(variant) === "number")
     .sort(compareVariantsByEpisode);
-  if (episodeVariants.length < 2) {
+  if (episodeVariants.length < (options.allowSingle ? 1 : 2)) {
     return [];
   }
 

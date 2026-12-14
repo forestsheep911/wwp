@@ -47,6 +47,7 @@ import {
   displayVariantLabel,
   variantEpisodeLabel,
   variantEpisodeNumber,
+  variantSizeLabel,
   variantSpecText,
   variantsNeedDefaultEditionLabel,
   visibleTags
@@ -2729,6 +2730,8 @@ function MovieDetailView({
   </section>;
 }
 
+const episodePageSize = 50;
+
 function DetailPlaybackSelection({ result, pendingDownloadAssetKeys, onSelect, onDownload }: {
   result: ResultWithCache;
   pendingDownloadAssetKeys: string[];
@@ -2736,11 +2739,13 @@ function DetailPlaybackSelection({ result, pendingDownloadAssetKeys, onSelect, o
   onDownload: (result: ResultWithCache, variant: MediaVariant) => void;
 }) {
   const variants = sortedVariants(result.variants ?? []);
-  const groups = groupEpisodeVariantsBySpec(result.title, variants);
+  const groups = groupEpisodeVariantsBySpec(result.title, variants, { allowSingle: true })
+    .map(group => ({ ...group, episodes: expandWorkEpisodes(group.variants) }))
+    .filter(group => group.episodes.length > 1 || group.variants.length > 1);
   const groupedAssetKeys = new Set(groups.flatMap(group => group.variants.map(variant => variant.assetKey)));
   const standaloneVariants = variants.filter(variant => !groupedAssetKeys.has(variant.assetKey));
   const includeDefaultEdition = variantsNeedDefaultEditionLabel(variants);
-
+  const [rangeByGroup, setRangeByGroup] = useState<Record<string, number>>({});
   const [downloadGroup, setDownloadGroup] = useState<string>();
   const specs = standaloneVariants.map(variant => variantSpecText(result.title, variant, { includeDefaultEdition }));
 
@@ -2754,6 +2759,20 @@ function DetailPlaybackSelection({ result, pendingDownloadAssetKeys, onSelect, o
     );
   }
 
+  function episodeTileLabel(episode: (typeof groups)[number]["episodes"][number]) {
+    if (!episode.isChapter) return variantEpisodeLabel(episode.variant) ?? episode.label;
+    return episode.episodeNumber !== undefined ? `第${episode.episodeNumber}集` : episode.label;
+  }
+
+  function episodeRangeLabel(items: (typeof groups)[number]["episodes"]) {
+    const first = items[0]?.episodeNumber;
+    const lastItem = items.at(-1);
+    const last = lastItem && !lastItem.isChapter
+      ? lastItem.variant.metadata?.episodeEndNumber ?? lastItem.episodeNumber
+      : lastItem?.episodeNumber;
+    return first !== undefined && last !== undefined ? `${first}-${last}` : `${items.length} 集`;
+  }
+
   return (
     <section className="cinema-play-selection" aria-label="播放资源">
       <div className="cinema-play-selection-head">
@@ -2765,34 +2784,78 @@ function DetailPlaybackSelection({ result, pendingDownloadAssetKeys, onSelect, o
         )}
       </div>
       {groups.map(group => {
-        const downloading = downloadGroup === group.key;
+        // Chapter tiles can share a file. Offer each original just once in that case.
+        const hasChapters = group.episodes.some(episode => episode.isChapter);
+        const downloading = !hasChapters && downloadGroup === group.key;
+        const pages: Array<(typeof group.episodes)> = [];
+        for (let index = 0; index < group.episodes.length; index += episodePageSize) {
+          pages.push(group.episodes.slice(index, index + episodePageSize));
+        }
+        const pageIndex = Math.min(rangeByGroup[group.key] ?? 0, pages.length - 1);
+        const visibleEpisodes = pages[pageIndex] ?? [];
         return (
           <section className="cinema-version-card" key={group.key} aria-label={group.label}>
             <div className="cinema-version-heading">
               <h3>{group.label}</h3>
               <span className="cinema-version-status">{group.rangeLabel}</span>
-              <Button className="cinema-episode-mode" type="button" variant="outline" aria-pressed={downloading}
-                onClick={() => setDownloadGroup(downloading ? undefined : group.key)}>
-                {downloading ? <Play size={16} /> : <Download size={16} />}
-                {downloading ? "返回播放" : "下载选集"}
-              </Button>
+              {!hasChapters && (
+                <Button className="cinema-episode-mode" type="button" variant="outline" aria-pressed={downloading}
+                  onClick={() => setDownloadGroup(downloading ? undefined : group.key)}>
+                  {downloading ? <Play size={16} /> : <Download size={16} />}
+                  {downloading ? "返回播放" : "下载选集"}
+                </Button>
+              )}
             </div>
+            {pages.length > 1 ? (
+              <div className="cinema-episode-ranges" role="tablist" aria-label={`${group.label} 集数区间`}>
+                {pages.map((page, index) => (
+                  <button type="button" role="tab" key={index} aria-selected={index === pageIndex}
+                    className="cinema-episode-range" onClick={() => setRangeByGroup(current => ({ ...current, [group.key]: index }))}>
+                    {episodeRangeLabel(page)}
+                  </button>
+                ))}
+              </div>
+            ) : null}
             <div className="cinema-episode-grid">
-              {group.variants.map(variant => {
-                const episode = variantEpisodeLabel(variant) ?? "正片";
-                const label = `${group.label} · ${episode}`;
+              {visibleEpisodes.map(episode => {
+                const tileLabel = episodeTileLabel(episode);
+                const pending = downloading && pendingDownloadAssetKeys.includes(episode.variantAssetKey);
+                const size = downloading ? variantSizeLabel(episode.variant) : undefined;
                 return (
-                  <button key={variant.assetKey} type="button" className="cinema-episode-play"
-                    data-episode-tile={variant.assetKey} data-download={downloading || undefined}
-                    disabled={downloading && pendingDownloadAssetKeys.includes(variant.assetKey)}
-                    aria-label={[downloading ? "下载原始文件" : "播放", label].join(" · ")}
-                    onClick={() => downloading ? onDownload(result, variant) : onSelect(result, variant)}>
+                  <button type="button" key={episode.id} className="cinema-episode-play" data-episode-tile={episode.variantAssetKey}
+                    title={episode.label} data-download={downloading || undefined} disabled={pending}
+                    aria-label={[downloading ? "下载原始文件" : "播放", group.label, tileLabel, size].filter(Boolean).join(" · ")}
+                    onClick={() => downloading
+                      ? onDownload(result, episode.variant)
+                      : onSelect(result, episode.variant, episode.startSeconds)}>
                     {downloading && <Download size={14} aria-hidden="true" />}
-                    <strong>{downloading && pendingDownloadAssetKeys.includes(variant.assetKey) ? "准备中" : episode}</strong>
+                    <strong>{pending ? "准备中" : tileLabel}</strong>
+                    {size && <span>{size}</span>}
                   </button>
                 );
               })}
             </div>
+            {!hasChapters ? null : group.variants.length === 1 ? (
+              <div className="cinema-version-actions">
+                {downloadButton(group.variants[0], `${group.label} · ${variantEpisodeLabel(group.variants[0]) ?? ""}`)}
+              </div>
+            ) : (
+              <details className="cinema-episode-downloads">
+                <summary>下载原始文件（{group.variants.length} 个文件）</summary>
+                <div className="cinema-episode-download-list">
+                  {group.variants.map(variant => {
+                    const episodeLabel = variantEpisodeLabel(variant) ?? variant.label;
+                    const size = variantSizeLabel(variant);
+                    return (
+                      <div className="cinema-episode-download-row" key={variant.assetKey}>
+                        <span>{episodeLabel}{size ? ` · ${size}` : ""}</span>
+                        {downloadButton(variant, `${group.label} · ${episodeLabel}`)}
+                      </div>
+                    );
+                  })}
+                </div>
+              </details>
+            )}
           </section>
         );
       })}

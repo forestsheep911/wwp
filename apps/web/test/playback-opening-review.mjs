@@ -194,10 +194,42 @@ try {
     await expect(play).toBeVisible();
     const [player] = await Promise.all([context.waitForEvent("page"), play.click()]);
     await player.waitForURL("**/watch/v_test?line=free&detail=w_test");
-    await expect(player.getByText("选集 · 第 1 / 2 集", { exact: true })).toBeVisible();
+    const sidebar = player.getByRole("complementary", { name: "选集" });
+    await expect(sidebar.getByText("选集 · 第 1 / 2 集", { exact: true })).toBeVisible();
     assert.equal(new URL(page.url()).pathname, "/works/w_test");
+    await player.setViewportSize({ width: 390, height: 844 });
     await player.goto(`${origin}/watch/v_test?line=free&detail=w_test&t=42`);
-    await expect(player.getByText("选集 · 第 2 / 2 集", { exact: true })).toBeVisible();
+    await expect(sidebar).toBeHidden();
+    await expect(player.getByText("选集 · 第 2 / 2 集", { exact: true }).filter({ visible: true })).toBeVisible();
+  });
+  await scenario("episode pages preserve the selected range when switching to downloads", async ({ page }) => {
+    const variants = Array.from({ length: 52 }, (_, index) => ({
+      ...work.variants[0], assetKey: "ep-" + (index + 1), label: "第" + (index + 1) + "集",
+      metadata: { episodeNumber: index + 1, resolution: "1080p", approximateSizeGb: 1.2 }
+    }));
+    await page.route("**/api/library-assets/**", route => route.fulfill({ json: { result: { ...work, variants } } }));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${origin}/works/w_test`);
+    const tiles = page.locator("[data-episode-tile]");
+    await expect(tiles).toHaveCount(50);
+    await page.getByRole("tab", { name: "51-52" }).click();
+    await expect(tiles).toHaveCount(2);
+    await page.getByRole("button", { name: "下载选集" }).click();
+    await expect(tiles.first()).toHaveAccessibleName(/下载原始文件.*第51集/);
+    await page.getByRole("button", { name: "返回播放" }).click();
+    await expect(tiles.last()).toHaveAccessibleName(/播放.*第52集/);
+  });
+  await scenario("a chapter bundle opens the selected timestamp and offers one original download", async ({ page, context }) => {
+    const bundle = { ...work.variants[0], metadata: {
+      ...work.variants[0].metadata, episodeNumber: 1, episodeEndNumber: 2, resolution: "1080p"
+    } };
+    await page.route("**/api/library-assets/**", route => route.fulfill({ json: { result: { ...work, variants: [bundle] } } }));
+    await page.goto(`${origin}/works/w_test`);
+    await expect(page.getByRole("button", { name: /下载原始文件/ })).toHaveCount(1);
+    const [player] = await Promise.all([
+      context.waitForEvent("page"), page.getByRole("button", { name: /播放.*第2集/ }).click()
+    ]);
+    await player.waitForURL("**/watch/v_test?line=free&detail=w_test&t=42");
   });
   await scenario("download dialog shows the local expiry time to the minute", async ({ page }) => {
     await page.goto(`${origin}/works/w_test`);

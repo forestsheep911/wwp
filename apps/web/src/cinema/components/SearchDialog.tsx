@@ -142,7 +142,7 @@ export function SearchDialog({
           <DialogDescription>{copy.search.description}</DialogDescription>
         </DialogHeader>
         <form action="/" method="get" role="search" className="grid h-full min-h-0 grid-rows-[auto_auto_auto_minmax(0,1fr)]" onSubmit={submit}>
-          <div className="cinema-search-input-row flex items-center gap-2 border-b border-slate-800 bg-slate-950/95 px-2 pt-[env(safe-area-inset-top)] sm:gap-3 sm:px-4 sm:pt-0 sm:pr-14">
+          <div className={`cinema-search-input-row flex items-center gap-2 border-b border-slate-800 bg-slate-950/95 px-2 pt-[env(safe-area-inset-top)] sm:gap-3 sm:px-4 sm:pt-0 sm:pr-14 ${standalone ? "" : "mx-4"}`}>
             <DialogClose type="button" className="grid h-12 w-12 shrink-0 place-items-center rounded-xl text-slate-300 active:bg-slate-800">
               <ArrowLeft className="h-5 w-5" />
               <span className="sr-only">返回</span>
