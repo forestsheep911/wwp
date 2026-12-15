@@ -6,7 +6,6 @@ import { ChevronLeft, ChevronRight, ListVideo, Monitor, Play, Repeat, Smartphone
 import type { PlaybackResponse } from "@wwpdw/shared";
 import { Button } from "../../components/ui/button";
 import { reportPlaybackDiagnostic } from "../../api";
-import { formatDateTime } from "../format";
 import { copy } from "../i18n";
 import { observeAppearanceColors, readAppearanceColors } from "../use-appearance-colors";
 import { MediaDiagnosticsView } from "./MediaDiagnosticsView";
@@ -208,7 +207,10 @@ function ArtPlayerView({
     const renewIfNeeded = () => {
       void renewPlayback(false);
     };
+    let networkInterrupted = false;
     const handlePlaybackFailure = () => {
+      networkInterrupted = art.video.error?.code === MediaError.MEDIA_ERR_NETWORK;
+      if (networkInterrupted) renewIfNeeded();
       const failure = fatalPlaybackFailure(art.video.error?.code);
       if (failure) {
         art.pause();
@@ -226,6 +228,11 @@ function ArtPlayerView({
     art.on("video:waiting", renewIfNeeded);
     art.on("video:stalled", renewIfNeeded);
     art.on("video:error", handlePlaybackFailure);
+    art.on("video:canplay", () => { networkInterrupted = false; });
+    // Artplayer emits this after starting a retry. Replace its numbered notice in place.
+    art.on("error", () => {
+      if (networkInterrupted && artRef.current === art) art.notice.show = copy.player.reconnecting;
+    });
     const progressKey = `playback:${playback.assetKey}`;
     let lastProgressSave = 0;
     let lastTimeNotify = 0;
@@ -622,7 +629,6 @@ export function Player({
           ) : null}
           <MediaDiagnosticsView media={playback.media} />
         </div>
-        <p className="px-3 pb-4 text-xs text-slate-500 sm:px-0 sm:pb-0">{copy.player.expiresAt(formatDateTime(playback.expiresAt))}</p>
       </div>
     </main>
   );

@@ -6,13 +6,18 @@ export function clearSessionState() {
   memory.clear();
   try { for (const key of Object.keys(sessionStorage)) if (key.startsWith(prefix)) sessionStorage.removeItem(key); } catch { /* unavailable */ }
 }
-export function readSession<T>(key: string, fallback: T): T {
+export function forgetSession(key: string) {
+  const fullKey = `${prefix}${scope}:${key}`;
+  memory.delete(fullKey);
+  try { sessionStorage.removeItem(fullKey); } catch { /* unavailable */ }
+}
+export function readSession<T>(key: string, fallback: T, maxAge = 12 * 60 * 60_000): T {
   const fullKey = `${prefix}${scope}:${key}`;
   const cached = memory.get(fullKey);
-  if (cached && Date.now() - cached.at < 12 * 60 * 60_000) return cached.value as T;
+  if (cached && Date.now() - cached.at < maxAge) return cached.value as T;
   try {
     const raw = sessionStorage.getItem(fullKey);
-    if (raw) { const entry = JSON.parse(raw); if (entry.version === 1 && Date.now() - entry.at < 12 * 60 * 60_000) return entry.value; }
+    if (raw) { const entry = JSON.parse(raw); if (entry.version === 1 && Date.now() - entry.at < maxAge) return entry.value; }
   } catch { /* quota, privacy mode, corrupt cache */ }
   return fallback;
 }

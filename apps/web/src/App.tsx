@@ -1,7 +1,7 @@
 import { useSessionDraft } from "./cinema/use-session-draft";
 import { websitePeopleAvailable, identityRevision, subscribeToIdentities, resolveIdentity } from "./cinema/public-identities";
 import { commitNavigation, navigatePage, backTo, useLocationRoute, historyEntryKey, restoreScroll, saveScroll } from "./cinema/navigation";
-import { readSession, writeSession, setSessionScope, clearSessionState } from "./cinema/session-state";
+import { forgetSession, readSession, writeSession, setSessionScope, clearSessionState } from "./cinema/session-state";
 import { getMemberCollection, markMemberCollection } from "./api";
 import { membershipPrompt } from "./cinema/vip-access";
 import { canAccessExtrasSection, expandWorkEpisodes, type CollectionResponse } from "@wwpdw/shared";
@@ -56,6 +56,7 @@ import {
   getPerson,
   releasePlaybackAdmission,
   requestPlaybackAdmission,
+  transientFailure,
   isUnauthorizedError,
   listCachedAssets,
   listCacheJobs,
@@ -141,7 +142,8 @@ import {
   writeJsonStorage
 } from "./cinema/storage";
 import { applyAppearance, readStoredAppearance, saveAppearance, type AppSkin } from "./cinema/appearance";
-import { browseCacheKey, readBrowseCache, writeBrowseCache } from "./cinema/browse-cache";
+import { catalogSnapshot } from "./cinema/catalog-cache";
+import { browseCacheTtlMs, clearBrowseCache, browseCacheKey, readBrowseCache, writeBrowseCache } from "./cinema/browse-cache";
 import { mergeBrowsePage } from "./cinema/browse-page";
 import {
   resolveBrowseRequest,
@@ -155,7 +157,8 @@ import {
   startBrowseRequest,
   type BrowseRequestState
 } from "./cinema/browse-state";
-import { useColdStartWakeDialog } from "./cinema/use-service-wake";
+import { ConnectionWait } from "./cinema/components/ConnectionWait";
+import { useBackgroundWake } from "./cinema/use-service-wake";
 import { serviceWakeProbeEnabled } from "./cinema/service-wake";
 import { variantVideoCodec } from "./cinema/media-compatibility";
 import { directDownloadUrl, directPlaybackUrl, isNotionPlaybackUrl, triggerDirectDownload } from "./cinema/download";
@@ -214,7 +217,6 @@ const StatisticsDashboard = lazy(() => import("./cinema/components/StatisticsDas
   default: module.StatisticsDashboard
 })));
 
-
 function canPreviewServiceWakeDialog() {
   if (!import.meta.env.DEV) {
     return false;
@@ -232,6 +234,7 @@ function shouldOpenServiceWakePreview() {
 }
 
 interface BrowseViewCacheEntry {
+  refreshedAt?: number;
   results: ResultWithCache[];
   hasMore: boolean;
   nextOffset: number;
@@ -253,9 +256,6 @@ function normalizeFavorites(entries: FavoriteEntry[]) {
   }));
 }
 
-
-const authRestoreWakeDelayMs = 2000;
-
 function CinemaApp() {
   const peopleEnabled = websitePeopleAvailable();
   const { showToast } = useToast();
@@ -264,7 +264,7 @@ function CinemaApp() {
   const [hasStoredAccessKey] = useState(false);
   const [unlocked, setUnlocked] = useState(false);
   const [authRestoring, setAuthRestoring] = useState(true);
-  const [authRestoreWakeVisible, setAuthRestoreWakeVisible] = useState(false);
+  const [connectionFailed, setConnectionFailed] = useState(false);
   const [passwordResetToken, setPasswordResetToken] = useState(() =>
     new URLSearchParams(window.location.hash.slice(1)).get("passwordReset") ?? undefined
   );
@@ -576,17 +576,8 @@ function CinemaApp() {
     return marks;
   }, [favorites]);
 
-  const coldStartWakeDialog = useColdStartWakeDialog({ enabled: serviceWakeProbeEnabled({ unlocked }) });
+  useBackgroundWake(serviceWakeProbeEnabled({ unlocked }));
   const serviceWakePreviewEnabled = canPreviewServiceWakeDialog();
-  const serviceWakeDialogOpen = serviceWakePreviewOpen || coldStartWakeDialog.open;
-
-  function handleServiceWakeDialogOpenChange(open: boolean) {
-    coldStartWakeDialog.setOpen(open);
-    if (!open) {
-      setServiceWakePreviewOpen(false);
-    }
-  }
-
   useLayoutEffect(() => {
     applyAppearance(theme, skin);
     saveAppearance(theme, skin);
@@ -890,6 +881,7 @@ function CinemaApp() {
     setDetailOpenedFromSearch(false);
     setDetailAssetKey(result.assetKey);
     setDetailError("");
+    writeSession(`detail:${currentAccountScopeKey}:${result.assetKey}`, catalogSnapshot(result));
     setRoutedDetailResult(result);
     setDetailLoading(false);
     setFocusedLibraryAssetKey(result.assetKey);
@@ -913,16 +905,21 @@ function CinemaApp() {
 
   async function loadLibraryDetail(nextAssetKey: string) {
     const requestId = ++detailRequestRef.current;
-    setDetailLoading(true);
+    const key = `detail:${currentAccountScopeKey}:${nextAssetKey}`;
+    const saved = readSession<ResultWithCache | undefined>(key, undefined, browseCacheTtlMs);
+    setDetailLoading(!saved);
     setDetailError("");
-    setRoutedDetailResult(undefined);
+    setRoutedDetailResult(saved);
     try {
       const response = await getLibraryAsset(nextAssetKey);
       if (detailRequestRef.current !== requestId) return;
+      writeSession(key, catalogSnapshot(response.result));
       setRoutedDetailResult(response.result);
       setError("");
     } catch (detailLoadError) {
       if (detailRequestRef.current !== requestId) return;
+      if (saved && transientFailure(detailLoadError)) return;
+      forgetSession(key);
       setRoutedDetailResult(undefined);
       setDetailError(errorMessage(detailLoadError, "条目加载失败。"));
       handleRequestError(detailLoadError, "条目加载失败。");
@@ -936,7 +933,10 @@ function CinemaApp() {
     personDetailAbortRef.current?.abort();
     const controller = new AbortController();
     personDetailAbortRef.current = controller;
-    setPersonLoading(true);
+    const key = `person:${currentAccountScopeKey}:${nextPersonId}`;
+    const saved = readSession<PublicPersonDetail | undefined>(key, undefined, browseCacheTtlMs);
+    setPerson(saved);
+    setPersonLoading(!saved);
     setPersonError("");
     setPersonWorks([]);
     const isCurrent = () => requestId === personDetailRequestRef.current && routeFromLocation().personId === nextPersonId;
@@ -944,9 +944,11 @@ function CinemaApp() {
       loadIndependentSection(signal => getPerson(nextPersonId, signal), {
         signal: controller.signal,
         isCurrent,
-        value: setPerson,
+        value: value => { writeSession(key, value); setPerson(value); },
         error: personLoadError => {
           if (isUnauthorizedError(personLoadError)) { handleRequestError(personLoadError, "人物资料加载失败。"); return; }
+          if (saved && transientFailure(personLoadError)) return;
+          forgetSession(key);
           setPerson(undefined);
           setPersonError(errorMessage(personLoadError, "人物资料加载失败。"));
         },
@@ -986,7 +988,7 @@ function CinemaApp() {
     setDirectoryError("");
     if (nextQuery !== directoryAppliedQuery) setDirectoryPeople([]);
     try {
-      const saved = readSession<{ people: PublicPersonSummary[]; total: number; workRelationshipCount: number; nextOffset?: number } | undefined>(`people:${nextQuery}`, undefined);
+      const saved = readSession<{ people: PublicPersonSummary[]; total: number; workRelationshipCount: number; nextOffset?: number } | undefined>(`people:${currentAccountScopeKey}:${nextQuery}`, undefined, browseCacheTtlMs);
       const response = saved ?? await searchPeople(nextQuery, 48, 0, controller.signal);
       if (directoryRequestRef.current !== requestId) return;
       setDirectoryPeople(response.people);
@@ -994,7 +996,7 @@ function CinemaApp() {
       setDirectoryWorkRelationshipCount(response.workRelationshipCount);
       setDirectoryNextOffset(response.nextOffset);
       setDirectoryAppliedQuery(nextQuery);
-      writeSession(`people:${nextQuery}`, response);
+      if (!saved) writeSession(`people:${currentAccountScopeKey}:${nextQuery}`, response);
     } catch (directoryLoadError) {
       if (directoryRequestRef.current !== requestId) return;
       if (isUnauthorizedError(directoryLoadError)) {
@@ -1025,7 +1027,7 @@ function CinemaApp() {
         const merged = new Map(current.map((entry) => [entry.personId, entry]));
         for (const entry of response.people) merged.set(entry.personId, entry);
         const people = [...merged.values()];
-        writeSession(`people:${directoryAppliedQuery}`, { ...response, people });
+        writeSession(`people:${currentAccountScopeKey}:${directoryAppliedQuery}`, { ...response, people });
         return people;
       });
       setDirectoryTotal(response.total);
@@ -1078,6 +1080,7 @@ function CinemaApp() {
     setDetailOpenedFromSearch(false);
     setDetailAssetKey(result.assetKey);
     setDetailError("");
+    writeSession(`detail:${currentAccountScopeKey}:${result.assetKey}`, catalogSnapshot(result));
     setRoutedDetailResult(result);
     setDetailLoading(false);
     setFocusedLibraryAssetKey(result.assetKey);
@@ -1162,6 +1165,9 @@ function CinemaApp() {
   function handleRequestError(errorValue: unknown, fallback: string) {
     if (isUnauthorizedError(errorValue)) {
       resetDiscoveryLoads();
+      clearSessionState();
+      void clearBrowseCache();
+      setMember(undefined);
       setAuthRestoring(false);
       clearAccessKey();
       setUnlocked(false);
@@ -1283,6 +1289,7 @@ function CinemaApp() {
     setFocusedLibraryAssetKey(result.assetKey);
     setDetailAssetKey(result.assetKey);
     setDetailError("");
+    writeSession(`detail:${currentAccountScopeKey}:${result.assetKey}`, catalogSnapshot(result));
     setRoutedDetailResult(result);
     setDetailLoading(false);
     setDetailOpenedFromSearch(true);
@@ -1815,7 +1822,7 @@ function CinemaApp() {
         rememberPlayback(renewed, freeResult);
         return renewed;
       } catch (renewError) {
-        if (!isCurrent()) return undefined;
+        if (!isCurrent() || transientFailure(renewError)) return undefined;
         handleRequestError(renewError, "暂时无法刷新播放地址。");
         return undefined;
       }
@@ -1855,7 +1862,7 @@ function CinemaApp() {
       rememberPlayback(response);
       return response;
     } catch (renewError) {
-      if (!isCurrent()) return undefined;
+      if (!isCurrent() || transientFailure(renewError)) return undefined;
       handleRequestError(renewError, copy.fallbackErrors.playbackNotReady);
       return undefined;
     }
@@ -1992,6 +1999,13 @@ function CinemaApp() {
     setBrowseCatalogRevision(entry.catalogRevision);
   }
 
+  function saveBrowseView(key: string, persistentKey: string | undefined, entry: BrowseViewCacheEntry) {
+    const snapshot = { ...entry, results: entry.results.map(catalogSnapshot) };
+    browseViewCacheRef.current.set(key, snapshot);
+    writeSession(`browse:${key}`, snapshot);
+    if (persistentKey) void writeBrowseCache(persistentKey, snapshot);
+  }
+
   function applyBrowseResponse(
     response: { results: ResultWithCache[]; hasMore?: boolean; nextOffset?: number; mode?: BrowseLoadMode; catalogRevision?: string; reset?: boolean },
     append: boolean,
@@ -2003,17 +2017,14 @@ function CinemaApp() {
       const nextResults = mergeBrowsePage(currentResults, response.results, { append, reset: response.reset });
       if (cacheKey) {
         const entry = {
+          refreshedAt: Date.now(),
           results: nextResults,
           hasMore: Boolean(response.hasMore),
           nextOffset: response.nextOffset ?? 0,
           mode: response.mode ?? mode,
           catalogRevision: response.catalogRevision
         };
-        browseViewCacheRef.current.set(cacheKey, entry);
-        writeSession(`browse:${cacheKey}`, entry);
-        if (persistentCacheKey) {
-          void writeBrowseCache(persistentCacheKey, entry);
-        }
+        saveBrowseView(cacheKey, persistentCacheKey, entry);
       }
       return nextResults;
     });
@@ -2040,7 +2051,12 @@ function CinemaApp() {
       requestChannel,
       requestView
     );
-    let cachedBrowseView = !append && !options.force && cacheKey ? browseViewCacheRef.current.get(cacheKey) ?? readSession<BrowseViewCacheEntry | undefined>(`browse:${cacheKey}`, undefined) : undefined;
+    let cachedBrowseView = !append && !options.force
+      ? browseViewCacheRef.current.get(cacheKey) ?? readSession<BrowseViewCacheEntry | undefined>(`browse:${cacheKey}`, undefined)
+      : undefined;
+    if (cachedBrowseView && Date.now() - (cachedBrowseView.refreshedAt ?? 0) > browseCacheTtlMs) {
+      cachedBrowseView = undefined;
+    }
     const requestStart = startBrowseRequest(browseRequestStateRef.current, {
       append,
       hasMore: browseHasMore,
@@ -2057,33 +2073,24 @@ function CinemaApp() {
     }
     void (async () => {
       try {
-      if (cachedBrowseView) {
-        applyBrowseCache(cachedBrowseView);
-      }
-      if (requestView !== "lucky" && !append && !options.force && !cachedBrowseView) {
-        const persistedEntry = await readBrowseCache<BrowseViewCacheEntry>(persistentCacheKey);
-        if (!browseResponseIsCurrent(browseRequestStateRef.current.active, request)) {
-          return;
-        }
-        if (persistedEntry) {
-          cachedBrowseView = persistedEntry.value;
-          if (cacheKey) {
+        if (requestView !== "lucky" && !append && !options.force && !cachedBrowseView) {
+          const persistedEntry = await readBrowseCache<BrowseViewCacheEntry>(persistentCacheKey);
+          if (!browseResponseIsCurrent(browseRequestStateRef.current.active, request)) return;
+          if (persistedEntry) {
+            cachedBrowseView = persistedEntry.value;
             browseViewCacheRef.current.set(cacheKey, cachedBrowseView);
           }
-          applyBrowseCache(cachedBrowseView);
         }
-      }
-      if (cachedBrowseView && !append && !options.force) {
-        return;
-      }
-      if (!append) {
-        if (!cachedBrowseView && requestView === "lucky") {
+        if (cachedBrowseView) {
+          applyBrowseCache(cachedBrowseView);
+          // Keep a seeded draw stable and avoid reloading on immediate back navigation.
+          if (requestView === "lucky" || Date.now() - (cachedBrowseView.refreshedAt ?? 0) < 60_000) return;
+        } else if (!append && requestView === "lucky") {
           setBrowseResults([]);
           setBrowseHasMore(false);
           setBrowseNextOffset(0);
           setBrowseLoadMode("random");
         }
-      }
 
         const offset = append ? browseNextOffset : 0;
         const response = await browseAssets(limit, offset, {
@@ -2098,9 +2105,25 @@ function CinemaApp() {
           return;
         }
         cancelBrowseRetry();
+        // Preserve already loaded pages and scroll position when the catalog hasn't changed.
+        if (cachedBrowseView && cachedBrowseView.results.length > response.results.length &&
+            response.catalogRevision && response.catalogRevision === cachedBrowseView.catalogRevision && !response.reset) {
+          const updated = { ...cachedBrowseView, refreshedAt: Date.now(),
+            results: mergeBrowsePage(response.results, cachedBrowseView.results.slice(response.results.length), { append: true }) };
+          saveBrowseView(cacheKey, persistentCacheKey, updated);
+          applyBrowseCache(updated);
+          return;
+        }
         applyBrowseResponse(response, append, mode, cacheKey, persistentCacheKey);
       } catch (browseError) {
         if (browseResponseIsCurrent(browseRequestStateRef.current.active, request)) {
+          if (cachedBrowseView && transientFailure(browseError)) return;
+          if (cachedBrowseView) {
+            browseViewCacheRef.current.delete(cacheKey);
+            setBrowseResults([]);
+            forgetSession(`browse:${cacheKey}`);
+            void clearBrowseCache(persistentCacheKey);
+          }
           handleRequestError(browseError, copy.fallbackErrors.browseTitles);
           if (!isUnauthorizedError(browseError) && !append) {
             browseRouteLoadRef.current = releaseFailedBrowseRoute(
@@ -3150,6 +3173,7 @@ function CinemaApp() {
   function lockCinema() {
     resetDiscoveryLoads();
     clearSessionState();
+    void clearBrowseCache();
     setSearchSessionReady("");
     setSearchDraft("");
     setSubmittedSearch(undefined);
@@ -3403,21 +3427,6 @@ function CinemaApp() {
 
   useEffect(() => {
     if (!authRestoring) {
-      setAuthRestoreWakeVisible(false);
-      return;
-    }
-
-    const timer = window.setTimeout(() => {
-      setAuthRestoreWakeVisible(true);
-    }, authRestoreWakeDelayMs);
-
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [authRestoring]);
-
-  useEffect(() => {
-    if (!authRestoring) {
       return;
     }
 
@@ -3433,10 +3442,9 @@ function CinemaApp() {
         if (cancelled) {
           return;
         }
-        // A server-side configuration or network failure must not leave the
-        // non-dismissible session-restoration dialog open forever.
         setAuthRestoring(false);
-        handleRequestError(authError, copy.access.errors.passcodeMismatch);
+        if (isUnauthorizedError(authError)) handleRequestError(authError, copy.access.errors.passcodeMismatch);
+        else setConnectionFailed(true);
       });
 
     return () => {
@@ -3734,9 +3742,9 @@ function CinemaApp() {
 
   const serviceWakeDialog = (
     <ServiceWakeDialog
-      dismissible={serviceWakePreviewOpen && !coldStartWakeDialog.open}
-      open={serviceWakeDialogOpen}
-      onOpenChange={handleServiceWakeDialogOpenChange}
+      dismissible
+      open={serviceWakePreviewOpen}
+      onOpenChange={setServiceWakePreviewOpen}
     />
   );
 
@@ -3763,7 +3771,7 @@ function CinemaApp() {
   }, [unlocked, currentAccountScopeKey]);
   useEffect(() => {
     if (!unlocked || searchSessionReady !== currentAccountScopeKey) return;
-    writeSession(`search:${currentAccountScopeKey}`, { draft: searchDraft, submitted: submittedSearch, results: searchPreviewResults, people: searchPreviewPeople, scope: searchScope, includeExtras: searchIncludeExtras, savedAt: searchSavedAt }, { draft: searchDraft, submitted: submittedSearch, results: [], people: [], scope: searchScope, includeExtras: searchIncludeExtras, savedAt: 0 });
+    writeSession(`search:${currentAccountScopeKey}`, { draft: searchDraft, submitted: submittedSearch, results: searchPreviewResults.map(catalogSnapshot), people: searchPreviewPeople, scope: searchScope, includeExtras: searchIncludeExtras, savedAt: searchSavedAt }, { draft: searchDraft, submitted: submittedSearch, results: [], people: [], scope: searchScope, includeExtras: searchIncludeExtras, savedAt: 0 });
   }, [unlocked, searchSessionReady, searchDraft, submittedSearch, searchPreviewResults, searchPreviewPeople, searchScope, searchIncludeExtras, searchSavedAt, member?.id, role]);
   useEffect(() => {
     if (!unlocked || !searchSessionReady || locationRoute.page !== "search") return;
@@ -3805,18 +3813,29 @@ function CinemaApp() {
     return () => clearTimeout(timer);
   }, [directoryQuery, unlocked, locationRoute.tab, locationRoute.personId]);
 
-  if (authRestoring) {
-    if (locationRoute.playerAssetKey) {
-      return <PlaybackOpening restoringSession onCancel={closePlayer} />;
-    }
+  if (connectionFailed) {
     return (
-      <div className="min-h-dvh bg-slate-950" aria-busy="true">
-        <ServiceWakeDialog
-          open={authRestoreWakeVisible}
-          title={copy.access.restoringSession}
-          onOpenChange={() => undefined}
-        />
-      </div>
+      <main className="grid min-h-dvh place-content-center gap-4 text-center">
+        <p role="alert">连接失败，请检查网络后重试。</p>
+        <button className="rounded-lg bg-emerald-700 px-6 py-3 text-white" onClick={() => {
+          setConnectionFailed(false);
+          setAuthRestoring(true);
+        }}>重新连接</button>
+      </main>
+    );
+  }
+
+  if (authRestoring) {
+    if (locationRoute.playerAssetKey) return <PlaybackOpening onCancel={closePlayer} />;
+    return (
+      <main className="mx-auto min-h-dvh max-w-screen-xl p-5" aria-busy="true">
+        <div className="my-5 h-7 w-36 rounded bg-slate-500/15" aria-hidden="true" />
+        <div className="grid grid-cols-3 gap-4 sm:grid-cols-4 lg:grid-cols-6" aria-hidden="true">
+          {Array.from({ length: 12 }, (_, index) =>
+            <div key={index} className="aspect-[2/3] rounded-xl bg-slate-500/10 motion-safe:animate-pulse" />)}
+        </div>
+        <ConnectionWait />
+      </main>
     );
   }
 
@@ -4141,7 +4160,9 @@ function CinemaApp() {
           />
         ) : undefined}
         home={activeTab === "home" ? <HomeFeed
-          key={member?.id ?? role}
+          key={currentAccountScopeKey}
+          scope={currentAccountScopeKey}
+          onUnauthorized={lockCinema}
           workHref={libraryDetailHref}
           onOpenWork={openLibraryDetail}
           onBrowse={({ channel, genres }) => {

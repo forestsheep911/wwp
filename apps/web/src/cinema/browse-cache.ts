@@ -122,10 +122,27 @@ export async function readBrowseCache<T>(
   });
 }
 
+let generation = 0;
+
+export async function clearBrowseCache(key?: string) {
+  if (!key) generation++;
+  const database = await openBrowseCacheDatabase(browseCacheWriteDeadlineMs);
+  if (!database) return;
+  try {
+    const transaction = database.transaction(browseCacheStoreName, "readwrite");
+    const store = transaction.objectStore(browseCacheStoreName);
+    if (key) store.delete(key);
+    else store.clear();
+  } catch { /* Storage can be disabled during sign-out. */ }
+  finally { database.close(); }
+}
+
 export async function writeBrowseCache<T>(key: string, value: T, deadlineMs = browseCacheWriteDeadlineMs) {
+  const owner = generation;
   const startedAt = Date.now();
   const database = await openBrowseCacheDatabase(deadlineMs);
-  if (!database) {
+  if (!database || owner !== generation) {
+    database?.close();
     return;
   }
   const remainingMs = deadlineMs - (Date.now() - startedAt);

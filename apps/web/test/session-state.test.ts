@@ -24,3 +24,11 @@ test("oversized search keeps a compact reload query and full in-memory results",
   assert.deepEqual(readSession("search", undefined), full);
  } finally { clearSessionState(); Reflect.deleteProperty(globalThis, "sessionStorage"); }
 });
+
+test("a short cache lifetime does not expire long-lived drafts", () => {
+  setSessionScope("lifetime");
+  writeSession("detail", { title: "电影" });
+  assert.equal(readSession("detail", undefined, 0), undefined);
+  assert.deepEqual(readSession("detail", undefined), { title: "电影" });
+  clearSessionState();
+});

@@ -1,0 +1,43 @@
+.cinema-popcorn {
+  display: block;
+  margin: auto;
+  max-width: 100%;
+  height: min(158px, 46dvh);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cinema-popcorn .pop-bucket {
+    transform-origin: 120px 159px;
+    animation: popcorn-bounce .8s ease-in-out infinite;
+  }
+  .cinema-popcorn .pop-kernel {
+    animation: popcorn-jump 2.4s infinite;
+  }
+  .cinema-popcorn .pop-eyes, .cinema-popcorn .pop-spark {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: popcorn-blink 3.2s infinite;
+  }
+  .cinema-popcorn .pop-spark {
+    animation: popcorn-twinkle 1.6s ease-in-out infinite alternate;
+  }
+}
+
+@keyframes popcorn-jump {
+  0% { transform: translateY(0) rotate(0); animation-timing-function: ease-out; }
+  15% { transform: translateY(-58px) rotate(170deg); animation-timing-function: ease-in; }
+  31%, 100% { transform: translateY(0) rotate(360deg); }
+}
+@keyframes popcorn-bounce {
+  0%, 100% { transform: scale(1.04, .94); }
+  24% { transform: translateY(-4px) scale(.97, 1.04); }
+  60% { transform: none; }
+}
+@keyframes popcorn-blink {
+  0%, 73%, 79%, 100% { transform: scaleY(1); }
+  76% { transform: scaleY(.08); }
+}
+@keyframes popcorn-twinkle {
+  from { opacity: .3; transform: scale(.55); }
+  to { opacity: 1; transform: scale(1.1); }
+}

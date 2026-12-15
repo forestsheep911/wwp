@@ -62,7 +62,10 @@ import type { SiteStatistics } from "./cinema/site-statistics";
 import { unwrapAuthenticatedSession, type AuthenticatedSessionEnvelope } from "./cinema/auth-session";
 import { retryAfterCsrfRecovery } from "./csrf-recovery";
 
+import { markServiceWakeWarm } from "./cinema/service-wake";
+
 const apiBaseUrl = normalizeApiBaseUrl(import.meta.env.VITE_API_BASE_URL);
+
 const backendWakeTimeoutMs = 20_000;
 const backendWakeMaxAttempts = 4;
 const backendWakeRetryDelayMs = 1_000;
@@ -144,6 +147,11 @@ export function clearAccessKey() {
   csrfToken = "";
 }
 
+export function transientFailure(error: unknown) {
+  return error instanceof TypeError || (error instanceof Error && error.name === "TimeoutError") ||
+    (error instanceof ApiError && (error.statusCode >= 500 || [408, 429].includes(error.statusCode)));
+}
+
 export function isUnauthorizedError(error: unknown) {
   return error instanceof ApiError && error.statusCode === 401;
 }
@@ -206,6 +214,8 @@ async function request<T>(url: string, init?: RequestInit, options: { inAuthQueu
     const requestId = createRequestId();
     const response = await fetch(url, {
       ...init,
+      signal: init?.signal ?? (url.includes("/api/auth/") || url.endsWith("/public-routes")
+        ? AbortSignal.timeout(45_000) : undefined),
       credentials: "include",
       headers: {
         "Content-Type": "application/json",
@@ -230,7 +240,9 @@ async function request<T>(url: string, init?: RequestInit, options: { inAuthQueu
       );
     }
 
-    return response.json() as Promise<T>;
+    const payload = await response.json() as T;
+    markServiceWakeWarm();
+    return payload;
   };
 
   return retryAfterCsrfRecovery(

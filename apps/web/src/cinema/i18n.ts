@@ -49,17 +49,7 @@ export const zhCN = {
     forgot: "忘记了？",
     resetHelp: "请输入管理员提供的重置码，然后设置新的通行码。如果你没有重置码，请先向管理员索要。",
     passcodeRule: "通行码为 6 位字符。",
-    restoringSession: "正在恢复登录状态",
-    wake: {
-      title: "服务唤醒中",
-      correct: "答对了",
-      wrong: "差一点",
-      yourAnswer: "你的答案",
-      correctAnswer: "正确答案",
-      pause: "暂停",
-      next: "下一题",
-      idle: "银幕还在亮起来。当前题不会计时，答完会给出结果和解析。"
-    },
+    wake: { title: "正在连接…" },
     errors: {
       enterPasscode: "请输入通行码。",
       enterNewPasscode: "请输入新的通行码。",
@@ -351,7 +341,7 @@ export const zhCN = {
     decodeFailedDescription: "这不是网速问题。浏览器收到视频后无法生成画面，请返回选择 H.264 / AVC 版本，或换用支持该编码的设备。",
     sourceUnsupportedTitle: "当前浏览器无法播放这个文件",
     sourceUnsupportedDescription: "浏览器不支持这个视频的编码或封装格式。请返回选择其他版本，或换用兼容性更好的浏览器。",
-    expiresAt: (date: string) => `播放链接有效期至 ${date}`
+    reconnecting: "连接中断，正在重新连接…"
   },
   download: {
     preparing: "正在准备下载",

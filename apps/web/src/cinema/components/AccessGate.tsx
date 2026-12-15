@@ -5,6 +5,7 @@ import {
   clearAccessKey,
   errorMessage,
   isUnauthorizedError,
+  transientFailure,
   loginWithEmail,
   registerWithEmail,
   requestPasswordReset,
@@ -17,9 +18,9 @@ import { Label } from "../../components/ui/label";
 import { copy } from "../i18n";
 import type { AppSkin } from "../appearance";
 import type { AppTheme } from "../types";
-import { useColdStartWakeDialog } from "../use-service-wake";
+
 import { AppearancePicker } from "./AppearancePicker";
-import { ServiceWakeDialog } from "./ServiceWakeDialog";
+import { ConnectionWait } from "./ConnectionWait";
 
 type AccessMode = "login" | "register" | "forgot" | "password-reset";
 
@@ -48,7 +49,6 @@ export function AccessGate({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(false);
-  const coldStartWakeDialog = useColdStartWakeDialog({ enabled: loading });
   const themeToggleTitle = theme === "dark" ? copy.layout.themeToLight : copy.layout.themeToDark;
   const confirming = mode === "register" || mode === "password-reset";
   const actionLabel = {
@@ -99,14 +99,14 @@ export function AccessGate({
       }
     } catch (accessError) {
       if (isUnauthorizedError(accessError)) clearAccessKey();
-      setError(errorMessage(accessError, "操作失败，请稍后重试。"));
+      setError(transientFailure(accessError) ? "连接失败，请检查网络后重试。" : errorMessage(accessError, "操作失败，请稍后重试。"));
     } finally {
       setLoading(false);
     }
   }
   return (
     <main className="relative grid min-h-[100dvh] place-items-end px-3 pb-0 pt-16 sm:place-items-center sm:px-5 sm:py-10">
-      <ServiceWakeDialog open={coldStartWakeDialog.open && loading} onOpenChange={coldStartWakeDialog.setOpen} />
+      {loading && <ConnectionWait />}
       <div className="absolute right-3 top-3 flex items-center gap-2 sm:right-5 sm:top-5">
         <AppearancePicker skin={skin} onSkinChange={onSkinChange} />
         <Button

@@ -1,8 +1,8 @@
 import { LoaderCircle, X } from "lucide-react";
+import { ConnectionWait } from "./ConnectionWait";
 import { Button } from "../../components/ui/button";
 
-export function PlaybackOpening({ restoringSession = false, onCancel }: {
-  restoringSession?: boolean;
+export function PlaybackOpening({ onCancel }: {
   onCancel?: () => void;
 }) {
   return (
@@ -14,7 +14,7 @@ export function PlaybackOpening({ restoringSession = false, onCancel }: {
         </div>
         <div className="grid gap-4" role="status" aria-live="polite">
           <LoaderCircle className="h-8 w-8 animate-spin text-emerald-300 motion-reduce:animate-none" aria-hidden="true" />
-          <h2 className="text-xl font-semibold text-slate-100">{restoringSession ? "正在恢复登录状态" : "正在获取播放地址"}</h2>
+          <ConnectionWait onCancel={onCancel} />
           <p className="text-sm leading-6 text-slate-400">完成后会在本站播放器中打开。你也可以取消本次打开，返回继续浏览。</p>
         </div>
         {onCancel ? <Button className="min-h-11 w-full" variant="outline" onClick={onCancel}>取消并返回</Button> : null}

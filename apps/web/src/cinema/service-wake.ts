@@ -47,24 +47,6 @@ export function markServiceWakeWarm(nowMs = Date.now()) {
   return warmUntilMs;
 }
 
-export function serviceWakeShouldShowQuiz({
-  delayMs,
-  nowMs,
-  probeStartedAtMs,
-  warmUntilMs
-}: {
-  delayMs: number;
-  nowMs: number;
-  probeStartedAtMs?: number;
-  warmUntilMs: number;
-}) {
-  return Boolean(
-    probeStartedAtMs !== undefined &&
-    !serviceWakeIsWarm(warmUntilMs, nowMs) &&
-    nowMs - probeStartedAtMs >= delayMs
-  );
-}
-
 export function startSharedServiceWakeProbe(runProbe: () => Promise<boolean>, nowMs = Date.now()) {
   if (serviceWakeIsWarm(currentServiceWakeWarmUntil(), nowMs)) {
     return undefined;
@@ -78,8 +60,7 @@ export function startSharedServiceWakeProbe(runProbe: () => Promise<boolean>, no
       }
       return ok;
     })
-    // The wake dialog is optional. A failed health probe must also settle its
-    // callers' finally chains instead of creating an unhandled rejection.
+    // Background probes have no UI and must always settle.
     .catch(() => false)
     .finally(() => {
       sharedWakeProbe = undefined;

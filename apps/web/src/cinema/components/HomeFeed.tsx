@@ -1,6 +1,9 @@
 import { useEffect, useState, type ComponentProps } from "react";
 import type { SearchResult } from "@wwpdw/shared";
-import { browseAssets } from "../../api";
+import { readSession, writeSession, forgetSession } from "../session-state";
+import { browseAssets, isUnauthorizedError, transientFailure } from "../../api";
+import { catalogSnapshot } from "../catalog-cache";
+import { browseCacheTtlMs } from "../browse-cache";
 import { HomePage } from "./HomePage";
 
 const dayMs = 24 * 60 * 60 * 1000;
@@ -12,7 +15,9 @@ function homeDay(now = Date.now()) {
 
 type Feed = { kind: "loading" } | { kind: "ready"; items: SearchResult[] } | { kind: "error" };
 
-export function HomeFeed({ workHref, onOpenWork, onBrowse }: {
+export function HomeFeed({ scope, onUnauthorized, workHref, onOpenWork, onBrowse }: {
+  scope: string;
+  onUnauthorized: () => void;
   workHref: (result: SearchResult) => string;
   onOpenWork: (result: SearchResult) => void;
   onBrowse: ComponentProps<typeof HomePage>["onBrowse"];
@@ -34,16 +39,24 @@ export function HomeFeed({ workHref, onOpenWork, onBrowse }: {
 
   useEffect(() => {
     const controller = new AbortController();
+    const key = `home:${scope}:${day}`;
+    const saved = readSession<SearchResult[] | undefined>(key, undefined, browseCacheTtlMs);
+    setFeed(saved ? { kind: "ready", items: saved } : { kind: "loading" });
     void browseAssets(24, 0, { mode: "random", seed: `home-${day}`, signal: controller.signal }).then(
       ({ results }) => {
-        if (!controller.signal.aborted) setFeed({ kind: "ready", items: results });
+        if (controller.signal.aborted) return;
+        writeSession(key, results.map(catalogSnapshot));
+        setFeed({ kind: "ready", items: results });
       },
-      () => {
-        if (!controller.signal.aborted) setFeed({ kind: "error" });
+      error => {
+        if (controller.signal.aborted || (saved && transientFailure(error))) return;
+        forgetSession(key);
+        if (isUnauthorizedError(error)) return onUnauthorized();
+        setFeed({ kind: "error" });
       }
     );
     return () => controller.abort();
-  }, [attempt, day]);
+  }, [attempt, day, scope]);
 
   const items = feed.kind === "ready" ? feed.items : [];
   return <HomePage

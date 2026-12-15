@@ -103,7 +103,7 @@ async function scenario(name, run, { billingEnabled = false, blockPopup = false,
 async function expectDirectPlayer(page, calls) {
   await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
   await expect(page.getByText("正在播放 · 站内播放", { exact: true })).toHaveCount(0);
-  await expect(page.getByText(/播放链接有效期至.*08:17/)).toBeVisible();
+  await expect(page.getByText(/播放链接有效期至|08:17/)).toHaveCount(0);
   await expect(page.getByRole("dialog")).toHaveCount(0);
   assert.equal(calls.filter(({ path }) => path.includes("/playback-admission/")).length, 0);
   assert.equal(calls.filter(({ path }) => path.endsWith("/direct-download")).length > 0, true);
@@ -237,6 +237,18 @@ try {
     const dialog = page.getByRole("dialog", { name: "下载已准备好" });
     await expect(dialog.getByText(/临时地址有效期至.*08:17/)).toBeVisible();
   }, { blockPopup: true });
+  await scenario("a network interruption shows a single reconnect message", async ({ page, calls }) => {
+    // Keep the media load pending so that only the simulated network error fires.
+    await page.route("https://file.notion.so/**", () => {});
+    await page.goto(`${origin}/watch/v_test`);
+    await expectDirectPlayer(page, calls);
+    const video = page.locator("video").first();
+    await video.evaluate(element => {
+      Object.defineProperty(element, "error", { configurable: true, value: { code: MediaError.MEDIA_ERR_NETWORK } });
+      element.dispatchEvent(new Event("error"));
+    });
+    await expect(page.getByText("连接中断，正在重新连接…", { exact: true })).toBeVisible();
+  });
   await scenario("watch link plays in the same tab", async ({ context, page, calls }) => {
     await page.goto(`${origin}/watch/v_test`);
     await expectDirectPlayer(page, calls);
