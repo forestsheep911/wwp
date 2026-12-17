@@ -54,7 +54,11 @@ for(const existing of [true,false])test(`all native deployment families build Az
   const mutation=calls.find(c=>c[0]==='containerapp'&&c.includes(existing?'update':'create'));
   assert.ok(mutation,name);assert.ok(mutation.includes(existing?'--replace-env-vars':'--env-vars'),name);
   assert.ok(mutation.includes('WWP_CONFIG_MODE=injected'),name);
-  if(name==='deploy-api-containerapp'&&existing)assert.ok(mutation.includes('EXISTING_AUTH=secretref:retained'));
+  if(name==='deploy-api-containerapp') {
+   assert.equal(mutation[mutation.indexOf('--cpu') + 1], '1.0');
+   assert.equal(mutation[mutation.indexOf('--memory') + 1], '2.0Gi');
+   if(existing)assert.ok(mutation.includes('EXISTING_AUTH=secretref:retained'));
+  }
   if(name==='deploy-metadata-sync-job')assert.ok(mutation.includes('--cron-expression'));
  }
 });

@@ -6,6 +6,8 @@ param(
     [string]$RegistryName = "acrwwcachee9219db7",
     [string]$ImageName = "wwpdw/api",
     [string]$ImageTag = "latest",
+    [string]$ApiCpu = "1.0",
+    [string]$ApiMemory = "2.0Gi",
     [string]$IdentityName = "id-ww-player-cache-dev",
     [string]$WorkerJobName = "job-ww-cache-worker",
     [string]$KeyVaultName = "kv-wwcache-e9219db7",
@@ -454,8 +456,8 @@ if (-not $exists) {
         --target-port 8787 `
         --min-replicas 0 `
         --max-replicas 2 `
-        --cpu 0.5 `
-        --memory 1.0Gi `
+        --cpu $ApiCpu `
+        --memory $ApiMemory `
         --env-vars $envVars `
         --secrets "omdb-api-key=keyvaultref:$OmdbSecretUri,identityref:$($identity.id)" `
         --tags project=ww-player-cache env=dev managedBy=infra-script component=api `
@@ -482,8 +484,8 @@ if (-not $exists) {
         --name $ApiAppName `
         --resource-group $ResourceGroup `
         --image $image `
-        --cpu 0.5 `
-        --memory 1.0Gi `
+        --cpu $ApiCpu `
+        --memory $ApiMemory `
         --min-replicas 0 `
         --max-replicas 2 `
         --replace-env-vars $envVars `

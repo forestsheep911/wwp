@@ -151,7 +151,7 @@ export async function deployApi(p,contract,io,cloud={},env={}) {
  const references=bindings.filter(b=>b[0]!=='OpenAi').map(b=>[p[`${b[0]}ContainerSecretName`],b[1]]);
  const environment=preserveSecretEnvironment(environmentFor(contract,p),app,references);
  const omdbBinding=`omdb-api-key=keyvaultref:${omdb},identityref:${identity.id}`;
- const resources=['--image',image,'--cpu','0.5','--memory','1.0Gi','--min-replicas','0','--max-replicas','2'];
+ const resources=['--image',image,'--cpu',p.ApiCpu,'--memory',p.ApiMemory,'--min-replicas','0','--max-replicas','2'];
  if(existing) {
   await io.az([...target,'identity','assign',...common(p),'--user-assigned',identity.id]);
   await io.az([...target,'registry','set',...common(p),'--server',login,'--identity',identity.id]);
