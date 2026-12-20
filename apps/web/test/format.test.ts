@@ -10,6 +10,7 @@ import {
   groupEpisodeVariantsBySpec,
   jobMessageLabel,
   variantHasSizeMetadata,
+  variantEpisodeLabel,
   variantSpecLabels,
   variantSpecText,
   variantsNeedDefaultEditionLabel
@@ -31,6 +32,16 @@ test("queued preparation jobs show their live queue position", () => {
   };
 
   assert.equal(jobMessageLabel(job), "准备排队中 · 第 2 位，共 4 项");
+});
+
+test("combined episode ranges are grouped and sorted with numbered chapters", () => {
+  const base: MediaVariant = { assetKey: "base", label: "", sourceUrl: "https://example.local/video.mp4", kind: "video", summary: "" };
+  const chapters = { ...base, assetKey: "83", label: "第83-85集", metadata: { episodeNumber: 83, episodeEndNumber: 85 } };
+  const combined = { ...base, assetKey: "1", label: "第01–33集合并版" };
+  const [group] = groupEpisodeVariantsBySpec("顶级差距", [chapters, combined]);
+  assert.deepEqual(group.variants.map((variant) => variant.assetKey), ["1", "83"]);
+  assert.equal(variantEpisodeLabel(combined), "第1-33集");
+  assert.equal(group.episodeCount, 36);
 });
 
 function result(overrides: Partial<SearchResult>): SearchResult {

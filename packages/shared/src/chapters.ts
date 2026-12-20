@@ -29,6 +29,17 @@ export interface WorkEpisodeTarget<TVariant extends ChapterCapableVariant = Chap
   isChapter: boolean;
 }
 
+/** Identify an explicitly labelled main-episode range without inventing chapter timings. */
+export function episodeRangeFromLabel(label: string): { start: number; end: number } | undefined {
+  const text = label.normalize("NFKC");
+  if (/番外|花絮|特辑|特輯|\b(?:extra|special)\b/i.test(text)) return undefined;
+  const match = text.match(/第\s*(\d{1,4})\s*[-~–—至到]\s*(\d{1,4})\s*[集话話]/u);
+  if (!match) return undefined;
+  const start = Number(match[1]);
+  const end = Number(match[2]);
+  return start > 0 && end >= start ? { start, end } : undefined;
+}
+
 function formatCompactSeconds(seconds: number): string {
   const safe = Math.max(0, Math.round(seconds * 10) / 10);
   return Number.isInteger(safe) ? String(safe) : safe.toFixed(1);
@@ -205,7 +216,8 @@ export function expandWorkEpisodes<TVariant extends ChapterCapableVariant>(
         });
       }
     } else {
-      const ep = variant.metadata?.episodeNumber;
+      const range = episodeRangeFromLabel(variant.label);
+      const ep = variant.metadata?.episodeNumber ?? range?.start;
       items.push({
         order: items.length,
         target: {
@@ -213,7 +225,7 @@ export function expandWorkEpisodes<TVariant extends ChapterCapableVariant>(
           variantAssetKey: variant.assetKey,
           variant,
           episodeNumber: ep,
-          label: ep !== undefined ? `第 ${ep} 集` : variant.label,
+          label: range && range.start === ep && range.end > range.start ? variant.label : ep !== undefined ? `第 ${ep} 集` : variant.label,
           isChapter: false
         }
       });

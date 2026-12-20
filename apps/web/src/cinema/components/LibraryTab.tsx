@@ -9,7 +9,7 @@ import { explicitBrowseKind } from "../browse-channel";
 import { useEffect, useLayoutEffect, useId, useMemo, useRef, useState, type ReactNode, type MouseEvent as ReactMouseEvent } from "react";
 import { loadingGridCount, remainingLoadingCount } from "../loading-grid";
 import { CalendarDays, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Database, Download, Eye, Film, Filter, Flame, LayoutGrid, List, Loader2, ShieldCheck, Sparkles, Star, Shuffle, Trophy, X } from "lucide-react";
-import { expandWorkEpisodes, type CreditPolicyResponse, type MediaVariant, type MovieSummaryMode, type MovieSummaryResponse, type SearchResult } from "@wwpdw/shared";
+import { episodeRangeFromLabel, expandWorkEpisodes, type CreditPolicyResponse, type MediaVariant, type MovieSummaryMode, type MovieSummaryResponse, type SearchResult } from "@wwpdw/shared";
 import { errorMessage, summarizeMovie as requestMovieSummary } from "../../api";
 import {
   browseFullCatalogRequest,
@@ -2200,7 +2200,7 @@ function VariantButtons({
           </div>
           <div className="grid max-h-72 grid-cols-4 gap-2 overflow-y-auto p-3 sm:grid-cols-6 md:grid-cols-8 sm:p-4">
             {chapterEpisodes.map((ep, idx) => {
-              const label = ep.episodeNumber !== undefined ? `第 ${ep.episodeNumber} 集` : (ep.label || `第 ${idx + 1} 集`);
+              const label = ep.isChapter && ep.episodeNumber !== undefined ? `第 ${ep.episodeNumber} 集` : (ep.label || `第 ${idx + 1} 集`);
               return (
                 <button
                   key={ep.id}
@@ -2767,8 +2767,9 @@ function DetailPlaybackSelection({ result, pendingDownloadAssetKeys, onSelect, o
   function episodeRangeLabel(items: (typeof groups)[number]["episodes"]) {
     const first = items[0]?.episodeNumber;
     const lastItem = items.at(-1);
+    const labelRange = lastItem && episodeRangeFromLabel(lastItem.variant.label);
     const last = lastItem && !lastItem.isChapter
-      ? lastItem.variant.metadata?.episodeEndNumber ?? lastItem.episodeNumber
+      ? lastItem.variant.metadata?.episodeEndNumber ?? (labelRange && labelRange.start === lastItem.episodeNumber ? labelRange.end : lastItem.episodeNumber)
       : lastItem?.episodeNumber;
     return first !== undefined && last !== undefined ? `${first}-${last}` : `${items.length} 集`;
   }

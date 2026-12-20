@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   encodeChaptersCaption,
+  episodeRangeFromLabel,
   expandWorkEpisodes,
   findEpisodeAtTime,
   parseChaptersFromText
@@ -19,6 +20,21 @@ test("encodeChaptersCaption and parseChaptersFromText round-trip compact chapter
 
   const parsed = parseChaptersFromText(`分段合集 说明\n${caption}`);
   assert.deepEqual(parsed, input);
+});
+
+test("combined episode ranges sort with chapter segments without invented seek points", () => {
+  const combined = { assetKey: "combined", label: "第01–33集合并版" };
+  const chapters = { assetKey: "chapters", label: "第83-85集", metadata: { chapters: [{ episodeNumber: 83, startSeconds: 0 }] } };
+  const extra = { assetKey: "extra", label: "番外 第1-3集" };
+  const items = expandWorkEpisodes([chapters, extra, combined]);
+  assert.deepEqual(items.map((item) => item.variantAssetKey), ["combined", "chapters", "extra"]);
+  assert.equal(items[0].episodeNumber, 1);
+  assert.equal(items[0].label, combined.label);
+  assert.equal(items[0].startSeconds, undefined);
+  assert.equal(items[0].isChapter, false);
+  assert.deepEqual(episodeRangeFromLabel("水母版 第３４－５９集合并版"), { start: 34, end: 59 });
+  assert.equal(episodeRangeFromLabel("第33-01集"), undefined);
+  assert.equal(episodeRangeFromLabel(extra.label), undefined);
 });
 
 test("parseChaptersFromText also parses JSON and human-readable timestamp lines", () => {

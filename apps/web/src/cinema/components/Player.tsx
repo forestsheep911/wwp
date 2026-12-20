@@ -4,6 +4,7 @@ import Artplayer from "artplayer";
 import type Hls from "hls.js";
 import { ChevronLeft, ChevronRight, ListVideo, Monitor, Play, Repeat, Smartphone, TriangleAlert } from "lucide-react";
 import type { PlaybackResponse } from "@wwpdw/shared";
+import { episodeRangeFromLabel } from "@wwpdw/shared";
 import { Button } from "../../components/ui/button";
 import { reportPlaybackDiagnostic } from "../../api";
 import { copy } from "../i18n";
@@ -432,6 +433,7 @@ export function Player({
   }, [currentEpisodeIndex, episodes?.length]);
 
   function episodeShortLabel(episode: PlayerEpisodeItem, index: number) {
+    if (!episode.isChapter && episodeRangeFromLabel(episode.label)) return episode.label;
     return episode.episodeNumber !== undefined
       ? `第 ${episode.episodeNumber} 集`
       : episode.label.length <= 12
@@ -505,7 +507,7 @@ export function Player({
         <div className="grid gap-3 px-3 pt-4 sm:flex sm:items-center sm:justify-between sm:px-0 sm:pt-0">
           <div className="min-w-0">
             {currentEpisode?.episodeNumber !== undefined && (
-              <p className="text-xs font-semibold text-emerald-300">第 {currentEpisode.episodeNumber} 集</p>
+              <p className="text-xs font-semibold text-emerald-300">{episodeShortLabel(currentEpisode, currentEpisodeIndex)}</p>
             )}
             <h1 className="mt-1 line-clamp-3 text-xl font-semibold text-slate-50 sm:text-2xl">{playback.title}</h1>
           </div>

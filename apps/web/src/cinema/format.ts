@@ -8,6 +8,7 @@ import type {
   MemberAccessCode,
   SearchResult
 } from "@wwpdw/shared";
+import { episodeRangeFromLabel } from "@wwpdw/shared";
 import { cacheMessageLabel, cacheStatusLabel, copy } from "./i18n";
 import type { BadgeVariant } from "./types";
 
@@ -577,7 +578,7 @@ function episodeNumberFromText(value: string) {
 
 export function variantEpisodeNumber(variant: MediaVariant) {
   const metadata = variant.metadata;
-  return metadata?.episodeNumber ?? episodeNumberFromText([
+  return metadata?.episodeNumber ?? episodeRangeFromLabel(variant.label)?.start ?? episodeNumberFromText([
     variant.label,
     metadata?.sourceLabel,
     metadata?.fileName,
@@ -587,7 +588,8 @@ export function variantEpisodeNumber(variant: MediaVariant) {
 
 export function variantEpisodeLabel(variant: MediaVariant) {
   const number = variantEpisodeNumber(variant);
-  const endNumber = variant.metadata?.episodeEndNumber;
+  const range = episodeRangeFromLabel(variant.label);
+  const endNumber = variant.metadata?.episodeEndNumber ?? (range && range.start === number ? range.end : undefined);
 
   if (typeof number !== "number" || !Number.isInteger(number) || number <= 0) {
     return undefined;
@@ -652,6 +654,7 @@ export function variantSpecGroupText(title: string, variant: MediaVariant) {
   }
 
   const sourceLabel = variant.sourceBreadcrumb?.[1] ?? variant.metadata?.sourceLabel ?? variant.label;
+  if (episodeRangeFromLabel(sourceLabel)) return "默认规格";
   return displayVariantLabel(title, sourceLabel) || "默认规格";
 }
 
@@ -705,7 +708,8 @@ function episodeCoverage(variants: MediaVariant[]) {
     }
     const start = variantEpisodeNumber(variant);
     if (typeof start !== "number" || !Number.isSafeInteger(start) || start < 1) continue;
-    const end = variant.metadata?.episodeEndNumber ?? start;
+    const range = episodeRangeFromLabel(variant.label);
+    const end = variant.metadata?.episodeEndNumber ?? (range?.start === start ? range.end : start);
     ranges.push({ start, end: Number.isSafeInteger(end) && end > start ? end : start });
   }
   ranges.sort((left, right) => left.start - right.start);
