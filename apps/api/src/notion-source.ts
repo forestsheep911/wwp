@@ -1,3 +1,4 @@
+import { readSubtitleBlocks } from "./playback-subtitles.js";
 import { createHash } from "node:crypto";
 import dns from "node:dns";
 import https from "node:https";
@@ -1973,6 +1974,13 @@ function installNotionDnsOverride() {
 }
 
 export class NotionSearchSource {
+  async subtitles(page: string, key: string) {
+    const blocks = await this.notion.blocks.children.list({ block_id: page, page_size: 100 });
+    return readSubtitleBlocks(key, blocks.results.flatMap(block =>
+      "type" in block && block.type === "code" && !block.archived && !block.in_trash ? [block.code] : []
+    ));
+  }
+
   readonly description: string;
   private readonly notion: Client;
   private readonly libraryRootPageId = process.env.NOTION_LIBRARY_ROOT_PAGE_ID ?? process.env.PAGE_ID;

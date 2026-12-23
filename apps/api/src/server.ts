@@ -1,3 +1,4 @@
+import { playbackSubtitles } from "./playback-subtitles.js";
 import { createPersonCatalogReader } from "./person-catalog-reader.js";
 import { gzipSync } from "node:zlib";
 import { publicIdentityCandidates } from "./public-identity-candidates.js";
@@ -2982,6 +2983,7 @@ async function handlePlayback(
       assetKey,
       title: job.title,
       playbackUrl: signed.url,
+      subtitles: await playbackSubtitles(searchSource, assetKey, job.title),
       expiresAt: signed.expiresAt,
       media: asset.media,
       videoCodec,
@@ -3108,6 +3110,7 @@ async function handlePlayback(
 
   sendJson(response, 200, {
     ...playback,
+    subtitles: await playbackSubtitles(searchSource, assetKey, playback.title),
     line,
     playbackUrl: playback.playbackUrl.startsWith("/api/media/")
       || playback.playbackUrl.startsWith("/api/hls/")

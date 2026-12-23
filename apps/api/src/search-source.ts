@@ -12,6 +12,7 @@ export interface RefreshAssetInput {
 
 export interface SearchSource {
   readonly description: string;
+  subtitles?(page: string, key: string): Promise<import("@wwpdw/shared").PlaybackSubtitle[] | undefined>;
   search(query: string): Promise<SearchResult[]>;
   refreshAsset?(input: RefreshAssetInput): Promise<SearchResult | undefined>;
 }

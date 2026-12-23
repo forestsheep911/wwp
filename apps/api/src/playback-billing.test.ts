@@ -1,3 +1,4 @@
+import { playbackSubtitles } from "./playback-subtitles.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -65,6 +66,8 @@ function fixture() {
       response.status = status;
       response.body = body;
     },
+    playbackSubtitles, searchSource: {},
+    canIdentityAccessAssetKey: async () => true,
     playbackVideoCodec: async (): Promise<string | undefined> => "hevc",
     errorLogFields: () => ({}),
     creditLimitErrorMessage: () => "Insufficient credits",
@@ -142,4 +145,25 @@ test("optional codec lookup failure cannot fail an already charged playback resp
   assert.equal(charges.length, 1);
   assert.equal(response.status, 200);
   assert.equal(response.body?.playbackUrl, readyPlayback.playbackUrl);
+});
+
+
+test("denied playback never requests subtitles or charges the member", async () => {
+  const { state, events, response, run } = fixture();
+  state.canIdentityAccessAssetKey = async () => false;
+  state.playbackSubtitles = async () => { events.push("subtitles"); return undefined; };
+  await run();
+  assert.equal(response.status, 403);
+  assert.deepEqual(events, []);
+  assert.equal(response.body?.subtitles, undefined);
+});
+
+test("authorized playback returns subtitles after billing without an extra charge", async () => {
+  const { state, events, response, run } = fixture();
+  const tracks = [{ language: "zh-Hans", vtt: "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\n字幕" }];
+  state.playbackSubtitles = async () => { events.push("subtitles"); return tracks; };
+  await run();
+  assert.equal(response.status, 200);
+  assert.deepEqual(events, ["media", "charge", "subtitles"]);
+  assert.deepEqual(response.body?.subtitles, tracks);
 });

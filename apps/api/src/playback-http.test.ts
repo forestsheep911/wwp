@@ -1,3 +1,4 @@
+import { playbackSubtitles } from "./playback-subtitles.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -65,6 +66,7 @@ async function fixture(t: TestContext) {
     localPlaybackAdmissionEnabled: false,
     isFreshReady, creditBillingEnabled: true, playbackCreditCost: () => 1,
     creditPolicyPayload: () => ({}), playbackReplayFreeHours: 24,
+    playbackSubtitles, searchSource: {},
     playbackVideoCodec: async () => "hevc",
     emailAuthPaths: new Set(["/api/auth/email-register", "/api/auth/email-login", "/api/auth/forgot-password", "/api/auth/reset-password"]), membership: { identity: async (id: string) => ({ role: "member", memberId: id, memberName: id }) }, canIdentityAccessAssetKey: async () => true,
     catalogViewers: new WeakMap(), browseOnlyResponses: new WeakSet(), publicPayload: (value: unknown) => value,

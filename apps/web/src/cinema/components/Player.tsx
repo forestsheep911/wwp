@@ -1,3 +1,4 @@
+import { installPlaybackSubtitles } from "../playback-subtitles";
 import { readSession, writeSession } from "../session-state";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Artplayer from "artplayer";
@@ -164,6 +165,7 @@ function ArtPlayerView({
       }
     });
     artRef.current = art;
+    const removeSubtitles = installPlaybackSubtitles(art, playback.subtitles);
     const stopAppearanceUpdates = observeAppearanceColors((colors) => {
       art.theme = colors.accent400;
     });
@@ -277,6 +279,7 @@ function ArtPlayerView({
       window.clearInterval(renewTimer);
       diagnosticEvents.forEach((eventName) => art.video.removeEventListener(eventName, reportVideoState));
       artRef.current = null;
+      removeSubtitles();
       art.destroy(false);
     };
   }, [onFatalPlaybackError, playback.assetKey, renewPlayback]);

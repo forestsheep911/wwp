@@ -648,7 +648,13 @@ export interface DirectDownloadResponse {
   sourceRefreshed: boolean;
 }
 
+export interface PlaybackSubtitle {
+  language: string;
+  vtt: string;
+}
+
 export interface PlaybackResponse {
+  subtitles?: PlaybackSubtitle[];
   assetKey: string;
   title: string;
   playbackUrl: string;

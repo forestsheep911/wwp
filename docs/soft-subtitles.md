@@ -1,0 +1,35 @@
+# 可切换字幕试点
+
+只给明确标作「软字幕」的独立净版启用。已烧录的规格、原盘归档和字幕包保持原样。按同一剪辑版本和时间轴校准，不能把同名影片的字幕自动套到其他版本。
+
+## 制作和绑定
+
+1. 用项目编码器选择主视频和原声音轨，传入 `--subtitle-stream none`，省略 `--subtitle-file`。先检查源画面没有烧录文字。保留原有编码、色彩和体积检查，抽查开头、中间、结尾，完成严格解码。
+2. 使用已校准的 UTF-8 纯文本 SRT。PGS 图形字幕需要另行识别和人工校对。样式字幕须先审核排版及重叠效果。转换命令只做格式转换，不再平移时间轴。
+3. 确认该字幕的使用范围允许写入片库和播放。按项目发布流程为净版创建独立规格及 Media Assets 行，Display Label 包含「软字幕」，核对 Source Page ID、Media Block ID、Subtitle Languages 和播放结果中的完整 assetKey。
+4. 每个语言在这条 Media Assets 行的正文放一个 plain text 代码块，标题为 `wwp-webvtt:v1 <assetKey> <language>`。这样不需要新增数据库字段、公开链接或附件下载。仅支持前 100 个块内的轨道，每条上限 100 段，每段 950 个 Unicode 码点，UTF-8 总长不超过 240000 字节。播放器按块顺序选第一条有效轨道，可切换简中、繁中、英文、日文和关闭。不要复用已绑定的行替换不同剪辑。
+5. 工具默认只读检查。确认目标和授权后才使用 `--apply`。相同内容只校验，不重复追加。同一语言存在不同内容时停止。中断后先重新做只读检查。上传视频和其他附件仍使用项目发布工具及全局传输技能。
+
+在仓库根目录运行以下命令，将示例路径和 ASSET_KEY 换成实际值。Windows 和 macOS 都使用 Node 与仓库依赖，按主机配置 Azure CLI 身份。
+
+```sh
+node --import tsx tools/prepare-soft-subtitles.ts aligned.srt track.vtt
+node --import tsx tools/notion-soft-subtitles.mjs track.vtt zh-Hans ASSET_KEY
+node --import tsx tools/notion-soft-subtitles.mjs track.vtt zh-Hans ASSET_KEY --apply
+```
+
+字幕随通过权限与计费检查的播放响应返回。两条播放线路均使用同一读取逻辑。普通版本不发起额外请求。软字幕版本通过现有 Notion SDK 的串行限速器读取一次，超时 8 秒或字幕异常则只播放视频。若没有字幕菜单，先核对标签、完整键和块内容，再检查 Notion 连通性。重新打开播放器加载新内容。
+
+## 《生之欲》本地实验
+
+- 原盘在 NAS 卷 3 的 Ikiru UHD 目录，主文件为 BDMV/STREAM/00004.m2ts。交付目录选择 NAS 卷 2 的 wwp-working/film-workflow/ikiru-1952/1080p/soft-pilot。使用前按 NFS 导出核对实时挂载点。保留既有硬字幕版。
+- 本机工作集在 `.local-data/softsub-ikiru/`。使用已有减 20 秒的校准 SRT，生成 Ikiru.zh-Hans.vtt，1591 条。2026-12-22 用户授权将此字幕上传到 WWP Notion。原始 VTT 直传返回 HTTP 400，已将 ZIP 附件存入本片「资料」子页，下载后压缩包及解压内容均与本地一致。验收记录见实验目录 notion-subtitle-acceptance.json。此 ZIP 仅供归档。2026-12-23 用户授权净版上传、字幕绑定和网站部署。播放轨道独立绑定到净版 Media Assets 行。模拟键和测试数据不得作为线上绑定。
+- Preview.html 与 clip.mp4 是 30 秒实片预览，Timeline.html 与 diagnostic.mp4 用于全时长模拟跳播。run.zsh 记录本机编码参数和挂载检查，work 下有恢复状态。encode.log、encode.err、full-probe.json 和 decode-pass 分别用于进度、排错、成片探测和严格解码验收。Full.html 依赖本机可读的最终净版路径。移动挂载后用 `node package.mjs VIDEO_PATH` 在实验目录重新生成。不要同时启动第二个编码进程。保留失败中间件和日志，恢复前核对输出锁、进程和挂载。
+- `.audit/ikiru-soft/` 保留改动前 eaacee8 的构建、BFF、线上资源及重新构建的副本。原有生产构建独立保留。完成后可评估归档诊断媒体、模拟页面和历史构建。本次不清理。
+- 实测环境为 macOS 和 Chrome，窄屏为模拟视口。Windows、手机真机、生产登录态和真实 Notion 写入尚未验证。
+
+### 2026-12-23 全片本地验收通过
+
+- 重启后由 recover1.zsh 在 work-reboot1 重新制作。NAS 卷 2 的 soft-pilot/Ikiru.1952.Japanese.1080p.HEVC.mp4 实测 4,412,208,597 字节，时长 02:22:48.278。1080p HEVC hvc1、BT.709 SDR、日语 AAC，未内封字幕。NAS 成片严格全程解码通过。
+- 在本机 Chrome 打开 .local-data/softsub-ikiru/Full.html，载入 1,591 条简中字幕。关闭、跳播、重新开启和无字幕回退通过。复查 12 张净版采样画面和 131.151、171.725、4393.935、8494.799 秒附近的字幕截图，未见重复烧录或明显错位。证据见实验目录 accept.log、test/acceptance-montage.jpg、test/complete.log 和 work-reboot1/qc-ready。未逐句听校。Notion 已验收的是字幕 ZIP 附件，线上播放绑定和代码块写入未执行。
+- 保留 Full.html、字幕原件、NAS 净版、验收记录和恢复脚本。重启前 work/ 内约 1.5 GiB 的中间文件及模拟测试媒体可作为后续归档候选，未移除。
