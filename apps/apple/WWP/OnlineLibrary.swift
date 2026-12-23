@@ -1282,6 +1282,13 @@ final class Account: ObservableObject {
     #endif
     if service.saveLogin(emailMemberID: emailMemberID) {
       #if os(iOS)
+      #if DEBUG && targetEnvironment(simulator)
+      if service.origin.host == "127.0.0.1", ProcessInfo.processInfo.arguments.contains("-simulateMissingContainer") {
+        if let marker = loginMarker { try? FileManager.default.removeItem(at: marker) }
+        store.removeObject(forKey: loginSiteKey)
+        return
+      }
+      #endif
       writeLoginMarker(site)
       #if DEBUG && targetEnvironment(simulator)
       if service.origin.host == "127.0.0.1", ProcessInfo.processInfo.arguments.contains("-skipLoginPreference") { return }
@@ -1327,29 +1334,29 @@ final class Account: ObservableObject {
     guard !busy, viewer == nil, !triedRestore || retryRestore else { return }
     triedRestore = true
     defer { restoringLogin = false }
-    guard let savedSite = savedLoginSite else {
-      #if os(iOS)
-      // A force-quit before preferences flush or a reinstall can leave a keychain
-      // entry without a local login marker. Never restore it into the active session.
-      guard store === UserDefaults.standard, service.emailOnly else { return }
-      let orphan = Service(site: .cloud)
-      switch orphan.loadLogin() {
-      case .loaded:
-        orphan.clearLogin()
-        message = "请使用邮箱和密码重新登录。"
-        Task {
-          if let prior = try? await orphan.check(), !prior.csrfToken.isEmpty {
-            try? await orphan.logout(prior.csrfToken)
-          }
-        }
-      case .expired:
-        orphan.clearLogin()
-      case .unavailable, .missing:
+    var candidate = savedLoginSite
+    #if os(iOS)
+    // A missing container can coexist with a device-bound Keychain session.
+    // Never override a logout tombstone or an unrecognized site marker.
+    if candidate == nil, store === UserDefaults.standard, service.emailOnly,
+       let marker = loginMarker, !FileManager.default.fileExists(atPath: marker.path),
+       store.object(forKey: loginSiteKey) == nil {
+      let probe = Service(site: .cloud)
+      switch probe.loadLogin() {
+      case .loaded(let id) where id?.isEmpty == false:
+        candidate = .cloud
+      case .unavailable:
+        loginStorageUnavailable = true
+        retryRestore = true
+        return
+      case .loaded, .expired:
+        probe.clearLogin()
+      case .missing:
         break
       }
-      #endif
-      return
     }
+    #endif
+    guard let savedSite = candidate else { return }
     guard savedSite == .cloud || !service.emailOnly else {
       message = "请使用邮箱和密码重新登录。"
       return

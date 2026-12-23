@@ -15319,7 +15319,7 @@ final class OnlineTests: XCTestCase {
 
   @MainActor
   func testDurableEmailLogin() throws {
-    let app = try launchFixture(arguments: ["-emailOnlyFixture", "-skipLoginPreference"])
+    let app = try launchFixture(arguments: ["-emailOnlyFixture", "-simulateMissingContainer"])
     app.textFields["email"].tap()
     app.textFields["email"].typeText("viewer@example.test")
     app.secureTextFields["secret"].tap()
