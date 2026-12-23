@@ -2,7 +2,9 @@ import { readSubtitleBlocks } from "./playback-subtitles.js";
 import { createHash } from "node:crypto";
 import dns from "node:dns";
 import https from "node:https";
+import { isIPv4 } from "node:net";
 import { Client } from "@notionhq/client";
+import nodeFetch from "node-fetch";
 import { maintainedDoubanSubjectId, normalizeAccessScopes, parseChaptersFromText } from "@wwpdw/shared";
 import type {
   CatalogSection,
@@ -1947,24 +1949,34 @@ function isTransientNotionError(error: unknown) {
 let notionDnsOverrideInstalled = false;
 
 function installNotionDnsOverride() {
-  const notionApiIp = process.env.NOTION_API_RESOLVE_IP?.trim();
-  if (!notionApiIp || notionDnsOverrideInstalled) {
+  const notionApiIpValue = process.env.NOTION_API_RESOLVE_IP?.trim();
+  const notionApiIp = notionApiIpValue && isIPv4(notionApiIpValue) ? notionApiIpValue : undefined;
+  const publicSiteIpValue = process.env.NOTION_PUBLIC_SITE_RESOLVE_IP?.trim();
+  const publicSiteIp = publicSiteIpValue && isIPv4(publicSiteIpValue) ? publicSiteIpValue : undefined;
+  const publicSiteHost = notionPublicSiteUrl().hostname.toLowerCase();
+  if ((!notionApiIp && !publicSiteIp) || notionDnsOverrideInstalled) {
     return;
   }
 
   const originalLookup = dns.lookup.bind(dns) as (...args: unknown[]) => unknown;
   dns.lookup = ((hostname: string, options: unknown, callback?: unknown) => {
-    if (hostname === "api.notion.com") {
+    const normalizedHost = hostname.toLowerCase();
+    const pinnedIp = normalizedHost === "api.notion.com"
+      ? notionApiIp
+      : normalizedHost === publicSiteHost
+        ? publicSiteIp
+        : undefined;
+    if (pinnedIp) {
       if (typeof options === "function") {
-        options(null, notionApiIp, 4);
+        options(null, pinnedIp, 4);
         return;
       }
       if (typeof callback === "function") {
         if (options && typeof options === "object" && "all" in options && options.all) {
-          callback(null, [{ address: notionApiIp, family: 4 }]);
+          callback(null, [{ address: pinnedIp, family: 4 }]);
           return;
         }
-        callback(null, notionApiIp, 4);
+        callback(null, pinnedIp, 4);
         return;
       }
     }
@@ -1983,6 +1995,7 @@ export class NotionSearchSource {
 
   readonly description: string;
   private readonly notion: Client;
+  private readonly notionPublicFetch: NotionFetch;
   private readonly libraryRootPageId = process.env.NOTION_LIBRARY_ROOT_PAGE_ID ?? process.env.PAGE_ID;
   private readonly configuredLibraryDataSourceId =
     process.env.NOTION_LIBRARY_DATA_SOURCE_ID ?? process.env.NOTION_DATA_SOURCE_ID;
@@ -2000,13 +2013,23 @@ export class NotionSearchSource {
   constructor(private readonly options = defaultOptions) {
     installNotionDnsOverride();
     const localAddress = process.env.NOTION_API_LOCAL_ADDRESS?.trim();
+    const localAgent = localAddress ? new https.Agent({ keepAlive: true, localAddress }) : undefined;
+    // The Notion SDK uses the supplied fetch implementation for API requests.
+    // Its `agent` client option is ignored by native fetch/undici, so explicitly
+    // use node-fetch when a physical source address is requested.
+    const fetchImpl: NotionFetch = localAgent
+      ? ((input, init) => nodeFetch(
+          typeof input === "string" || input instanceof URL ? input : input.url,
+          { ...init as Parameters<typeof nodeFetch>[1], agent: localAgent }
+        ) as unknown as Promise<Response>) as NotionFetch
+      : globalThis.fetch;
+    this.notionPublicFetch = fetchImpl;
     this.notion = new Client({
       auth: process.env.NOTION_READ_ONLY_TOKEN,
       timeoutMs: this.options.requestTimeoutMs,
-      agent: localAddress ? new https.Agent({ keepAlive: true, localAddress }) : undefined,
       // A single work refresh can fan out into page, block, relation, and
       // Media Assets reads. Pace the transport so all of them share one lane.
-      fetch: createNotionPacedFetch()
+      fetch: createNotionPacedFetch(fetchImpl)
     });
     this.description = this.hasLibraryConfig()
       ? this.hasMediaAssetsConfig()
@@ -2653,7 +2676,17 @@ export class NotionSearchSource {
 
     try {
       const apiUrl = new URL("/api/v3/getBlockFileDownloadUrl", notionPublicSiteUrl());
-      const response = await fetch(apiUrl, {
+      // When a caller explicitly binds Notion API traffic to a physical
+      // interface, fail closed for the public-site resolver unless it also
+      // supplies a fresh IP for that host. The official block API fallback
+      // below remains available through the same bound Notion API client.
+      if (
+        process.env.NOTION_API_LOCAL_ADDRESS?.trim()
+        && !process.env.NOTION_PUBLIC_SITE_RESOLVE_IP?.trim()
+      ) {
+        return undefined;
+      }
+      const response = await this.notionPublicFetch(apiUrl, {
         method: "POST",
         headers: {
           "Accept": "application/json",

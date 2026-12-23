@@ -12,6 +12,7 @@ function parseArgs(args) {
     else if (arg === "--backend") options.backend = args[++index];
     else if (arg === "--home") options.home = true;
     else if (arg === "--resolve-ip") options.resolveIp = args[++index];
+    else if (arg === "--public-resolve-ip") options.publicResolveIp = args[++index];
     else if (arg === "--local-address") options.localAddress = args[++index];
     else if (arg === "--no-proxy") options.noProxy = true;
     else throw new Error(`Unknown argument: ${arg}`);
@@ -33,6 +34,7 @@ async function main() {
     process.env.WWPDW_MEDIA_ROOT ??= path.resolve(".local-data/media");
   }
   if (options.resolveIp) process.env.NOTION_API_RESOLVE_IP = options.resolveIp;
+  if (options.publicResolveIp) process.env.NOTION_PUBLIC_SITE_RESOLVE_IP = options.publicResolveIp;
   if (options.localAddress) process.env.NOTION_API_LOCAL_ADDRESS = options.localAddress;
   if (options.noProxy) {
     process.env.NOTION_PROXY_URL = "";

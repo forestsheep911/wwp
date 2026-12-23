@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import { Client } from "@notionhq/client";
 import { HttpsProxyAgent } from "https-proxy-agent";
 import nodeFetch from "node-fetch";
+import { createPacedFetch } from "./lib/notion-request-limiter.mjs";
 import { visibilityHideReasonIsConcrete } from "./lib/notion-workflow-handoff.mjs";
 
 const DEFAULT_MAX_ASSETS = 200;
@@ -152,13 +153,15 @@ function installNotionDnsOverride(resolveIp) {
 
 function createNotionClient(token, localAddress = "", noProxy = false) {
   const proxyUrl = noProxy ? "" : (dotenv("NOTION_PROXY_URL") || dotenv("HTTPS_PROXY") || dotenv("HTTP_PROXY"));
-  const options = { auth: token, timeoutMs: Number(dotenv("NOTION_REQUEST_TIMEOUT_MS") || 30000) };
+  const options = {
+    auth: token,
+    timeoutMs: Number(dotenv("NOTION_REQUEST_TIMEOUT_MS") || 30000),
+    fetch: createPacedFetch(nodeFetch, { minIntervalMs: 1000 })
+  };
   if (localAddress) {
-    options.fetch = nodeFetch;
     options.agent = new https.Agent({ keepAlive: true, localAddress });
     console.log(`direct local address: ${localAddress}`);
   } else if (proxyUrl) {
-    options.fetch = nodeFetch;
     options.agent = new HttpsProxyAgent(proxyUrl);
     console.log(`proxy: ${proxyUrl}`);
   }
@@ -590,6 +593,15 @@ function candidateMatchesPage(page, dataSource, candidate) {
   return workMatches && (mediaBlockMatches || (sourcePageMatches && fileNameMatches && titleMatches) || (titleMatches && fileNameMatches));
 }
 
+function exactManifestTargetMatches(page, candidate) {
+  const properties = page.properties ?? {};
+  const workMatches = relationIds(properties.Work).includes(candidate.workPageId);
+  const sourcePageMatches = propertyPlainText(properties["Source Page ID"]) === candidate.sourcePageId;
+  const mediaBlockMatches = propertyPlainText(properties["Media Block ID"]) === candidate.mediaBlockId;
+  const fileNameMatches = propertyPlainText(properties["Original File Name"]) === candidate.originalFileName;
+  return workMatches && sourcePageMatches && mediaBlockMatches && fileNameMatches;
+}
+
 function makeExistingAssetLookup(notion, dataSource) {
   const nameProperty = titlePropertyName(dataSource);
   const byMediaBlockId = new Map();
@@ -629,6 +641,14 @@ function makeExistingAssetLookup(notion, dataSource) {
 
   return {
     async find(candidate) {
+      if (candidate.mediaAssetPageId) {
+        const page = await notion.pages.retrieve({ page_id: candidate.mediaAssetPageId });
+        if (!exactManifestTargetMatches(page, candidate)) {
+          throw new Error(`Exact Media Assets target identity mismatch for ${candidate.mediaAssetPageId}.`);
+        }
+        return page;
+      }
+
       const candidates = [];
 
       if (dataSource.properties?.["Media Block ID"] && candidate.mediaBlockId) {
@@ -997,13 +1017,15 @@ function normalizeMetadataOverrides(manifestPath) {
       || !item.specPageId
       || !item.sourcePageId
       || !item.mediaBlockId
+      || !item.mediaAssetPageId
       || !item.originalFileName
     )) {
-      throw new Error(`${label} title repair requires exact Work, spec, Episode, Media Block, and filename guards.`);
+      throw new Error(`${label} title repair requires exact Work, spec, Episode, Media Asset, Media Block, and filename guards.`);
     }
     return {
       label,
       originalFileName: item.originalFileName,
+      mediaAssetPageId: item.mediaAssetPageId,
       mediaBlockId: item.mediaBlockId,
       sourcePageId: item.sourcePageId,
       workPageId: item.workPageId,
@@ -1029,13 +1051,18 @@ export function comparableUploadFileName(value = "") {
 }
 
 export function metadataOverrideMatches(candidate, override) {
-  const identityFields = ["workPageId", "specPageId", "sourcePageId", "mediaBlockId"];
+  const identityFields = ["workPageId", "specPageId", "sourcePageId", "mediaAssetPageId", "mediaBlockId"];
   if (![...identityFields, "originalFileName"].some((field) => Boolean(override[field]))) return false;
   if (override.workPageId && candidate.workPageId !== override.workPageId) return false;
   if (override.specPageId && candidate.specPageId !== override.specPageId) return false;
   if (override.sourcePageId && candidate.sourcePageId !== override.sourcePageId) return false;
+  if (override.mediaAssetPageId && candidate.mediaAssetPageId && candidate.mediaAssetPageId !== override.mediaAssetPageId) return false;
   if (override.mediaBlockId && candidate.mediaBlockId !== override.mediaBlockId) return false;
-  if (override.originalFileName && comparableUploadFileName(candidate.originalFileName) !== comparableUploadFileName(override.originalFileName)) return false;
+  if (override.originalFileName && candidate.originalFileName
+    && comparableUploadFileName(candidate.originalFileName) !== comparableUploadFileName(override.originalFileName)) return false;
+  if (override.originalFileName && !candidate.originalFileName
+    && !(override.mediaBlockId && candidate.mediaBlockId === override.mediaBlockId
+      && override.sourcePageId && candidate.sourcePageId === override.sourcePageId)) return false;
   return true;
 }
 
@@ -1048,6 +1075,8 @@ function applyMetadataOverrides(candidates, overrides) {
       ...candidate,
       workPageId: override.workPageId ?? candidate.workPageId,
       specPageId: override.specPageId ?? candidate.specPageId,
+      mediaAssetPageId: override.mediaAssetPageId ?? candidate.mediaAssetPageId,
+      originalFileName: override.originalFileName ?? candidate.originalFileName,
       workTitle: override.workTitle ?? candidate.workTitle,
       developerMemo: override.developerMemo ?? candidate.developerMemo,
       hideFromWebsite: override.hideFromWebsite ?? candidate.hideFromWebsite,

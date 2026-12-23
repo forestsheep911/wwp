@@ -109,9 +109,11 @@ test("email members browse, redeem independently scoped VIPs, and recover access
       WWPDW_RESEND_API_KEY: "fake-mail-key", WWPDW_PASSWORD_RESET_FROM: "WWP <test@example.test>",
       WWPDW_PASSWORD_RESET_URL: "https://wwp.example.test/", MAIL_FIXTURE: mailPath
     },
-    stdio: "ignore",
+    stdio: ["ignore", "pipe", "ignore"],
     windowsHide: true
   });
+  let output = "";
+  child.stdout!.setEncoding("utf8").on("data", (chunk: string) => { output += chunk; });
 
   try {
     const index = new LocalSearchIndexStore(path.join(dir, "search-index.json"));
@@ -144,11 +146,12 @@ test("email members browse, redeem independently scoped VIPs, and recover access
     assert.ok(ready, "isolated API starts");
 
     interface Session { cookie: string; csrf: string }
-    async function request(route: string, body?: object, session?: Session) {
+    async function request(route: string, body?: object, session?: Session, requestId?: string) {
       return fetch(origin + "/api" + route, {
         method: body ? "POST" : "GET", signal: AbortSignal.timeout(4000),
         headers: {
           origin, "content-type": "application/json",
+          ...(requestId ? { "x-request-id": requestId } : {}),
           ...(session ? { cookie: session.cookie, "x-wwpdw-csrf-token": session.csrf } : {})
         },
         body: body ? JSON.stringify(body) : undefined
@@ -331,11 +334,30 @@ test("email members browse, redeem independently scoped VIPs, and recover access
     assert.equal((await replay.json()).member.vipExpiresAt.cinema, renewedExpiry);
     const unlocked = await request("/search?q=Membership%20fixture%20film", undefined, viewer);
     assert.equal((await unlocked.json()).results[0].sourceUrl, film.sourceUrl);
+    const playbackSessionId = "12b1b29f-ace6-4cc2-bdbe-287d6766b0cd";
+    const playbackRequestId = `wwp-playback:${playbackSessionId}:2`;
+    assert.equal((await request("/direct-download", {}, undefined, playbackRequestId)).status, 401);
     const download = await request("/direct-download", {
-      assetKey: film.assetKey, result: { ...film, sourceUrl: "https://other.example.test/unrelated.mp4" }
-    }, viewer);
+      assetKey: film.assetKey, playbackSessionId, attempt: 2,
+      result: { ...film, sourceUrl: "https://other.example.test/unrelated.mp4" }
+    }, viewer, playbackRequestId);
     assert.equal(download.status, 200);
     assert.equal((await download.json()).downloadUrl, film.sourceUrl);
+    const diagnostic = {
+      assetKey: film.assetKey, playbackSessionId, attempt: 2, event: "stalled", sourceHttpStatus: 403,
+      sourceHost: "https://media.example.test/private.mp4?token=fixture-secret",
+      token: "fixture-token-value", currentTime: 125, bufferedEnd: 125
+    };
+    assert.equal((await request("/playback-diagnostic", diagnostic, viewer)).status, 202);
+    assert.equal((await request("/playback-diagnostic", { ...diagnostic, playbackSessionId: diagnostic.sourceHost }, viewer)).status, 400);
+    const correlated = output.split("\n").filter((line) => line.includes(playbackSessionId)).map((line) => JSON.parse(line));
+    assert.ok(correlated.some((line) => line.event === "api.request" && line.statusCode === 401 &&
+      line.playbackSessionId === playbackSessionId && line.attempt === 2));
+    assert.ok(correlated.some((line) => line.event === "api.direct_download.ready" && line.attempt === 2 &&
+      line.sourceHost === new URL(film.sourceUrl).hostname));
+    assert.ok(correlated.some((line) => line.event === "api.playback.client_event" && line.clientEvent === "stalled" &&
+      line.attempt === 2 && line.sourceHttpStatus === 403 && line.sourceHost === undefined));
+    for (const line of correlated) assert.doesNotMatch(JSON.stringify(line), /https?:|fixture-secret|fixture-token-value/);
     assert.equal((await request("/playback/fixture-bl-video", {}, viewer)).status, 403);
     assert.equal((await request("/playback/fixture-adult-video", {}, viewer)).status, 403);
     assert.equal((await request("/member/redeem-vip", { code: cinema }, other)).status, 400);

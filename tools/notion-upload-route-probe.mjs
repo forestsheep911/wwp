@@ -6,7 +6,11 @@ const transfer=await import(transportUrl("notion-upload-route-probe.mjs"));
 export const {parseArgs,clashAuthorizationHeaders,filterTransferConnections,mergeConnectionSnapshots}=transfer;
 export async function main(){
  if(!process.argv.includes("--help")) {
-  config();
+  // Resolve only the Notion credential used by this probe. The broader cloud
+  // configuration also contains optional VPN-counter Key Vault references;
+  // eagerly fetching every secret can stall before route verification starts.
+  // Traffic counters remain optional and are reported as unknown when absent.
+  config({ resolveSecrets: ["NOTION_API_KEY", "NOTION_WRITE_TOKEN", "NOTION_TOKEN"] });
   process.env.NOTION_API_KEY ||= process.env.NOTION_WRITE_TOKEN || process.env.NOTION_TOKEN || "";
  }
  return transfer.main();

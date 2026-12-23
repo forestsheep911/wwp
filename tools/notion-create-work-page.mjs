@@ -4,9 +4,11 @@ import { config, projectEnv } from "./lib/project-secrets.mjs";
 import fs from "node:fs";
 import { createHash } from "node:crypto";
 import dns from "node:dns";
+import https from "node:https";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { Client } from "@notionhq/client";
+import nodeFetch from "node-fetch";
 import { openLedger } from "./lib/film-ledger-schema.mjs";
 import { compareNotionMediaType, expectedNotionMediaType } from "./lib/work-media-type.mjs";
 
@@ -29,7 +31,7 @@ export function createPacedFetch(fetchImpl, intervalMs = DEFAULT_NOTION_INTERVAL
 }
 
 export function parseArgs(argv) {
-  const options = { apply: false, db: DEFAULT_DB };
+  const options = { apply: false, db: DEFAULT_DB, resolveIp: "", localAddress: "", noProxy: false };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--type") options.type = argv[++i];
@@ -42,6 +44,9 @@ export function parseArgs(argv) {
     else if (arg === "--year") options.year = Number(argv[++i]);
     else if (arg === "--douban-id") options.doubanId = argv[++i];
     else if (arg === "--imdb-id") options.imdbId = argv[++i];
+    else if (arg === "--resolve-ip") options.resolveIp = argv[++i];
+    else if (arg === "--local-address") options.localAddress = argv[++i];
+    else if (arg === "--no-proxy") options.noProxy = true;
     else if (arg === "--apply") options.apply = true;
     else throw new Error(`Unknown argument: ${arg}`);
   }
@@ -50,6 +55,12 @@ export function parseArgs(argv) {
   }
   if (!options.pageId && !options.title) throw new Error("--title is required when creating or finding a page");
   if (options.type && !["movie", "series"].includes(options.type)) throw new Error("--type must be movie or series");
+  if (options.resolveIp && (!options.localAddress || !options.noProxy)) {
+    throw new Error("--resolve-ip requires --local-address <physical-lan-ip> and --no-proxy.");
+  }
+  if (options.localAddress && !options.resolveIp) {
+    throw new Error("--local-address requires --resolve-ip so the direct API endpoint is explicit.");
+  }
   return options;
 }
 
@@ -89,9 +100,9 @@ function linkLedgerWorkPage(options, work, pageId) {
 
 function env(name) { return projectEnv(name); }
 
-function installDnsOverride() {
+function installDnsOverride(address) {
   if (env("NOTION_API_DISABLE_DNS_OVERRIDE") === "1") return;
-  const address = env("NOTION_API_RESOLVE_IP");
+  address ||= env("NOTION_API_RESOLVE_IP");
   if (!address) return;
   const original = dns.lookup.bind(dns);
   dns.lookup = (hostname, options, callback) => {
@@ -228,13 +239,19 @@ async function main() {
   options.type = work.work_type;
   options.title ??= work.canonical_title;
   options.year ??= work.year ?? releaseYearFromTitle(options.title);
-  installDnsOverride();
+  installDnsOverride(options.resolveIp);
   const token = env("NOTION_WRITE_TOKEN") || env("NOTION_TOKEN");
   if (!token) throw new Error("NOTION_WRITE_TOKEN or NOTION_TOKEN is required");
+  const apiFetch = options.localAddress || options.noProxy
+    ? (url, init) => nodeFetch(url, {
+      ...init,
+      agent: new https.Agent({ keepAlive: true, ...(options.localAddress ? { localAddress: options.localAddress } : {}) })
+    })
+    : globalThis.fetch.bind(globalThis);
   const notion = new Client({
     auth: token,
     timeoutMs: 120000,
-    fetch: createPacedFetch(globalThis.fetch.bind(globalThis))
+    fetch: createPacedFetch(apiFetch)
   });
   const library = await loadLibrary(notion);
   if (options.pageId) {

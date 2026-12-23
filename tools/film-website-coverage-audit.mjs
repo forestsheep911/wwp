@@ -58,14 +58,22 @@ export function liveLibraryAssetIndexDocument(payload, pageId, expectedTitle) {
 
 async function fetchLiveLibraryAsset(options) {
   const origin = String(options.origin ?? process.env.WWPDW_HOME_PUBLIC_ORIGIN ?? "").trim();
+  const adminEmail = String(process.env.WWPDW_ADMIN_EMAIL ?? "").trim();
+  const adminPassword = String(process.env.WWPDW_ADMIN_PASSWORD ?? "");
   const passcode = String(process.env.WWPDW_ADMIN_KEY ?? "").trim();
   if (!origin) throw new Error("WWPDW_HOME_PUBLIC_ORIGIN or --origin is required for --live.");
-  if (!passcode) throw new Error("WWPDW_ADMIN_KEY is required for authenticated --live readback.");
+  const emailLogin = Boolean(adminEmail && adminPassword);
+  if (!emailLogin && (!adminEmail && !adminPassword) && !passcode) {
+    throw new Error("WWPDW_ADMIN_EMAIL and WWPDW_ADMIN_PASSWORD, or WWPDW_ADMIN_KEY, are required for authenticated --live readback.");
+  }
+  if (!emailLogin && (adminEmail || adminPassword)) {
+    throw new Error("Set both WWPDW_ADMIN_EMAIL and WWPDW_ADMIN_PASSWORD for email login.");
+  }
 
-  const login = await fetch(new URL("/api/auth/login", origin), {
+  const login = await fetch(new URL(emailLogin ? "/api/auth/email-login" : "/api/auth/login", origin), {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ passcode })
+    body: JSON.stringify(emailLogin ? { email: adminEmail, password: adminPassword } : { passcode })
   });
   if (!login.ok) throw new Error(`Live website login failed: HTTP ${login.status}`);
   const setCookies = typeof login.headers.getSetCookie === "function"

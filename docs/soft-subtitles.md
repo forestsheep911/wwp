@@ -26,10 +26,18 @@ node --import tsx tools/notion-soft-subtitles.mjs track.vtt zh-Hans ASSET_KEY --
 - 本机工作集在 `.local-data/softsub-ikiru/`。使用已有减 20 秒的校准 SRT，生成 Ikiru.zh-Hans.vtt，1591 条。2026-12-22 用户授权将此字幕上传到 WWP Notion。原始 VTT 直传返回 HTTP 400，已将 ZIP 附件存入本片「资料」子页，下载后压缩包及解压内容均与本地一致。验收记录见实验目录 notion-subtitle-acceptance.json。此 ZIP 仅供归档。2026-12-23 用户授权净版上传、字幕绑定和网站部署。播放轨道独立绑定到净版 Media Assets 行。模拟键和测试数据不得作为线上绑定。
 - Preview.html 与 clip.mp4 是 30 秒实片预览，Timeline.html 与 diagnostic.mp4 用于全时长模拟跳播。run.zsh 记录本机编码参数和挂载检查，work 下有恢复状态。encode.log、encode.err、full-probe.json 和 decode-pass 分别用于进度、排错、成片探测和严格解码验收。Full.html 依赖本机可读的最终净版路径。移动挂载后用 `node package.mjs VIDEO_PATH` 在实验目录重新生成。不要同时启动第二个编码进程。保留失败中间件和日志，恢复前核对输出锁、进程和挂载。
 - `.audit/ikiru-soft/` 保留改动前 eaacee8 的构建、BFF、线上资源及重新构建的副本。原有生产构建独立保留。完成后可评估归档诊断媒体、模拟页面和历史构建。本次不清理。
-- 实测环境为 macOS 和 Chrome，窄屏为模拟视口。Windows、手机真机、生产登录态和真实 Notion 写入尚未验证。
+- 实测环境为 macOS 和 Chrome，窄屏为模拟视口。Windows、手机真机和生产登录态尚未验证。真实 Notion 写入见下方发布记录。
 
 ### 2026-12-23 全片本地验收通过
 
 - 重启后由 recover1.zsh 在 work-reboot1 重新制作。NAS 卷 2 的 soft-pilot/Ikiru.1952.Japanese.1080p.HEVC.mp4 实测 4,412,208,597 字节，时长 02:22:48.278。1080p HEVC hvc1、BT.709 SDR、日语 AAC，未内封字幕。NAS 成片严格全程解码通过。
 - 在本机 Chrome 打开 .local-data/softsub-ikiru/Full.html，载入 1,591 条简中字幕。关闭、跳播、重新开启和无字幕回退通过。复查 12 张净版采样画面和 131.151、171.725、4393.935、8494.799 秒附近的字幕截图，未见重复烧录或明显错位。证据见实验目录 accept.log、test/acceptance-montage.jpg、test/complete.log 和 work-reboot1/qc-ready。未逐句听校。Notion 已验收的是字幕 ZIP 附件，线上播放绑定和代码块写入未执行。
 - 保留 Full.html、字幕原件、NAS 净版、验收记录和恢复脚本。重启前 work/ 内约 1.5 GiB 的中间文件及模拟测试媒体可作为后续归档候选，未移除。
+
+### 2026-12-23 《生之欲》网站试点
+
+- 用户授权净版上传、绑定和部署。代码版本为 main 的 `4c500d9`。Azure API 版本为 `ca-ww-player-api--0000413`。网页 6 个 JS/CSS 文件与隔离构建逐字节一致，BFF 为 `4d7bc80619153120`。保留 `.audit/ikiru-soft/` 的原版、发布构建和线上回读结果。
+- 影片规格为 `43f20ac1-2f0a-8141-a08a-c288c176724f`，视频块为 `43f20ac1-2f0a-819e-a5d0-dc9f200e984c`。211 个分片全部确认。媒体记录 `43f20ac1-2f0a-817b-889c-da2285f7522d` 标为简体软字幕。Notion 逐项回读和重复运行检查通过。原归档 ZIP 保留。
+- Azure 与本地索引均有 1 个软字幕净版和原有 3 个烧录版。刷新时海报字段读取告警，本地原索引也没有海报。作品链接为 [生之欲](https://gentle-rock-049daed00.7.azurestaticapps.net/works/生之欲-生きる-w_a56020b1d69b4293b04b9728ccc12a99)。
+- 用发布代码和 Azure 索引中的版本标识从 Notion 实读字幕，852 毫秒返回 1,591 条，89,774 字节与本地一致。旧口令登录返回 401，没有做生产登录后的播放或计费验收，没有写入登录态验收凭证。
+- `.local-data/softsub-ikiru/release/` 保存本次清单、媒体记录回读、字幕绑定、云端索引前后对照和 acceptance.log。保留上传恢复清单和 NAS 净版。测速样本、历史构建和重复诊断文件列为可归档候选，未清理。

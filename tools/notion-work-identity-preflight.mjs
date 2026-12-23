@@ -1,8 +1,10 @@
 import { config } from "./lib/project-secrets.mjs";
 import fs from "node:fs";
 import dns from "node:dns";
+import https from "node:https";
 import { pathToFileURL } from "node:url";
 import { Client } from "@notionhq/client";
+import fetch from "node-fetch";
 import { findExistingWorkMatches } from "./lib/work-title-identity.mjs";
 
 function parseArgs(args = process.argv.slice(2)) {
@@ -19,6 +21,8 @@ function parseArgs(args = process.argv.slice(2)) {
     else if (name === "--douban-id") options.doubanId = value();
     else if (name === "--imdb-id") options.imdbId = value();
     else if (name === "--tmdb-id") options.tmdbId = value();
+    else if (name === "--resolve-ip") options.resolveIp = value();
+    else if (name === "--local-address") options.localAddress = value();
     else if (name === "--snapshot") options.snapshot = value();
     else throw new Error(`Unknown argument: ${name}`);
   }
@@ -30,14 +34,14 @@ function parseArgs(args = process.argv.slice(2)) {
 
 function readEnv() { config(); return { ...process.env }; }
 
-function installDnsOverride(env) {
-  if (!env.NOTION_API_RESOLVE_IP) return;
+function installDnsOverride(address) {
+  if (!address) return;
   const original = dns.lookup.bind(dns);
   dns.lookup = (hostname, options, callback) => {
     if (hostname !== "api.notion.com") return original(hostname, options, callback);
-    if (typeof options === "function") return options(null, env.NOTION_API_RESOLVE_IP, 4);
-    if (options?.all) return callback(null, [{ address: env.NOTION_API_RESOLVE_IP, family: 4 }]);
-    return callback(null, env.NOTION_API_RESOLVE_IP, 4);
+    if (typeof options === "function") return options(null, address, 4);
+    if (options?.all) return callback(null, [{ address, family: 4 }]);
+    return callback(null, address, 4);
   };
 }
 
@@ -102,11 +106,17 @@ export function searchTerms(options) {
 
 async function loadLiveWorks(options) {
   const env = readEnv();
-  installDnsOverride(env);
+  const resolveIp = options.resolveIp || env.NOTION_API_RESOLVE_IP;
+  const localAddress = options.localAddress || env.NOTION_API_LOCAL_ADDRESS;
+  if (Boolean(resolveIp) !== Boolean(localAddress)) {
+    throw new Error("--resolve-ip and --local-address must be supplied together (or both configured in the environment).");
+  }
+  installDnsOverride(resolveIp);
+  const agent = localAddress ? new https.Agent({ keepAlive: true, localAddress }) : undefined;
   const notion = new Client({
     auth: env.NOTION_WRITE_TOKEN || env.NOTION_TOKEN,
     timeoutMs: 120000,
-    fetch: createPacedFetch(globalThis.fetch.bind(globalThis))
+    fetch: createPacedFetch((url, init) => fetch(url, { ...init, agent }))
   });
   let dataSourceId = env.NOTION_LIBRARY_DATA_SOURCE_ID || env.NOTION_DATA_SOURCE_ID;
   if (!dataSourceId) {

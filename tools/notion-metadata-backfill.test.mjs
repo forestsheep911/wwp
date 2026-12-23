@@ -316,6 +316,14 @@ test("buildPatch uses the verified Douban display title instead of subtitle-bear
   assert.equal(patch.Title.title[0].text.content, "银河英雄传说 銀河英雄伝説 (1988)");
 });
 
+test("preserve-existing-identity leaves the existing title unchanged", () => {
+  const page = pageWithProperties({
+    Title: { type: "title", title: [{ plain_text: "太太万岁", text: { content: "太太万岁" } }] }
+  });
+  const patch = buildPatch(page, { subjectId: "1421673", doubanDisplayTitle: "太太万岁 太太萬歲", releaseYear: 1947 }, undefined, undefined, { preserveExistingIdentity: true });
+  assert.equal(patch.Title, undefined);
+});
+
 test("buildPatch decodes HTML entities in verified Douban display titles", () => {
   const patch = buildPatch(
     pageWithProperties({

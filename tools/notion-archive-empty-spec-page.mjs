@@ -9,7 +9,7 @@ import nodeFetch from "node-fetch";
 import { installNotionDnsOverride } from "./lib/notion-network.mjs";
 import { pageTitle } from "./lib/notion-workflow-handoff.mjs";
 
-function loadDotEnv() { config(); }
+function loadDotEnv() { config({ resolveSecrets: ["NOTION_READ_ONLY_TOKEN", "NOTION_WRITE_TOKEN", "NOTION_TOKEN"] }); }
 
 function parseArgs(argv) {
   const options = { apply: false, json: false };

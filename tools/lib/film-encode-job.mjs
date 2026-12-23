@@ -32,7 +32,7 @@ export function claimEncodeJob(output, tempDir, plan, { resume = false, restart 
     const stateFile = path.join(directory, "state.json");
     const fingerprint = createHash("sha256").update(JSON.stringify(plan)).digest("hex");
     let state = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, "utf8")) : null;
-    if (state && state.fingerprint !== fingerprint) throw new Error(`Retained job has a different source or plan: ${directory}; use another output path`);
+    if (state && state.fingerprint !== fingerprint && !restart) throw new Error(`Retained job has a different source or plan: ${directory}; use another output path`);
     if (state && !resume && !restart) throw new Error(`Retained job exists: ${directory}; inspect state/log and use --resume or --restart-work`);
     if (restart) {
       fs.rmSync(directory, { recursive: true });

@@ -25,6 +25,7 @@ export function discoverEpisodeEntries(filePaths) {
   const entries = [];
   const unparsed = [];
   for (const filePath of filePaths) {
+    if (path.basename(filePath).startsWith("._")) continue;
     const ext = path.extname(filePath).toLowerCase();
     if (!SUPPORTED_VIDEO_EXTENSIONS.has(ext)) continue;
     const ep = parseEpisodeNumberFromFilename(filePath);

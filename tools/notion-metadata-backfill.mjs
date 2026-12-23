@@ -18,6 +18,19 @@ const DEFAULT_PAGE_SIZE = 25;
 const PROGRESS_PATH = ".local-data/notion-metadata-backfill-progress.jsonl";
 const REPORT_PATH = ".local-data/notion-metadata-backfill-report.json";
 const DOUBAN_COOKIE_PATH = ".douban.cookie";
+let metadataFetch = (...args) => globalThis.fetch(...args);
+
+function bindMetadataFetch(localAddress) {
+  if (!localAddress) return;
+  const agent = new https.Agent({ keepAlive: true, localAddress });
+  metadataFetch = (input, init = {}) => {
+    const url = new URL(typeof input === "string" ? input : input.url);
+    return nodeFetch(input, {
+      ...init,
+      agent: url.protocol === "https:" ? agent : undefined
+    });
+  };
+}
 
 const METADATA_CORE_FIELDS = [
   "Simplified Chinese Title",
@@ -684,7 +697,7 @@ function cookieHeader() {
 }
 
 async function fetchText(url, headers = {}, timeoutMs = 30000) {
-  const response = await fetch(url, {
+  const response = await metadataFetch(url, {
     signal: AbortSignal.timeout(timeoutMs),
     headers: {
       "User-Agent":
@@ -722,7 +735,7 @@ async function fetchDoubanSubjectHtml(url, headers = {}) {
   };
 
   let cookie = "";
-  let response = await fetch(url, {
+  let response = await metadataFetch(url, {
     redirect: "manual",
     headers: baseHeaders
   });
@@ -731,7 +744,7 @@ async function fetchDoubanSubjectHtml(url, headers = {}) {
 
   const location = response.headers.get("location");
   if (response.status >= 300 && response.status < 400 && location) {
-    response = await fetch(location, {
+    response = await metadataFetch(location, {
       redirect: "manual",
       headers: {
         ...baseHeaders,
@@ -755,7 +768,7 @@ async function fetchDoubanSubjectHtml(url, headers = {}) {
     sol: `${solveSha512Prefix(challenge)}`,
     red: redirectUrl
   });
-  const challengeResponse = await fetch("https://sec.douban.com/c", {
+  const challengeResponse = await metadataFetch("https://sec.douban.com/c", {
     method: "POST",
     redirect: "manual",
     headers: {
@@ -768,7 +781,7 @@ async function fetchDoubanSubjectHtml(url, headers = {}) {
   });
   cookie = [cookie, firstCookie(challengeResponse.headers.get("set-cookie"))].filter(Boolean).join("; ");
 
-  const finalResponse = await fetch(redirectUrl, {
+  const finalResponse = await metadataFetch(redirectUrl, {
     headers: {
       ...baseHeaders,
       Cookie: cookie,
@@ -1226,7 +1239,7 @@ async function fetchOmdbMetadata(imdbId, timeoutMs, { omdbApiKey = dotenv("OMDB_
 }
 
 async function fetchImage(url) {
-  const response = await fetch(url, {
+  const response = await metadataFetch(url, {
     headers: {
       "User-Agent": "Mozilla/5.0",
       Referer: "https://movie.douban.com/"
@@ -1442,7 +1455,7 @@ function buildPatch(page, metadata, imdbRating, posterFile, options = {}) {
   // Only a matched Douban identity may author the canonical display title.
   // OMDb/IMDb are supplemental sources and must never replace an established
   // Chinese-plus-original title with their English display title.
-  if (metadata.subjectId) {
+  if (metadata.subjectId && !options.preserveExistingIdentity) {
     const currentTitle = propText(properties.Title);
     const cleanedTitle = cleanTitle(currentTitle);
     const titleProperties = projectPropertyPatch(properties, patch);
@@ -1777,7 +1790,23 @@ async function processPage(notion, pageRef, options, cookie) {
 async function main() {
   ensureLocalData();
   const options = parseArgs();
+  if (Boolean(options.localAddress) !== Boolean(options.notionApiResolveIp)) {
+    throw new Error("--local-address and --notion-api-resolve-ip must be supplied together for physical-interface DIRECT.");
+  }
+  if (options.localAddress) {
+    const expectedRoute = process.env.NOTION_UPLOAD_EXPECTED_ROUTE?.trim();
+    if (expectedRoute && expectedRoute !== "direct") {
+      throw new Error("Physical-interface binding requires NOTION_UPLOAD_EXPECTED_ROUTE=direct.");
+    }
+    // The metadata client and the shared attachment transport use separate
+    // option names. Propagate the same fresh endpoint/interface pair to both;
+    // this remains scoped to this process and does not change host routing.
+    process.env.NOTION_TRANSFER_RESOLVE_IP = options.notionApiResolveIp;
+    process.env.NOTION_TRANSFER_LOCAL_ADDRESS = options.localAddress;
+    process.env.NOTION_UPLOAD_EXPECTED_ROUTE = "direct";
+  }
   installNotionDnsOverride(options.notionApiResolveIp);
+  bindMetadataFetch(options.localAddress);
   const clientOptions = {
     auth: dotenv("NOTION_WRITE_TOKEN") || dotenv("NOTION_TOKEN"),
     timeoutMs: 120000,

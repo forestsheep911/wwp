@@ -952,24 +952,6 @@ export function createLedgerRepository(db, { now = () => new Date().toISOString(
               )
             )
         )
-        -- A collection source is only an intake container after it has been
-        -- split into independently tracked child sources. Do not offer the
-        -- parent directory for production again; its child files are the
-        -- real production candidates.
-        AND NOT (
-          sources.source_kind IN ('collection', 'collection_member', 'season_member', 'series_folder')
-          AND EXISTS (
-            SELECT 1
-            FROM sources AS child_sources
-            WHERE child_sources.id <> sources.id
-              AND child_sources.input_root_id=sources.input_root_id
-              AND child_sources.work_id=sources.work_id
-              AND (
-                child_sources.relative_path LIKE sources.relative_path || char(92) || '%'
-                OR child_sources.absolute_path LIKE sources.absolute_path || char(92) || '%'
-              )
-          )
-        )
         AND NOT EXISTS (
           SELECT 1 FROM variants AS pending_variants
           WHERE pending_variants.work_id=sources.work_id
@@ -978,8 +960,25 @@ export function createLedgerRepository(db, { now = () => new Date().toISOString(
         )
       ORDER BY works.priority_score DESC, sources.discovered_at ASC`)
       .all(timestamp());
+    const collectionParentKinds = new Set(["collection", "collection_member", "season_member", "series_folder"]);
+    const collectionParents = rows.filter((row) => collectionParentKinds.has(row.source_kind));
+    const splitParentIds = new Set();
+    if (collectionParents.length > 0) {
+      const trackedSources = db.prepare(`SELECT id, input_root_id, work_id, absolute_path, relative_path FROM sources`).all();
+      const sourceById = new Map(trackedSources.map((source) => [source.id, source]));
+      for (const candidate of collectionParents) {
+        const parent = sourceById.get(candidate.source_id);
+        if (parent && trackedSources.some((child) => child.id !== parent.id
+          && child.input_root_id === parent.input_root_id
+          && child.work_id === parent.work_id
+          && sourceIsDescendant(child, parent))) {
+          splitParentIds.add(candidate.source_id);
+        }
+      }
+    }
     const capped = normalizeLimit(limit, 5, 50);
     return rows.filter((row) => {
+      if (splitParentIds.has(row.source_id)) return false;
       const subtitleState = classifyChineseSubtitleState({
         subtitleEvidence: row.subtitle_evidence,
         qualityState: row.quality_state
@@ -1089,16 +1088,18 @@ export function createLedgerRepository(db, { now = () => new Date().toISOString(
       }
 
       if (state === CHINESE_SUBTITLE_STATES.VERIFIED) {
-        const variants = db.prepare(`SELECT COUNT(*) AS total,
-            SUM(CASE WHEN production_state='rejected' OR publication_state IN ('cancelled','sync_ready') THEN 0 ELSE 1 END) AS open
-          FROM variants WHERE source_id=?`).get(task.source_id);
-        if (variants.total > 0 && variants.open === 0) {
+        const variants = db.prepare(`SELECT id, display_title, production_state,
+            publication_state, next_review_at
+          FROM variants WHERE source_id=? ORDER BY id`).all(task.source_id);
+        const openVariants = variants.filter((variant) => variant.production_state !== "rejected"
+          && !["cancelled", "sync_ready"].includes(variant.publication_state));
+        if (variants.length > 0 && openVariants.length === 0) {
           resolved.push(completeWorkflowTaskByKey(task.task_key, {
             sourceId: task.source_id,
             workId: task.work_id,
             reason: "Verified subtitles have passed through all registered production/publication targets"
           }));
-        } else if (variants.total === 0) {
+        } else if (variants.length === 0) {
           const reason = "Chinese subtitle acquisition and QC are complete; defer this task until a production variant is registered, then track that variant through publication";
           let payload = {};
           try { payload = JSON.parse(task.payload_json ?? "{}"); } catch { payload = {}; }
@@ -1114,6 +1115,27 @@ export function createLedgerRepository(db, { now = () => new Date().toISOString(
               reason
             }), at);
           }
+        } else if (openVariants.every((variant) => variant.production_state === "deferred"
+          && variant.next_review_at && variant.next_review_at > timestamp())) {
+          const nextRunAt = openVariants.map((variant) => variant.next_review_at).sort()[0];
+          const variantLabels = openVariants.map((variant) => `variant ${variant.id} (${variant.display_title})`).join(", ");
+          const reason = `Verified subtitles are ready, but ${variantLabels} are deferred until their scheduled review. Resume at ${nextRunAt}; keep the authorized subtitle and derivative local-only.`;
+          let payload = {};
+          try { payload = JSON.parse(task.payload_json ?? "{}"); } catch { payload = {}; }
+          const nextPayload = stableJson({ ...payload, chineseSubtitleState: state });
+          if (task.status !== "deferred" || task.reason !== reason
+            || task.next_run_at !== nextRunAt || task.payload_json !== nextPayload) {
+            const at = timestamp();
+            db.prepare(`UPDATE workflow_tasks SET status='deferred', reason=?, payload_json=?, next_run_at=?, updated_at=? WHERE id=?`)
+              .run(reason, nextPayload, nextRunAt, at, task.id);
+            insertEvent.run("workflow_task", task.id, "subtitle_acquisition_waiting_for_scheduled_variant_review", stableJson({
+              sourceId: task.source_id,
+              workId: task.work_id,
+              openVariantIds: openVariants.map((variant) => variant.id),
+              nextRunAt,
+              reason
+            }), at);
+          }
         } else {
           const reason = "Chinese subtitles are verified; keep this task open until the source's registered variants finish production and publication";
           let payload = {};
@@ -1126,8 +1148,8 @@ export function createLedgerRepository(db, { now = () => new Date().toISOString(
             insertEvent.run("workflow_task", task.id, "subtitle_acquisition_production_pending", stableJson({
               sourceId: task.source_id,
               workId: task.work_id,
-              registeredVariantCount: variants.total,
-              openVariantCount: variants.open ?? 0,
+              registeredVariantCount: variants.length,
+              openVariantCount: openVariants.length,
               reason
             }), at);
           }

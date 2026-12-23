@@ -15,6 +15,7 @@ import { probePlayableUpload } from "./lib/playable-upload-qc.mjs";
 import { withTransientNotionUploadRetry } from "./lib/notion-upload-retry.mjs";
 import { createVpnTrafficMonitor } from "./lib/vpn-traffic-monitor.mjs";
 import { createNotionUploadSelectorGuard } from "./lib/notion-upload-selector-guard.mjs";
+import { createPacedFetch } from "./notion-work-identity-preflight.mjs";
 
 const DEFAULT_PAGE_ID = "39120ac12f0a80e69374d19602a6e59b";
 const DEFAULT_SOURCE_DIR = "C:\\Users\\fores\\OneDrive\\13_新时期\\boccaro\\trans";
@@ -123,7 +124,7 @@ function parseArgs() {
     throw new Error("--episode-to must be greater than or equal to --episode-from.");
   }
   if (!Number.isInteger(options.episodeOffset)) throw new Error("--episode-offset must be an integer.");
-  if (!Number.isFinite(options.apiDelayMs) || options.apiDelayMs < 0) throw new Error("--api-delay-ms must be zero or positive.");
+  if (!Number.isFinite(options.apiDelayMs) || options.apiDelayMs < 1000) throw new Error("--api-delay-ms must be at least 1000 to respect the shared Notion request limit.");
   if (!Number.isFinite(options.uploadPartDelayMs) || options.uploadPartDelayMs < 0) throw new Error("--upload-part-delay-ms must be zero or positive.");
   if (!Number.isInteger(options.uploadConcurrency) || options.uploadConcurrency < 1) throw new Error("--upload-concurrency must be a positive integer.");
   return options;
@@ -183,7 +184,7 @@ function installNotionDnsOverride(notionApiIp) {
   console.log(`dns override: api.notion.com -> ${notionApiIp}`);
 }
 
-function createNotionClient(token, localAddress = "", noProxy = false) {
+function createNotionClient(token, localAddress = "", noProxy = false, apiDelayMs = 1000) {
   const proxyUrl = dotenv("NOTION_PROXY_URL") || dotenv("HTTPS_PROXY") || dotenv("HTTP_PROXY");
   // A stalled multipart request must return to the bounded retry loop instead
   // of keeping the workflow in an apparently active state for ten minutes.
@@ -202,6 +203,7 @@ function createNotionClient(token, localAddress = "", noProxy = false) {
     options.agent = new HttpsProxyAgent(proxyUrl);
     console.log(`proxy: ${proxyUrl}`);
   }
+  options.fetch = createPacedFetch(options.fetch ?? globalThis.fetch.bind(globalThis), apiDelayMs);
   return new Client(options);
 }
 
@@ -291,8 +293,9 @@ export function episodeRange(fileName) {
     normalizedFileName.match(/S\d+E(\d+)/i) ??
     // Some older complete-season releases use S0401 for S04E01.
     normalizedFileName.match(/S\d{2}(\d{2,3})(?=[._\s-]|$)/i) ??
-    normalizedFileName.match(/EP(?:isode)?[.\s_-]*(\d+)/i) ??
-    normalizedFileName.match(/E(?:pisode)?\s*(\d+)/i) ??
+    normalizedFileName.match(/第\s*(\d{1,3})\s*[集话話]/u) ??
+    normalizedFileName.match(/(?:^|[._\s-])EP(?:isode)?[.\s_-]*(\d{1,3})(?=$|[._\s-])/i) ??
+    normalizedFileName.match(/(?:^|[._\s-])E(?:pisode)?[.\s_-]*(\d{1,3})(?=$|[._\s-])/i) ??
     normalizedFileName.match(/OVA[.\s_-]*(\d+)/i) ??
     normalizedFileName.match(/\[(\d{1,3})[)\]]/) ??
     baseName.match(/(?:^|[-_\s])(?:ep(?:isode)?[-_\s]*)?(\d{1,3})$/i) ??
@@ -705,7 +708,7 @@ async function main() {
       console.log(`upload probe: ${file.name} ${qc.videoCodec} ${qc.codecTag || "(no tag)"}`);
     }
   }
-  const notion = createNotionClient(token, options.localAddress, options.noProxy);
+  const notion = createNotionClient(token, options.localAddress, options.noProxy, options.apiDelayMs);
   const library = options.create ? await findLibrary(notion) : undefined;
   const page = options.pageId
     ? await notion.pages.retrieve({ page_id: options.pageId })

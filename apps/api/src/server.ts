@@ -14,6 +14,7 @@ import { readFile, stat } from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
 import { URL } from "node:url";
+import { getHeapStatistics } from "node:v8";
 import {
   canBrowseResult,
   canAccessExtrasSection,
@@ -271,6 +272,8 @@ interface RequestContext {
   path: string;
   startedAt: number;
   session?: AuthenticatedSession;
+  playbackSessionId?: string;
+  playbackAttempt?: number;
 }
 
 const publicIdentityStore = createPublicIdentityStore(path.resolve(process.env.WWPDW_LOCAL_DATA_DIR ?? ".local-data", "public-identities.json"));
@@ -1453,7 +1456,7 @@ async function refreshResultSource(
       assetKey: result.assetKey,
       sourcePageId: result.sourcePageId,
       durationMs: durationMs(startedAt),
-      ...errorLogFields(error)
+      ...(options.logPrefix === "api.direct_download" ? {} : errorLogFields(error))
     });
     return {
       result,
@@ -2729,7 +2732,9 @@ async function handleDirectDownload(
   identity: AccessIdentity
 ) {
   const startedAt = Date.now();
-  const body = await readBody<DirectDownloadRequest>(request);
+  const body = await readBody<DirectDownloadRequest & { playbackSessionId?: unknown; attempt?: unknown }>(request);
+  context.playbackSessionId ??= validPlaybackSessionId(body.playbackSessionId);
+  if (context.playbackSessionId) context.playbackAttempt ??= validPlaybackAttempt(body.attempt);
   let candidate = identity.emailAccount
     ? await indexedMediaResult(body.assetKey)
     : body.result?.assetKey === body.assetKey
@@ -2762,7 +2767,6 @@ async function handleDirectDownload(
     logWarn("api.direct_download.invalid_url", {
       requestId: context.requestId,
       assetKey: result.assetKey,
-      sourceUrl: result.sourceUrl,
       durationMs: durationMs(startedAt)
     });
     sendJson(response, 409, { error: "这个规格暂时没有可下载的媒体文件地址。" });
@@ -2794,7 +2798,11 @@ async function handleDirectDownload(
 
   logInfo("api.direct_download.ready", {
     requestId: context.requestId,
+    playbackSessionId: context.playbackSessionId,
+    attempt: context.playbackAttempt,
+    revision: process.env.CONTAINER_APP_REVISION,
     assetKey: result.assetKey,
+    sourceHost: playbackSourceHost(URL.canParse(result.sourceUrl) ? new URL(result.sourceUrl).hostname : undefined),
     memberId: identity.memberId,
     role: identity.role,
     sourceRefreshed: payload.sourceRefreshed,
@@ -3141,11 +3149,32 @@ const playbackDiagnosticEvents = new Set([
   "waiting",
   "stalled",
   "suspend",
-  "error"
+  "error",
+  "retry",
+  "recovered"
+]);
+
+const playbackFailureReasons = new Set([
+  "unavailable", "invalidMedia", "failed", "expiredAddress", "forbidden", "throttled",
+  "serviceUnavailable", "loadTimeout", "seekTimeout", "bufferTimeout", "network", "sessionExpired"
 ]);
 
 function finiteDiagnosticNumber(value: unknown) {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function validPlaybackSessionId(value: unknown) {
+  return typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)
+    ? value.toLowerCase() : undefined;
+}
+
+function validPlaybackAttempt(value: unknown) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
+
+function playbackSourceHost(value: unknown) {
+  return typeof value === "string" && value.length <= 253 && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(value)
+    ? value.toLowerCase() : undefined;
 }
 
 async function handlePlaybackDiagnostic(
@@ -3154,8 +3183,18 @@ async function handlePlaybackDiagnostic(
   context: RequestContext
 ) {
   const body = await readBody<{
-    assetKey?: string;
-    event?: string;
+    assetKey?: unknown;
+    event?: unknown;
+    playbackSessionId?: unknown;
+    attempt?: unknown;
+    retryKind?: unknown;
+    sourceHost?: unknown;
+    sourceErrorCode?: unknown;
+    sourceHttpStatus?: unknown;
+    failureReason?: unknown;
+    observedBitrate?: unknown;
+    indicatedBitrate?: unknown;
+    bytesTransferred?: unknown;
     readyState?: number;
     networkState?: number;
     currentTime?: number;
@@ -3163,17 +3202,34 @@ async function handlePlaybackDiagnostic(
     bufferedEnd?: number;
     errorCode?: number;
   }>(request);
-  const assetKey = body.assetKey?.trim().slice(0, 500);
-  const clientEvent = body.event?.trim().toLowerCase();
-  if (!assetKey || !clientEvent || !playbackDiagnosticEvents.has(clientEvent)) {
+  const assetKey = typeof body.assetKey === "string" ? body.assetKey.trim() : "";
+  const clientEvent = typeof body.event === "string" ? body.event.trim().toLowerCase() : "";
+  const playbackSessionId = validPlaybackSessionId(body.playbackSessionId);
+  if (!/^[\w.][\w./:~-]{0,499}$/.test(assetKey) || assetKey.includes("://") || !playbackDiagnosticEvents.has(clientEvent)
+      || (body.playbackSessionId !== undefined && !playbackSessionId)) {
     sendJson(response, 400, { error: "Playback diagnostic event is invalid." });
     return;
   }
+  context.playbackSessionId = playbackSessionId;
+  context.playbackAttempt = playbackSessionId ? validPlaybackAttempt(body.attempt) : undefined;
 
   logInfo("api.playback.client_event", {
     requestId: context.requestId,
     assetKey,
     clientEvent,
+    playbackSessionId,
+    attempt: context.playbackAttempt,
+    retryKind: body.retryKind === "manual" || body.retryKind === "automatic" ? body.retryKind : undefined,
+    sourceHost: playbackSourceHost(body.sourceHost),
+    sourceErrorCode: finiteDiagnosticNumber(body.sourceErrorCode),
+    sourceHttpStatus: typeof body.sourceHttpStatus === "number" && Number.isInteger(body.sourceHttpStatus)
+      && body.sourceHttpStatus >= 100 && body.sourceHttpStatus <= 599 ? body.sourceHttpStatus : undefined,
+    failureReason: typeof body.failureReason === "string" && playbackFailureReasons.has(body.failureReason)
+      ? body.failureReason : undefined,
+    observedBitrate: finiteDiagnosticNumber(body.observedBitrate),
+    indicatedBitrate: finiteDiagnosticNumber(body.indicatedBitrate),
+    bytesTransferred: finiteDiagnosticNumber(body.bytesTransferred),
+    revision: process.env.CONTAINER_APP_REVISION,
     readyState: finiteDiagnosticNumber(body.readyState),
     networkState: finiteDiagnosticNumber(body.networkState),
     currentTime: finiteDiagnosticNumber(body.currentTime),
@@ -5221,6 +5277,11 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
     path: pathname,
     startedAt
   };
+  if (pathname === "/api/direct-download" && request.method === "POST") {
+    const playbackRequest = /^wwp-playback:([^:]+):(\d+)$/.exec(requestId);
+    context.playbackSessionId = validPlaybackSessionId(playbackRequest?.[1]);
+    if (context.playbackSessionId) context.playbackAttempt = validPlaybackAttempt(Number(playbackRequest?.[2]));
+  }
   const corsAllowed = applyCors(request, response);
 
   try {
@@ -6013,7 +6074,7 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
       requestId,
       method: context.method,
       path: context.path,
-      ...errorLogFields(error)
+      ...(context.path === "/api/direct-download" || context.path === "/api/playback-diagnostic" ? {} : errorLogFields(error))
     });
     sendJson(response, 500, internalServerErrorPayload(requestId));
   } finally {
@@ -6021,15 +6082,25 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
       requestId,
       method: context.method,
       path: context.path,
+      playbackSessionId: context.playbackSessionId,
+      attempt: context.playbackAttempt,
       statusCode: response.statusCode,
       durationMs: durationMs(context.startedAt)
     });
   }
 }
 
+function logApiMemory() {
+  const { rss, heapUsed, heapTotal, external } = process.memoryUsage();
+  const heapLimit = getHeapStatistics().heap_size_limit;
+  const log = heapUsed >= heapLimit * 0.8 ? logWarn : logInfo;
+  log("api.memory", { revision: process.env.CONTAINER_APP_REVISION, rss, heapUsed, heapTotal, heapLimit, external });
+}
+
 http.createServer(handleRequest).listen(port, () => {
   logInfo("api.start", {
     port,
+    revision: process.env.CONTAINER_APP_REVISION,
     store: store.description,
     accessStore: accessStore.description,
     search: searchSource.description,
@@ -6037,6 +6108,8 @@ http.createServer(handleRequest).listen(port, () => {
     searchIndexEnabled,
     accessConfigured: Boolean(adminKey)
   });
+  logApiMemory();
+  setInterval(logApiMemory, 30_000).unref();
   if (searchIndexEnabled) {
     void startPublicIdentitiesRefresh().catch((error) => {
       logWarn("api.public_identities.startup_warm_failed", { ...errorLogFields(error) });

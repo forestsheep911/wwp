@@ -8,7 +8,10 @@ import nodeFetch from "node-fetch";
 import { Client } from "@notionhq/client";
 import { createPacedFetch } from "./lib/notion-request-limiter.mjs";
 
-function readEnv() { config(); return { ...process.env }; }
+function readEnv() {
+  config({ resolveSecrets: ["NOTION_READ_ONLY_TOKEN", "NOTION_WRITE_TOKEN", "NOTION_TOKEN"] });
+  return { ...process.env };
+}
 
 function parseArgs(argv) {
   const options = { pageId: "", depth: 1, topLevelOnly: false, resolveIp: "", localAddress: "" };

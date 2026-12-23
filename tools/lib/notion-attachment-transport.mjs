@@ -10,7 +10,19 @@ export function transportUrl(relative) {
 
 export async function uploadProjectAttachment(input) {
   const { uploadProjectFile } = await import(transportUrl("lib/project-upload.mjs"));
-  return uploadProjectFile(input);
+  return uploadProjectFile({
+    ...input,
+    options: { ...input.options, ...physicalDirectOptionsFromEnvironment() }
+  });
+}
+
+function physicalDirectOptionsFromEnvironment() {
+  const resolveIp = process.env.NOTION_TRANSFER_RESOLVE_IP?.trim() || "";
+  const localAddress = process.env.NOTION_TRANSFER_LOCAL_ADDRESS?.trim() || "";
+  if (Boolean(resolveIp) !== Boolean(localAddress)) {
+    throw new Error("Bound Notion transfers require both NOTION_TRANSFER_RESOLVE_IP and NOTION_TRANSFER_LOCAL_ADDRESS.");
+  }
+  return resolveIp ? { resolveIp, localAddress, noProxy: true } : {};
 }
 
 export async function createCoordinatedNotionFetch(fetchImpl) {
@@ -57,7 +69,7 @@ export async function uploadPosterAttachment({ bytes, filename, contentType }) {
     : { uploads: {} };
   const id = await uploadProjectAttachment({
     file: { name: filename, path: filePath, size: data.length },
-    options: { partMiB: 20 },
+    options: { partMiB: 20, ...physicalDirectOptionsFromEnvironment() },
     manifest,
     manifestPath,
     contentType,

@@ -35,7 +35,9 @@ function parseArgs(argv) {
     forceHandoff: false,
     applyCleanup: false,
     enrichmentStatePath: ".local-data/work-enrichment-campaign.json",
-    mode: PRODUCTION_MODES.FILM_AND_CURRENT_ENRICHMENT
+    mode: PRODUCTION_MODES.FILM_AND_CURRENT_ENRICHMENT,
+    resolveIp: "",
+    localAddress: ""
   };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
@@ -47,6 +49,8 @@ function parseArgs(argv) {
     else if (arg === "--force-handoff") options.forceHandoff = true;
     else if (arg === "--apply-cleanup") options.applyCleanup = true;
     else if (arg === "--enrichment-state") options.enrichmentStatePath = argv[++index];
+    else if (arg === "--resolve-ip") options.resolveIp = argv[++index];
+    else if (arg === "--local-address") options.localAddress = argv[++index];
     else if (arg === "--mode") options.mode = normalizeProductionMode(argv[++index]);
     else if (arg === "--json") options.json = true;
     else throw new Error(`Unknown argument: ${arg}`);
@@ -59,6 +63,9 @@ function parseArgs(argv) {
   }
   if (!Number.isFinite(options.minFullCycleSec) || options.minFullCycleSec < 0) {
     throw new Error("--min-full-cycle-sec must be zero or a positive number");
+  }
+  if (Boolean(options.resolveIp) !== Boolean(options.localAddress)) {
+    throw new Error("--resolve-ip and --local-address must be supplied together for physical-interface DIRECT");
   }
   return options;
 }
@@ -155,7 +162,10 @@ function filterCampaignReportToStage(report, stage, { limit = 3 } = {}) {
 }
 
 function run(args) {
-  const result = spawnSync(process.execPath, args, { encoding: "utf8" });
+  // The bounded ledger cycle includes a compact disposition row for each
+  // registered source. Large libraries can exceed spawnSync's 1 MiB default
+  // maxBuffer even though the child completed successfully.
+  const result = spawnSync(process.execPath, args, { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
   if (result.status !== 0) {
     throw new Error((result.stderr || result.stdout || `command failed: ${args.join(" ")}`).trim());
   }
@@ -163,7 +173,7 @@ function run(args) {
 }
 
 function runOptional(args) {
-  const result = spawnSync(process.execPath, args, { encoding: "utf8" });
+  const result = spawnSync(process.execPath, args, { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
   if (result.status !== 0) {
     return { status: "error", error: (result.stderr || result.stdout || `command failed: ${args.join(" ")}`).trim() };
   }
@@ -286,6 +296,10 @@ function buildSummary(scan, cycle) {
 
 function main() {
   const options = parseArgs(process.argv.slice(2));
+  // Child Notion clients need a fresh DNS pin for api.notion.com in addition
+  // to binding their HTTPS sockets to the discovered physical LAN address.
+  // Keep this scoped to this process tree; never mutate host network settings.
+  if (options.resolveIp) process.env.NOTION_API_RESOLVE_IP = options.resolveIp;
   const lock = acquireProductionLock({ owner: "film-workflow-cycle", mode: options.mode });
   try {
     return runMain(options, lock);
@@ -354,11 +368,23 @@ function runMain(options, lock) {
     && now - lastFullCycleAt < options.minFullCycleSec * 1000;
   const handoff = cooldownActive
     ? { skipped: true, reason: "unchanged_scan_cooldown", lastFullCycleAt: state.lastFullCycleAt, minFullCycleSec: options.minFullCycleSec, rows: [] }
-    : run([path.join(root, "notion-workflow-handoff.mjs"), "scan", "--limit", String(Math.min(options.limit, 3)), "--json"]);
+    : run([
+        path.join(root, "notion-workflow-handoff.mjs"), "scan", "--limit", String(Math.min(options.limit, 3)), "--json",
+        ...(options.localAddress ? ["--local-address", options.localAddress] : [])
+      ]);
   const metadataTaskSync = cooldownActive
     ? { status: "skipped", reason: "unchanged_scan_cooldown" }
-    : runOptional([path.join(root, "notion-metadata-task-sync.mjs"), "--limit", String(Math.min(options.limit, 3)), "--apply", "--json"]);
-  let cycle = run([path.join(root, "film-ledger.mjs"), "cycle", "--limit", String(options.limit), "--json"]);
+    : runOptional([
+        path.join(root, "notion-metadata-task-sync.mjs"), "--limit", String(Math.min(options.limit, 3)), "--apply", "--json",
+        ...(options.localAddress ? ["--local-address", options.localAddress] : [])
+      ]);
+  const ledgerRouteArgs = options.resolveIp
+    ? ["--resolve-ip", options.resolveIp, "--local-address", options.localAddress]
+    : [];
+  let cycle = run([
+    path.join(root, "film-ledger.mjs"), "cycle", "--limit", String(options.limit), "--json",
+    ...ledgerRouteArgs
+  ]);
   const cleanupExecution = options.applyCleanup && (cycle.lanes?.cleanup ?? []).length > 0
     ? applyCleanupCandidates(root, cycle.lanes.cleanup)
     : {
@@ -366,7 +392,10 @@ function runMain(options, lock) {
         reason: options.applyCleanup ? "no_cleanup_candidates" : "apply_cleanup_not_requested"
       };
   if (options.applyCleanup && cleanupExecution.movePerformed) {
-    cycle = run([path.join(root, "film-ledger.mjs"), "cycle", "--limit", String(options.limit), "--json"]);
+    cycle = run([
+      path.join(root, "film-ledger.mjs"), "cycle", "--limit", String(options.limit), "--json",
+      ...ledgerRouteArgs
+    ]);
   }
   const enrichmentCampaign = options.mode === PRODUCTION_MODES.FILM_AND_CURRENT_ENRICHMENT
     ? loadEnrichmentCampaign(options.enrichmentStatePath, {

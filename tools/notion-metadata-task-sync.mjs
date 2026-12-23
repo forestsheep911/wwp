@@ -132,7 +132,7 @@ async function main() {
   if (options.localAddress) {
     clientOptions.fetch = nodeFetch;
     clientOptions.agent = new https.Agent({ keepAlive: true, localAddress: options.localAddress });
-    console.log(`direct local address: ${options.localAddress}`);
+    console.error(`direct local address: ${options.localAddress}`);
   }
   const notion = new Client(clientOptions);
   const db = openLedger(options.db);

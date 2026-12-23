@@ -14,7 +14,7 @@ function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function loadEnv() { config(); }
+function loadEnv() { config({ resolveSecrets: ["NOTION_WRITE_TOKEN", "NOTION_TOKEN"] }); }
 
 function installDnsOverride(ip) {
   if (!ip) return;

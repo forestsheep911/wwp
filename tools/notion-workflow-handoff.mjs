@@ -264,7 +264,7 @@ async function main() {
   };
   if (options.local_address) {
     clientOptions.agent = new https.Agent({ keepAlive: true, localAddress: options.local_address });
-    console.log(`direct local address: ${options.local_address}`);
+    console.error(`direct local address: ${options.local_address}`);
   }
   const notion = new Client(clientOptions);
   const library = await loadLibrary(notion);

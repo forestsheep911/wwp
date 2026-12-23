@@ -22,11 +22,14 @@ test("discoverEpisodeEntries naturally sorts Chinese/English/numeric episode fil
     "drama/10.mp4",
     "drama/2.mp4",
     "drama/1.mp4",
+    "drama/._1.mp4",
+    "drama/._8.mp4",
     "drama/4.mp4",
     "drama/readme.txt"
   ]);
   assert.deepEqual(discovered.episodes.map((e) => e.episodeNumber), [1, 2, 4, 10]);
   assert.deepEqual(discovered.missingEpisodes, [3, 5, 6, 7, 8, 9]);
+  assert.deepEqual(discovered.duplicates, []);
 });
 
 test("planShortDramaSegments handles 66 episodes then incremental refill to 80 without touching sealed segments", () => {

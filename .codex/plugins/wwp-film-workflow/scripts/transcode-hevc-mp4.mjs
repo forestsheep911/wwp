@@ -16,6 +16,7 @@ function usage() {
     [--subtitle-file <ass|ssa|srt>] [--subtitle-charenc <encoding>] [--subtitle-margin-v <pixels>] [--audio-stream <ordinal>] [--audio-channels <count>] [--audio-language <code>] [--audio-loudnorm]
     [--split-audio]
     [--start <seconds>] [--duration <seconds>] [--cq <value>] [--video-bitrate <rate>] [--video-frame-rate <numerator/denominator>]
+    [--input-probe-bytes <bytes>] [--input-analyze-duration-us <microseconds>]
     [--video-encoder <auto|hevc_nvenc|hevc_videotoolbox|libx265>]
     [--vt-quality <1..100>] [--ffmpeg <path>] [--ffprobe <path>]
     [--fonts-dir <directory>] [--subtitle-font <family>]
@@ -45,7 +46,7 @@ BT.709 tone-map path but performs the HDR resize on the CPU.
 }
 
 function parseArgs(argv) {
-  const options = { ffmpeg: null, ffprobe: null, videoStream: 0, subtitleStream: null, subtitleFile: null, subtitleCharenc: null, subtitleMarginV: null, audioStream: 0, audioChannels: null, audioLanguage: null, audioLoudnorm: false, splitAudio: false, videoEncoder: "auto", videoFrameRate: null, allowDecoderRecovery: false, cq: 26, videoBitrate: null, maxBytes: 5_000_000_000, tempDir: null, scale: null, start: null, toneMapSdr: false, toneMapLibplacebo: false, cpuToneMap: false };
+  const options = { ffmpeg: null, ffprobe: null, videoStream: 0, subtitleStream: null, subtitleFile: null, subtitleCharenc: null, subtitleMarginV: null, audioStream: 0, audioChannels: null, audioLanguage: null, audioLoudnorm: false, splitAudio: false, videoEncoder: "auto", videoFrameRate: null, allowDecoderRecovery: false, cq: 26, videoBitrate: null, inputProbeBytes: null, inputAnalyzeDurationUs: null, maxBytes: 5_000_000_000, tempDir: null, scale: null, start: null, toneMapSdr: false, toneMapLibplacebo: false, cpuToneMap: false };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--help" || arg === "-h") options.help = true;
@@ -64,7 +65,7 @@ function parseArgs(argv) {
       options.toneMapSdr = true;
     }
     else if (arg === "--allow-decoder-recovery") options.allowDecoderRecovery = true;
-    else if (["--input", "--output", "--video-stream", "--subtitle-stream", "--subtitle-file", "--subtitle-charenc", "--subtitle-margin-v", "--audio-stream", "--audio-channels", "--audio-language", "--start", "--duration", "--cq", "--video-bitrate", "--video-frame-rate", "--video-encoder", "--max-bytes", "--temp-dir", "--scale", "--ffmpeg", "--ffprobe", "--fonts-dir", "--subtitle-font", "--vt-quality"].includes(arg)) {
+    else if (["--input", "--output", "--video-stream", "--subtitle-stream", "--subtitle-file", "--subtitle-charenc", "--subtitle-margin-v", "--audio-stream", "--audio-channels", "--audio-language", "--start", "--duration", "--cq", "--video-bitrate", "--input-probe-bytes", "--input-analyze-duration-us", "--video-frame-rate", "--video-encoder", "--max-bytes", "--temp-dir", "--scale", "--ffmpeg", "--ffprobe", "--fonts-dir", "--subtitle-font", "--vt-quality"].includes(arg)) {
       const value = argv[++i];
       if (value == null || value.startsWith("--")) throw new Error(`${arg} requires a value`);
       const key = arg.slice(2).replaceAll("-", "_");
@@ -90,6 +91,15 @@ function parseArgs(argv) {
   options.duration = options.duration == null ? null : Number(options.duration);
   options.cq = options.cq == null ? 26 : Number(options.cq);
   options.videoBitrate = options.video_bitrate == null ? null : String(options.video_bitrate);
+  options.inputProbeBytes = options.input_probe_bytes == null ? null : Number(options.input_probe_bytes);
+  options.inputAnalyzeDurationUs = options.input_analyze_duration_us == null ? null : Number(options.input_analyze_duration_us);
+  if ((options.inputProbeBytes == null) !== (options.inputAnalyzeDurationUs == null)) {
+    throw new Error("--input-probe-bytes and --input-analyze-duration-us must be provided together");
+  }
+  if (options.inputProbeBytes != null && (!Number.isSafeInteger(options.inputProbeBytes) || options.inputProbeBytes < 1
+    || !Number.isSafeInteger(options.inputAnalyzeDurationUs) || options.inputAnalyzeDurationUs < 1)) {
+    throw new Error("input probe size and analyze duration must be positive safe integers");
+  }
   options.videoFrameRate = options.video_frame_rate == null ? null : String(options.video_frame_rate);
   options.videoEncoder = options.video_encoder == null ? "auto" : String(options.video_encoder);
   if (!["auto", "hevc_nvenc", "hevc_videotoolbox", "libx265"].includes(options.videoEncoder)) {
@@ -386,6 +396,10 @@ async function main() {
   }
 
   const seekArgs = options.start == null ? [] : ["-ss", String(options.start)];
+  const inputProbeArgs = options.inputProbeBytes == null ? [] : [
+    "-probesize", String(options.inputProbeBytes),
+    "-analyzeduration", String(options.inputAnalyzeDurationUs)
+  ];
   const durationArgs = options.duration == null ? [] : ["-t", String(options.duration)];
   const sourceDimensions = probeVideoDimensions(input, options.videoStream);
   const sourceFrameRate = options.videoFrameRate ?? probeVideoFrameRate(input, options.videoStream);
@@ -507,7 +521,7 @@ async function main() {
     // the encode dramatically slower than FFmpeg's automatic scheduler.
     ...(options.toneMapLibplacebo ? ["-init_hw_device", "vulkan=vk:0", "-filter_hw_device", "vk"] : []),
     ...(gpuHdrPreScale ? ["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"] : []),
-    ...seekArgs, ...(options.allowDecoderRecovery ? ["-err_detect", "ignore_err"] : []), "-i", input,
+    ...seekArgs, ...(options.allowDecoderRecovery ? ["-err_detect", "ignore_err"] : []), ...inputProbeArgs, "-i", input,
     ...durationArgs,
     ...videoArgs
   ];
