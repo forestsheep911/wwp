@@ -5,6 +5,24 @@ static void Check(bool ok)
 {
     if (!ok) throw new InvalidOperationException("Catalog check failed");
 }
+if (args.Contains("--devices"))
+{
+    var handler = new DeviceHandler();
+    using var client = new CatalogClient(handler);
+    try { await client.Login("viewer@example.test", "fixture-only"); Check(false); }
+    catch (CatalogClient.LimitReached e) {
+        Check(e.Limit.Remaining == 1 && e.Limit.Devices.Length == 3);
+        await client.Login("viewer@example.test", "fixture-only", replaceDevice: e.Limit.Devices[1].ReplaceDevice);
+    }
+    var devices = await client.Devices();
+    Check(devices.Length == 2 && devices[0].Current && !devices[0].Removable && devices[1].Removable);
+    Check(devices[1].Logins.Single().Provider == "password");
+    try { await client.RevokeDevice(devices[0]); Check(false); } catch (System.Text.Json.JsonException) { }
+    await client.RevokeDevice(devices[1]);
+    Check(handler.Deletes == 1);
+    Console.WriteLine("PASS Windows device registration, history and authenticated remote logout");
+    return;
+}
 if (args.Contains("--series-order"))
 {
     Episode FileAt(string key, string label, string quality = "4K", int? number = null, int? end = null) =>
@@ -2011,5 +2029,57 @@ sealed class RestoreHandler(bool? email) : HttpMessageHandler
                 role = "member", member = new { id = "a", name = "viewer", emailAccount = email }, csrfToken = "fixture"
             })
         });
+    }
+}
+
+sealed class DeviceHandler : HttpMessageHandler
+{
+    public int Deletes;
+    private string? installation;
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+    {
+        var path = request.RequestUri!.AbsolutePath;
+        if (path is "/api/auth/email-login" or "/api/auth/check")
+        {
+            var header = request.Headers.GetValues("x-wwpdw-device").Single();
+            installation ??= header;
+            if (header != installation || !header.StartsWith("windows:") || !Guid.TryParse(header[8..], out _))
+                throw new InvalidOperationException();
+        }
+        object data;
+        if (path == "/api/auth/email-login")
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(request.Content!.ReadAsStream(token));
+            if (!document.RootElement.TryGetProperty("replaceDevice", out var choice))
+            {
+                return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.Conflict) {
+                    Content = System.Net.Http.Json.JsonContent.Create(new {
+                        code = "DEVICE_LIMIT", remaining = 1,
+                        devices = Enumerable.Range(1, 3).Select(i => new {
+                            device = "App", suffix = "abc00" + i, lastSeenAt = DateTimeOffset.UtcNow, replaceDevice = "choice" + i
+                        })
+                    })
+                });
+            }
+            if (choice.GetString() != "choice2") throw new InvalidOperationException();
+            data = new { csrfToken = "initial" };
+        }
+        else if (path == "/api/auth/check") data = new { csrfToken = "verified", role = "member",
+            member = new { id = "viewer", name = "Test", emailAccount = true } };
+        else if (path == "/api/auth/devices" && request.Method == HttpMethod.Get)
+            data = new { devices = new[] { true, false }.Select(current => new {
+                current, id = new string(current ? 'a' : 'b', 64), activeCount = 1,
+                device = "App", lastSeenAt = DateTimeOffset.UtcNow,
+                logins = new[] { new { createdAt = DateTimeOffset.UtcNow, status = "active", provider = "password" } }
+            }) };
+        else if (path == "/api/auth/devices/" + new string('b', 64) && request.Method == HttpMethod.Delete &&
+                 request.Headers.GetValues("x-wwpdw-csrf-token").Single() == "verified" &&
+                 request.Headers.GetValues("Origin").Single() == request.RequestUri.GetLeftPart(UriPartial.Authority))
+        {
+            Deletes++;
+            data = new { self = false };
+        }
+        else throw new InvalidOperationException();
+        return Task.FromResult(new HttpResponseMessage { Content = System.Net.Http.Json.JsonContent.Create(data) });
     }
 }

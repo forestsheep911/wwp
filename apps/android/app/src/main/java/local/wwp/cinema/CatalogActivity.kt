@@ -37,6 +37,12 @@ class CatalogActivity : Activity() {
     private var movie: MoviePlayer? = null
     private enum class StreamExit { BACK, ENDED, NEXT }
     private var returnToFilm: ((StreamExit) -> Unit)? = null
+    private val installation by lazy {
+        val prefs = getSharedPreferences("wwp-device", MODE_PRIVATE)
+        prefs.getString("installation", null) ?: java.util.UUID.randomUUID().toString().also {
+            prefs.edit().putString("installation", it).apply()
+        }
+    }
     private val progress by lazy { getSharedPreferences("online", MODE_PRIVATE) }
     private var syncNotice: String? = null
     private var episodeIndex = 0
@@ -126,7 +132,7 @@ class CatalogActivity : Activity() {
     private fun restoreSession() {
         screen()
         body.addView(text("正在恢复登录…", 18))
-        val client = CatalogClient(origin)
+        val client = CatalogClient(origin, installation)
         signingIn = client
         restoring = true
         body.addView(button("取消") {}.apply {
@@ -307,16 +313,16 @@ class CatalogActivity : Activity() {
                 signingIn?.cancelLogin()
             }
         }
-        val submit = button("登录", true) {
+        fun submitLogin(replacement: String? = null) {
             val address = email.text.toString().trim()
             if (address.isEmpty()) {
                 email.requestFocus()
                 email.error = "请输入邮箱地址"
-                return@button
+                return
             }
             val secret = password.text.toString()
-            if (secret.isBlank()) { password.error = "请输入密码"; return@button }
-            val client = CatalogClient(origin)
+            if (secret.isBlank()) { password.error = "请输入密码"; return }
+            val client = CatalogClient(origin, installation)
             val remember = keep.isChecked
             keep.isEnabled = false
             signingIn = client
@@ -344,9 +350,29 @@ class CatalogActivity : Activity() {
                     else if (reason == "登录已过期，请重新登录") "站点未能确认登录状态，请重新登录" else reason
             }
             request({
-                client.login(address, secret)
+                client.login(address, secret, replacement)
                 if (remember) runCatching { savedSession.seal(client) }.getOrNull() else null
-            }, onError = ::restoreForm) { sealed ->
+            }, onError = { reason ->
+                restoreForm(reason)
+                if (client.deviceChoices.isNotEmpty() && !client.loginCancelled) {
+                    val choices = client.deviceChoices
+                    val title = if (client.remaining > 1) "还需选择 ${client.remaining} 台旧设备" else "请选择要退出的设备"
+                    fun cancelChoice() { password.text.clear(); notice.text = "已取消登录" }
+                    dialogBuilder().setTitle(title + "（最近活跃）")
+                        .setItems(choices.map { it.label }.toTypedArray()) { _, index ->
+                            val choice = choices[index]
+                            dialogBuilder().setTitle(choice.label)
+                                .setMessage(if (client.remaining > 1) "选齐后才会退出。" else "将退出所选设备上的全部登录。")
+                                .setPositiveButton(if (client.remaining > 1) "继续选择" else "退出并登录") { _, _ ->
+                                    if (email.isAttachedToWindow && !busy) submitLogin(choice.token)
+                                }
+                                .setNegativeButton("取消") { _, _ -> cancelChoice() }
+                                .setOnCancelListener { cancelChoice() }.show()
+                        }
+                        .setNegativeButton("取消登录") { _, _ -> cancelChoice() }
+                        .setOnCancelListener { cancelChoice() }.show()
+                }
+            }) { sealed ->
                 if (client.loginCancelled) {
                     worker.execute { runCatching { client.logout() } }
                     restoreForm("")
@@ -363,6 +389,7 @@ class CatalogActivity : Activity() {
                 enter(client)
             }
         }
+        val submit = button("登录", true) { submitLogin() }
         body.addView(submit)
         body.addView(cancel)
         fun EditText.onLoginAction(action: Int, perform: () -> Unit) {
@@ -507,6 +534,29 @@ class CatalogActivity : Activity() {
             catalog()
         }
     }
+    private fun openDevices(client: CatalogClient) {
+        if (session !== client) return
+        request({ client.devices() }) { devices ->
+            if (session !== client) return@request
+            dialogBuilder().setTitle("登录设备 · 会员最多 3 台").setItems(devices.map { it.title + " · " +
+                it.summary.substringBefore(" · ") }.toTypedArray()) { _, index ->
+                val device = devices[index]
+                val detail = dialogBuilder().setTitle(device.title)
+                    .setMessage(device.summary + "\n\n登录记录\n" + device.history)
+                    .setNegativeButton("返回") { _, _ -> openDevices(client) }
+                if (device.removable) detail.setPositiveButton("退出此设备") { _, _ ->
+                    dialogBuilder().setTitle("退出 " + device.title + "？")
+                        .setMessage("将结束本账号在该设备上的全部登录。")
+                        .setNegativeButton("取消") { _, _ -> openDevices(client) }
+                        .setPositiveButton("确认退出") { _, _ ->
+                            if (session === client) request({ client.revokeDevice(device) }) { openDevices(client) }
+                        }.show()
+                }
+                detail.show()
+            }.setNegativeButton("关闭", null).setPositiveButton("刷新") { _, _ -> openDevices(client) }.show()
+        }
+    }
+
     private fun catalog() {
         val client = session ?: return
         films = films.filter { client.visible(it.key) }
@@ -519,6 +569,8 @@ class CatalogActivity : Activity() {
                 position = anchor()
                 request({ client.shelf() }) { shelf = it; showShelf() }
             }, LinearLayout.LayoutParams(-2,-2).apply { marginEnd = dp(6) })
+            addView(button("设备") { openDevices(client) }.apply { contentDescription = "登录设备" },
+                LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6) })
             addView(button("退出登录") { logout(client) })
         })
         val search = field(if (channel == Channel.extras) "搜索短剧" else "搜索在线影视库").apply {

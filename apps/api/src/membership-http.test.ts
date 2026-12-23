@@ -151,6 +151,7 @@ test("email members browse, redeem independently scoped VIPs, and recover access
         method: body ? "POST" : "GET", signal: AbortSignal.timeout(4000),
         headers: {
           origin, "content-type": "application/json",
+          "x-wwpdw-device": "android:aaaaaaaa-aaaa-4000-8000-000000000001",
           ...(requestId ? { "x-request-id": requestId } : {}),
           ...(session ? { cookie: session.cookie, "x-wwpdw-csrf-token": session.csrf } : {})
         },
@@ -184,6 +185,22 @@ test("email members browse, redeem independently scoped VIPs, and recover access
     const viewer = await sessionFrom(await request("/auth/email-register", credentials), 201);
     const other = await sessionFrom(await request("/auth/email-register", { ...credentials, email: "other@example.test" }), 201);
     assert.equal(viewer.auth.member.canPlay, false);
+    const own = await request("/auth/devices", undefined, viewer);
+    assert.equal(own.headers.get("cache-control"), "no-store");
+    const { devices } = await own.json();
+    assert.equal(devices.length, 1);
+    assert.equal(devices[0].device, "Android App");
+    assert.equal(devices[0].current, true);
+    assert.equal((await request("/admin/devices", undefined, viewer)).status, 403);
+    const all = await (await request("/admin/devices", undefined, admin)).json();
+    assert.equal(all.devices.filter((d: {activeCount: number}) => d.activeCount).length, 3);
+    assert.ok(!JSON.stringify(all).includes("passwordVersion"));
+    const remove = (session: Session, scope: string, csrf: string, id = devices[0].id) => fetch(origin + "/api/" + scope + "/devices/" + id, {
+      method: "DELETE", headers: { origin, cookie: session.cookie, "x-wwpdw-csrf-token": csrf }
+    });
+    assert.equal((await remove(viewer, "auth", "bad")).status, 403);
+    assert.equal((await remove(other, "auth", other.csrf)).status, 404);
+    assert.equal((await remove(other, "admin", other.csrf)).status, 403);
     assert.equal((await request("/auth/email-register", { ...credentials, email: "Viewer@EXAMPLE.TEST" })).status, 409);
     assert.equal((await request("/auth/register", {})).status, 410);
     assert.equal((await request("/admin/vip-codes", { type: "bl" }, viewer)).status, 403);
@@ -437,6 +454,45 @@ test("email members browse, redeem independently scoped VIPs, and recover access
       const start = Date.parse(member.vipExpiresAt[id]) - days * 86400000;
       assert.ok(start >= before && start <= Date.now());
     }
+    const refreshed = (await (await request("/admin/devices", undefined, admin)).json()).devices;
+    assert.ok(!refreshed.some((d: {memberId: string; activeCount: number}) => d.memberId === viewer.auth.member.id && d.activeCount));
+    const fresh = (await (await request("/auth/devices", undefined, recreated)).json()).devices[0];
+    const signIn = (platform: string, replaceDevice?: string, password = credentials.password) => fetch(origin + "/api/auth/email-login", {
+      method: "POST", headers: { origin, "content-type": "application/json",
+        "x-wwpdw-device": platform + ":aaaaaaaa-aaaa-4000-8000-000000000001" },
+      body: JSON.stringify({ email: credentials.email, password, replaceDevice })
+    });
+    const phone = await sessionFrom(await signIn("ios"), 200);
+    const desktop = await sessionFrom(await signIn("windows"), 200);
+    const denied = await signIn("web", undefined, "not-the-correct-password");
+    assert.equal(denied.status, 401);
+    assert.equal((await denied.json()).devices, undefined);
+    const challenge = await signIn("web");
+    assert.equal(challenge.status, 409);
+    assert.equal(challenge.headers.get("set-cookie"), null);
+    const prompt = await challenge.json();
+    assert.equal(prompt.code, "DEVICE_LIMIT");
+    assert.equal(prompt.devices.length, 3);
+    assert.equal(prompt.remaining, 1);
+    assert.equal((await request("/auth/check", undefined, phone)).status, 200);
+    const selected = prompt.devices.find((d: { device: string }) => d.device === "iOS App");
+    const web = await sessionFrom(await signIn("web", selected.replaceDevice), 200);
+    assert.equal((await request("/auth/check", undefined, phone)).status, 401);
+    assert.equal((await request("/auth/check", undefined, desktop)).status, 200);
+    const updated = (await (await request("/auth/devices", undefined, web)).json()).devices;
+    assert.equal(updated.filter((d: {activeCount: number}) => d.activeCount).length, 3);
+    const windows = updated.find((d: { device: string }) => d.device === "Windows App");
+    const released = await remove(web, "auth", web.csrf, windows.id);
+    assert.equal(released.status, 200);
+    assert.equal((await released.json()).self, false);
+    assert.equal((await request("/auth/check", undefined, desktop)).status, 401);
+    assert.equal((await request("/auth/check", undefined, web)).status, 200);
+    await sessionFrom(await signIn("macos"), 200);
+    const revoked = await remove(admin, "admin", admin.csrf, fresh.id);
+    assert.equal(revoked.status, 200);
+    assert.equal((await revoked.json()).self, false);
+    assert.equal((await request("/auth/check", undefined, recreated)).status, 401);
+    assert.equal((await request("/auth/check", undefined, admin)).status, 200);
   } finally {
     if (child.exitCode === null && child.signalCode === null) {
       const closed = once(child, "close");

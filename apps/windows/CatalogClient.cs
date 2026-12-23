@@ -1,3 +1,4 @@
+using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
@@ -370,6 +371,28 @@ internal sealed partial class CatalogClient : IDisposable
     public const string Home = "https://www888eee.synology.me:38443";
     public const string Cloud = "https://gentle-rock-049daed00.7.azurestaticapps.net";
     private readonly CookieContainer cookies = new();
+    private static readonly Lazy<string> DeviceHeader = new(() =>
+    {
+        var id = Guid.NewGuid();
+        try
+        {
+            var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WWP");
+            Directory.CreateDirectory(root);
+            var file = Path.Combine(root, "installation.txt");
+            using var stream = new FileStream(file, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            using var reader = new StreamReader(stream, leaveOpen: true);
+            if (Guid.TryParse(reader.ReadLine(), out var saved)) id = saved;
+            else
+            {
+                stream.SetLength(0);
+                stream.Position = 0;
+                using var writer = new StreamWriter(stream, leaveOpen: true);
+                writer.WriteLine(id);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* Process-local fallback. */ }
+        return "windows:" + id;
+    });
     private readonly HttpClient http;
     private string? csrf;
     public bool CanBrowseExtras { get; private set; }
@@ -380,6 +403,23 @@ internal sealed partial class CatalogClient : IDisposable
     private sealed record Viewer(string Role, Member? Member, string CsrfToken);
     private sealed record Detail(CatalogFilm Result);
     private sealed record IssuedLogin(string? CsrfToken);
+    internal sealed record DeviceLogin(DateTimeOffset CreatedAt, string Status, string? Provider);
+    internal sealed record LoginDevice(string Id, string Device, bool Current, int ActiveCount,
+        DateTimeOffset LastSeenAt, DeviceLogin[] Logins)
+    {
+        public bool Removable => !Current && ActiveCount > 0;
+        public string Title => Device + " #" + Id[..6];
+    }
+    private sealed record DeviceList(LoginDevice[] Devices);
+    private sealed record Revoked(bool Self);
+    public async Task<LoginDevice[]> Devices() => (await Request<DeviceList>("auth/devices")).Devices;
+    public async Task RevokeDevice(LoginDevice device)
+    {
+        if (!device.Removable || !Regex.IsMatch(device.Id, @"\A[a-f0-9]{64}\z")) throw new JsonException();
+        var result = await Request<Revoked>("auth/devices/" + device.Id, delete: true);
+        if (result.Self) { ClearSession(); throw new SessionExpired(); }
+    }
+
     private sealed record LogoutResult(bool Ok);
 
     public CatalogClient(string origin)
@@ -433,6 +473,8 @@ internal sealed partial class CatalogClient : IDisposable
     private async Task<T> Request<T>(string path, object? body = null, bool delete = false, CancellationToken cancel = default, bool allowRetry = false, string? logoutToken = null)
     {
         using var req = new HttpRequestMessage(delete ? HttpMethod.Delete : body == null ? HttpMethod.Get : HttpMethod.Post, "/api/" + path);
+        if (path is "auth/email-login" or "auth/check")
+            req.Headers.Add("x-wwpdw-device", DeviceHeader.Value);
         if (body != null || delete)
         {
             if (body != null)
@@ -449,6 +491,11 @@ internal sealed partial class CatalogClient : IDisposable
         if (path is not ("auth/email-login" or "auth/check" or "direct-download"))
             deadline.CancelAfter(TimeSpan.FromSeconds(18));
         using var response = await http.SendAsync(req, deadline.Token);
+        if (path == "auth/email-login" && response.StatusCode == HttpStatusCode.Conflict)
+        {
+            var limit = await response.Content.ReadFromJsonAsync<DeviceLimit>(deadline.Token);
+            if (limit is { Code: "DEVICE_LIMIT", Devices.Length: > 0 }) throw new LimitReached(limit);
+        }
         if (response.StatusCode == HttpStatusCode.Unauthorized) { ClearSession(); throw new SessionExpired(); }
         if (path == "direct-download") HoldPlayback(response);
         var transient = response.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.BadGateway
@@ -504,11 +551,16 @@ internal sealed partial class CatalogClient : IDisposable
     public static string? LoginAddress(string email) =>
         string.IsNullOrWhiteSpace(email) ? null : email.Trim();
 
-    public async Task<string> Login(string email, string password, CancellationToken cancel = default)
+    internal sealed record Choice(string Device, string Suffix, DateTimeOffset LastSeenAt, string ReplaceDevice);
+    internal sealed record DeviceLimit(string Code, int Remaining, Choice[] Devices);
+    internal sealed class LimitReached(DeviceLimit limit) : Exception { public DeviceLimit Limit => limit; }
+
+    public async Task<string> Login(string email, string password, CancellationToken cancel = default, string? replaceDevice = null)
     {
         email = LoginAddress(email) ?? throw new ArgumentException(nameof(email));
         ArgumentException.ThrowIfNullOrEmpty(password);
-        var issued = await Request<IssuedLogin>("auth/email-login", new { email, password }, cancel: cancel);
+        object credentials = replaceDevice == null ? new { email, password } : new { email, password, replaceDevice };
+        var issued = await Request<IssuedLogin>("auth/email-login", credentials, cancel: cancel);
         try { return await CheckAccount(cancel); }
         catch (SessionExpired) { throw new LoginNotConfirmed(); }
         catch

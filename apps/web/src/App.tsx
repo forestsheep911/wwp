@@ -70,13 +70,13 @@ import {
   listOwnMovieRequests,
   listOwnNotices,
   listOwnCreditUsage,
-  listSessions,
+  listDevices,
   logout,
   markOwnNoticeRead,
   previewCredit,
   revokeMemberAccessCode,
   retryCacheJob,
-  revokeSession,
+  revokeDevice,
   searchAssets,
   searchPeople,
   setMemberContentScopes as setMemberContentScopesApi,
@@ -85,7 +85,7 @@ import {
   updateMovieRequestStatus as updateMovieRequestStatusApi,
   setAccessKey
 } from "./api";
-import type { BrowserSession } from "./api";
+import type { LoginDevice } from "./api";
 import { AccessGate } from "./cinema/components/AccessGate";
 import { VipMembershipDialog } from "./cinema/components/VipMembership";
 import { AdminPanel } from "./cinema/components/AdminPanel";
@@ -343,7 +343,7 @@ function CinemaApp() {
   const [searchSessionReady, setSearchSessionReady] = useState("");
   const searchTriggerRef = useRef<HTMLElement | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
-  const [sessions, setSessions] = useState<BrowserSession[]>([]);
+  const [sessions, setSessions] = useState<LoginDevice[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [profileLoading, setProfileLoading] = useState(false);
   const [profileError, setProfileError] = useState("");
@@ -508,7 +508,7 @@ function CinemaApp() {
   const profileSaveRequestRef = useRef(0);
   const profileSaveAbortRef = useRef<AbortController | undefined>(undefined);
   const profileSaveBusyRef = useRef(false);
-  const sessionsRefreshRef = useRef(createScopedRefresh<BrowserSession[]>());
+  const sessionsRefreshRef = useRef(createScopedRefresh<LoginDevice[]>());
   const creditUsageRequestRef = useRef(0);
   const creditUsageAbortRef = useRef<AbortController | undefined>(undefined);
   const forumCreateRequestRef = useRef(0);
@@ -3046,13 +3046,16 @@ function CinemaApp() {
 
   useEffect(() => {
     if (profileOpen && unlocked) void refreshSessions();
-  }, [profileOpen, unlocked, member?.id]);
+  }, [profileOpen, unlocked, member?.id, role]);
 
   async function refreshSessions() {
     return sessionsRefreshRef.current.run(
-      signal => listSessions(signal).then(response => response.sessions),
+      signal => listDevices(role === "admin", signal).then(response => response.devices),
       {
-        start: () => setSessionsLoading(true),
+        start: () => {
+          setProfileError("");
+          setSessionsLoading(true);
+        },
         value: setSessions,
         error: sessionError => {
           if (isUnauthorizedError(sessionError)) {
@@ -3068,14 +3071,11 @@ function CinemaApp() {
 
   async function removeSession(id: string) {
     const epoch = accountRequestEpochRef.current;
-    const isCurrentSession = sessions.some(session => session.id === id && session.current);
     try {
-      await revokeSession(id);
+      const { self } = await revokeDevice(id, role === "admin");
       if (epoch !== accountRequestEpochRef.current) return;
-      sessionsRefreshRef.current.reset();
-      setSessionsLoading(false);
-      setSessions((current) => current.filter((session) => session.id !== id));
-      if (isCurrentSession) lockCinema();
+      if (self) lockCinema();
+      else await refreshSessions();
     } catch (sessionError) {
       if (epoch !== accountRequestEpochRef.current) return;
       if (isUnauthorizedError(sessionError)) {
@@ -4081,9 +4081,11 @@ function CinemaApp() {
           }
         }}
         onSubmit={(name, newPasscode) => void saveOwnProfile(name, newPasscode)}
+        admin={showAdmin}
+        onRefresh={() => void refreshSessions()}
         sessions={sessions}
         sessionsLoading={sessionsLoading}
-        onRevokeSession={(id) => void removeSession(id)}
+        onRevokeSession={removeSession}
       />
       <CreditUsageDialog
         error={creditUsageError}
@@ -4404,6 +4406,7 @@ function CinemaApp() {
             onDelete={deleteMemberCode}
             onRefreshJobs={() => void refreshCacheJobs()}
             onRefreshCachedAssets={() => void refreshCachedAssets()}
+            onOpenDevices={() => setProfileOpen(true)}
             onRefreshLoginAudit={() => void refreshLoginAudit()}
             onRefreshMovieRequests={() => void refreshAdminMovieRequests()}
             onRefreshNotices={() => void refreshAdminNotices()}

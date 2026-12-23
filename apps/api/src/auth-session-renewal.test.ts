@@ -1,3 +1,4 @@
+import { deviceHint } from "./login-devices.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -30,6 +31,7 @@ async function fixture(t: TestContext, absoluteDays = 90, activeMember = true) {
   const issued = await sessions.create({ role: "member", memberId: "isolated-member", memberName: "Family" });
   const { requireAccess, sendJson } = runInNewContext(`${executable}; ({requireAccess, sendJson})`, {
     adminKey: "configured-test-key",
+    deviceHint, requestDevice: () => ({ device: "Test browser" }),
     sessionStore: sessions,
     accessStore: { getMemberIdentity: async () => activeMember ? { role: "member", memberId: "isolated-member" } : undefined },
     readCookie, csrfValid, requestOrigin, sessionCookie,

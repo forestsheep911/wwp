@@ -1,8 +1,9 @@
+import { replacementVictims, deviceKey, recordDeviceKey, summarizeDevices, type DeviceHint } from "./login-devices.js";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { TableClient } from "@azure/data-tables";
+import { TableClient, TableTransaction } from "@azure/data-tables";
 import { DefaultAzureCredential } from "@azure/identity";
 
 export type SessionSubject =
@@ -21,7 +22,10 @@ export interface SessionRecord {
   absoluteExpiresAt: string;
   revokedAt?: string;
   revokedReason?: string;
+  // Only set on Azure rows prepared for an oversized replacement.
+  pendingReplacement?: string;
   device?: string;
+  deviceId?: string;
   ipAddress?: string;
   userAgent?: string;
 }
@@ -135,7 +139,111 @@ export class SessionStore {
     return { subject: subjectKey(subject), generation: current.generation };
   }
 
-  async create(subject: SessionSubject, metadata: Pick<SessionRecord, "device" | "ipAddress" | "userAgent"> = {}, ticket?: SessionIssuanceTicket): Promise<IssuedSession> {
+  private victims(records: SessionRecord[], next: SessionRecord, generation: SubjectGeneration, choice: unknown) {
+    if (next.subject.role === "admin") return [];
+    const live = records.filter(r => this.preservable(r, next.subject, generation)
+      && (!next.subject.passwordVersion || r.subject.passwordVersion === next.subject.passwordVersion));
+    return replacementVictims(live, next, choice);
+  }
+
+  // A preparation alone never ends a session. Only the commit row, created
+  // atomically with the incoming session, makes all its preparations effective.
+  private async resolveReplacements(records: SessionRecord[]) {
+    const commits = new Map<string, string | undefined>();
+    for (const record of records) {
+      const id = record.pendingReplacement;
+      if (!id || record.revokedAt) continue;
+      if (!commits.has(id)) {
+        try {
+          const commit = await this.table!.getEntity<{ at: string }>(sessionPartitionKey, "replacement-" + id);
+          if (!commit.at) throw new Error("Missing replacement timestamp");
+          commits.set(id, commit.at);
+        } catch (error) {
+          if ((error as { statusCode?: number }).statusCode !== 404) throw error;
+          commits.set(id, undefined);
+        }
+      }
+      const at = commits.get(id);
+      if (at) {
+        record.revokedAt = at;
+        record.revokedReason = "device_replaced";
+      }
+    }
+    return records;
+  }
+
+  private async admitAzure(next: SessionRecord, choice: unknown) {
+    const table = this.table!;
+    const subject = subjectKey(next.subject);
+    const rowKey = "admission-" + sha256(subject);
+    // All member issuances touch the same account row in the session partition.
+    // A conflicting issuer must re-read the seats before it can commit.
+    for (let attempt = 0; ; attempt++) {
+      let guard: { etag: string } | undefined;
+      try { guard = await table.getEntity(sessionPartitionKey, rowKey); }
+      catch (error) { if ((error as { statusCode?: number }).statusCode !== 404) throw error; }
+      const generation = await this.readSubject(next.subject);
+      if (generation.generation !== next.subjectGeneration) throw new SessionGenerationChangedError();
+      const records: SessionRecord[] = [];
+      const versions = new Map<string, string>();
+      const filter = `PartitionKey eq '${sessionPartitionKey}' and subjectKey eq '${subject.replaceAll("'", "''")}' and revokedAt eq ''`;
+      for await (const row of table.listEntities<Record<string, unknown>>({ queryOptions: { filter } })) {
+        if (!row.rowKey || !validSessionId(row.rowKey)) continue;
+        records.push(JSON.parse(String(row.payload)) as SessionRecord);
+        versions.set(row.rowKey, row.etag);
+      }
+      await this.resolveReplacements(records);
+      const victims = this.victims(records, next, generation, choice);
+      const at = this.now().toISOString();
+      const marker = { partitionKey: sessionPartitionKey, rowKey, revision: next.id };
+      const transaction = () => {
+        const tx = new TableTransaction();
+        if (guard) {
+          if (!guard.etag || guard.etag === "*") throw new Error("Missing admission version");
+          tx.updateEntity(marker, "Replace", { etag: guard.etag });
+        } else tx.createEntity(marker);
+        return tx;
+      };
+      const update = (tx: TableTransaction, record: SessionRecord) => {
+        const etag = versions.get(record.id);
+        if (!etag || etag === "*") throw new Error("Missing device session version");
+        tx.updateEntity(this.entity(record), "Replace", { etag });
+      };
+      try {
+        // Azure allows 100 actions. Reserve slots for the guard and new login.
+        // Each retry needs a distinct ID so abandoned preparations cannot commit.
+        const pending = victims.length > 98 ? randomUUID() : undefined;
+        let offset = 0;
+        if (pending) {
+          while (victims.length - offset > 97) {
+            const prepare = transaction();
+            for (const record of victims.slice(offset, offset + 99)) {
+              update(prepare, { ...record, pendingReplacement: pending });
+            }
+            const result = await table.submitTransaction(prepare.actions);
+            // Chain the guard ETag, never re-read and accept a competing admission.
+            const etag = result.subResponses[0].etag;
+            if (!etag) throw new Error("Missing preparation version");
+            guard = { etag };
+            offset += 99;
+          }
+        }
+        const tx = transaction();
+        if (pending) tx.createEntity({ partitionKey: sessionPartitionKey, rowKey: "replacement-" + pending, at });
+        for (const record of victims.slice(offset)) {
+          update(tx, { ...record, revokedAt: at, revokedReason: "device_replaced" });
+        }
+        tx.createEntity(this.entity(next));
+        await table.submitTransaction(tx.actions);
+        return;
+      } catch (error) {
+        if (![409, 412].includes((error as { statusCode?: number }).statusCode ?? 0) || attempt + 1 >= maximumSessionWriteAttempts) throw error;
+        await delay(5 * (attempt + 1));
+      }
+    }
+  }
+
+  async create(subject: SessionSubject, metadata: Pick<SessionRecord, "device" | "ipAddress" | "userAgent"> = {}, ticket?: SessionIssuanceTicket, hint?: DeviceHint, choice?: unknown): Promise<IssuedSession> {
     const expected = ticket ?? await this.captureSubjectGeneration(subject);
     if (expected.subject !== subjectKey(subject)) throw new SessionGenerationChangedError();
     checkedGeneration(expected.generation);
@@ -145,11 +253,13 @@ export class SessionStore {
       id: randomUUID(), secretHash: sha256(secret), csrfToken: rawSecret(), subject, subjectGeneration: expected.generation,
       createdAt: now.toISOString(), lastSeenAt: now.toISOString(),
       idleExpiresAt: new Date(now.getTime() + this.idleTtlMs).toISOString(),
-      absoluteExpiresAt: new Date(now.getTime() + this.absoluteTtlMs).toISOString(), ...metadata
+      absoluteExpiresAt: new Date(now.getTime() + this.absoluteTtlMs).toISOString(), ...metadata,
+      ...(hint && { device: hint.device, deviceId: deviceKey(subject, hint.installation) })
     };
     if (this.table) {
       if ((await this.readSubject(subject)).generation !== expected.generation) throw new SessionGenerationChangedError();
-      await this.table.createEntity(this.entity(record));
+      if (subject.role === "admin") await this.table.createEntity(this.entity(record));
+      else await this.admitAzure(record, choice);
       // The subject and session occupy separate rows. A concurrent revocation
       // can land between these writes; authentication also checks this fence.
       if ((await this.readSubject(subject)).generation !== expected.generation) {
@@ -159,43 +269,89 @@ export class SessionStore {
     } else await this.mutateLocalState((state) => {
       if (checkedGeneration(state.subjects?.[subjectKey(subject)]?.generation) !== expected.generation) throw new SessionGenerationChangedError();
       if (state.sessions[record.id]) throw new Error("Session identifier already exists.");
+      const generation = state.subjects?.[subjectKey(subject)] ?? { generation: 0 };
+      for (const victim of this.victims(Object.values(state.sessions), record, generation, choice)) {
+        victim.revokedAt = now.toISOString();
+        victim.revokedReason = "device_replaced";
+      }
       state.sessions[record.id] = record;
       return { write: true, value: undefined };
     });
     return { id: record.id, secret, cookieValue: `${record.id}.${secret}`, csrfToken: record.csrfToken, record };
   }
 
-  async authenticate(cookieValue: string | undefined): Promise<AuthenticatedSession | undefined> {
+  async authenticate(cookieValue: string | undefined, hint?: DeviceHint): Promise<AuthenticatedSession | undefined> {
     const [id, secret, ...extra] = (cookieValue ?? "").split(".");
     if (!id || !secret || extra.length || !validSessionId(id) || !/^[A-Za-z0-9_-]{43}$/.test(secret)) return undefined;
     return this.mutate<AuthenticatedSession | undefined>(id, async (record) => {
       const now = this.now();
       if (!record || record.revokedAt || new Date(record.idleExpiresAt) <= now || new Date(record.absoluteExpiresAt) <= now || !safeEqual(record.secretHash, sha256(secret))) return { value: undefined };
+      if (record.pendingReplacement) {
+        await this.resolveReplacements([record]);
+        if (record.revokedAt) return { value: undefined };
+      }
       if (!generationMatches(record, await this.readSubject(record.subject))) return { value: undefined };
       const remaining = new Date(record.idleExpiresAt).getTime() - now.getTime();
       const absolute = new Date(record.absoluteExpiresAt).getTime();
       const nextIdle = Math.min(absolute, now.getTime() + this.idleTtlMs);
       const renewed = remaining <= this.renewalThresholdMs;
-      const updated = { ...record, lastSeenAt: now.toISOString(), idleExpiresAt: renewed ? new Date(nextIdle).toISOString() : record.idleExpiresAt };
+      const binding = !record.deviceId && hint ? { deviceId: deviceKey(record.subject, hint.installation), device: hint.device } : undefined;
+      const updated = { ...record, ...binding, lastSeenAt: now.toISOString(), idleExpiresAt: renewed ? new Date(nextIdle).toISOString() : record.idleExpiresAt };
       return {
         // Every request still reads revocation and expiry. Persisting last-seen
         // at most once a minute avoids a burst of reads contending on one ETag.
-        record: renewed || now.getTime() - new Date(record.lastSeenAt).getTime() >= sessionTouchIntervalMs ? updated : undefined,
+        record: binding || renewed || now.getTime() - new Date(record.lastSeenAt).getTime() >= sessionTouchIntervalMs ? updated : undefined,
         value: { id: updated.id, subject: updated.subject, csrfToken: updated.csrfToken, idleExpiresAt: updated.idleExpiresAt, absoluteExpiresAt: updated.absoluteExpiresAt, renewed }
       };
     });
   }
 
+  private unexpired(record: SessionRecord) {
+    const now = this.now();
+    return !record.revokedAt && new Date(record.idleExpiresAt) > now && new Date(record.absoluteExpiresAt) > now;
+  }
+
   async listForSubject(subject: SessionSubject) {
     const [records, current] = await Promise.all([this.list(), this.readSubject(subject)]);
-    return records.filter((record) => subjectKey(record.subject) === subjectKey(subject) && !record.revokedAt && generationMatches(record, current))
+    return records.filter((record) => subjectKey(record.subject) === subjectKey(subject) && this.unexpired(record) && generationMatches(record, current))
       .sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt));
   }
-  async listActive() {
+  async devices(owner: SessionSubject | undefined, current: string,
+    isValid?: (subject: SessionSubject) => Promise<boolean>) {
+    const records = (await this.list()).filter(r => !owner || subjectKey(r.subject) === subjectKey(owner));
+    const live = await this.activeRecords(records);
+    const active = new Set<string>();
+    const valid = new Map<string, boolean>();
+    for (const { id, subject } of live) {
+      if (owner?.passwordVersion && owner.passwordVersion !== subject.passwordVersion) continue;
+      if (isValid) {
+        // Resolve each credential version only once, without a burst of account reads.
+        const key = JSON.stringify([subjectKey(subject), subject.authProvider, subject.passwordVersion]);
+        if (!valid.has(key)) valid.set(key, await isValid(subject));
+        if (!valid.get(key)) continue;
+      }
+      active.add(id);
+    }
+    return summarizeDevices(records, active, current);
+  }
+
+  async revokeDevice(owner: SessionSubject | undefined, id: string, current: string) {
+    const records = owner ? await this.listForSubject(owner) : await this.listActive();
+    const matches = records.filter(r => recordDeviceKey(r) === id);
+    if (!matches.length) return undefined;
+    // Keep the caller signed in if a preceding write fails, so they can retry.
+    for (const r of matches) if (r.id !== current) await this.revoke(r.id, owner ? "device_logout" : "admin_revoked");
+    const self = matches.some(r => r.id === current);
+    if (self) await this.revoke(current, "device_logout");
+    return { self };
+  }
+
+  async listActive() { return this.activeRecords(await this.list()); }
+
+  private async activeRecords(records: SessionRecord[]) {
     const generations = new Map<string, Promise<SubjectGeneration>>();
-    const records = await this.list();
     const active = await Promise.all(records.map(async (record) => {
-      if (record.revokedAt) return undefined;
+      if (!this.unexpired(record)) return undefined;
       const key = subjectKey(record.subject);
       let generation = generations.get(key);
       if (!generation) { generation = this.readSubject(record.subject); generations.set(key, generation); }
@@ -371,7 +527,15 @@ export class SessionStore {
     }
   }
 
-  private async list() { if (!this.table) return Object.values((await this.readLocal()).sessions); const records: SessionRecord[] = []; for await (const entity of this.table.listEntities<Record<string, unknown>>({ queryOptions: { filter: `PartitionKey eq '${sessionPartitionKey}'` } })) records.push(JSON.parse(String(entity.payload)) as SessionRecord); return records; }
+  private async list() {
+    if (!this.table) return Object.values((await this.readLocal()).sessions);
+    const records: SessionRecord[] = [];
+    const filter = `PartitionKey eq '${sessionPartitionKey}'`;
+    for await (const entity of this.table.listEntities<Record<string, unknown>>({ queryOptions: { filter } })) {
+      if (entity.rowKey && validSessionId(entity.rowKey)) records.push(JSON.parse(String(entity.payload)) as SessionRecord);
+    }
+    return this.resolveReplacements(records);
+  }
 }
 
 export function createSessionStore(options: SessionStoreOptions = {}) { return new SessionStore(options); }

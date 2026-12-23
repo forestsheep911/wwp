@@ -384,6 +384,10 @@ final class Account: ObservableObject {
     }
   }
   #endif
+  @Published var deviceLimit: DeviceLimit?
+  #if os(tvOS) && DEBUG && targetEnvironment(simulator)
+  var startedDeviceFixture = false
+  #endif
   @Published private(set) var viewer: Viewer?
   @Published private(set) var busy = false
   @Published private(set) var confirmingLogin = false
@@ -1475,7 +1479,7 @@ final class Account: ObservableObject {
     service = Service(site: target)
   }
 
-  func login(email: String?, secret: String, onSignedIn: () -> Void = {}) async {
+  func login(email: String?, secret: String, replacement: String? = nil, onSignedIn: () -> Void = {}) async {
     guard !busy else { return }
     #if !os(tvOS)
     if let loginDeadline, loginDeadline > .now { return }
@@ -1488,7 +1492,8 @@ final class Account: ObservableObject {
       busy = false
     }
     do {
-      let signedIn = try await service.login(email: email, secret: secret) {
+      deviceLimit = nil
+      let signedIn = try await service.login(email: email, secret: secret, replacement: replacement) {
         self.confirmingLogin = true
       }
       if Task.isCancelled {
@@ -1508,6 +1513,8 @@ final class Account: ObservableObject {
       expiredEmail = nil
       #endif
       await acceptLogin(signedIn)
+    } catch let limit as DeviceLimit {
+      if !Task.isCancelled { deviceLimit = limit }
     } catch {
       #if !os(tvOS)
       rememberLoginWait()
@@ -1766,7 +1773,9 @@ struct OnlineLibrary: View {
     .accessibilityIdentifier("login")
   }
 
-  private func submitLogin() {
+  private func submitLogin() { submitLogin(replacement: nil) }
+
+  private func submitLogin(replacement: String?) {
     guard loginTask == nil, canSubmit else { return }
     #if !os(tvOS)
     guard account.loginDeadline == nil else { return }
@@ -1779,7 +1788,7 @@ struct OnlineLibrary: View {
     loginStarted = Date()
     let address = useEmail ? email.trimmingCharacters(in: .whitespacesAndNewlines) : nil
     loginTask = Task {
-      await account.login(email: address, secret: credential) {
+      await account.login(email: address, secret: credential, replacement: replacement) {
         email = ""
         secret = ""
       }
@@ -2008,6 +2017,13 @@ struct OnlineLibrary: View {
     #else
     .navigationTitle("在线影视库")
     #endif
+    .sheet(item: $account.deviceLimit) { limit in
+      DeviceChoiceSheet(limit: limit) { choice in
+        account.deviceLimit = nil
+        if let choice { submitLogin(replacement: choice) }
+        else { secret = "" }
+      }
+    }
     #if !os(tvOS)
     .task(id: account.loginDeadline) {
       guard let deadline = account.loginDeadline else { return }
@@ -2138,6 +2154,18 @@ struct OnlineLibrary: View {
     #endif
     #else
     libraryContent
+      #if DEBUG && targetEnvironment(simulator)
+      .task {
+        let env = ProcessInfo.processInfo.environment
+        if account.service.origin.host == "127.0.0.1", let address = env["WWP_TEST_EMAIL"],
+           let password = env["WWP_TEST_SECRET"], account.viewer == nil, !account.startedDeviceFixture {
+          account.startedDeviceFixture = true
+          email = address
+          secret = password
+          submitLogin()
+        }
+      }
+      #endif
     #endif
   }
 
@@ -2202,10 +2230,13 @@ struct OnlineLibrary: View {
               }
             }
             #endif
+            #if os(macOS)
+            ToolbarItem { DeviceListButton(account: account) }
             ToolbarItem(placement: .primaryAction) {
               Button("退出登录") { Task { await account.logout() } }
                 .disabled(account.busy).accessibilityIdentifier("logout")
             }
+            #endif
             #endif
           }
       } else {
@@ -2721,6 +2752,7 @@ private struct MobileSections<Home: View>: View {
       Section {
         Label(viewer.member?.name ?? (viewer.role == "admin" ? "管理员" : "会员"), systemImage: "person.crop.circle")
           .font(.title3.bold())
+        DeviceListButton(account: account)
         if viewer.member?.vipTypes != nil {
           Button("刷新观看权限") {
             let service = account.service
@@ -3816,6 +3848,13 @@ struct Catalog: View {
 
   var body: some View {
     ScrollView {
+      #if os(tvOS)
+      HStack(spacing: 40) {
+        DeviceListButton(account: account)
+        Button("退出登录") { Task { await account.logout() } }
+          .disabled(account.busy).accessibilityIdentifier("logout")
+      }.padding(.vertical, 24)
+      #endif
       HStack {
         Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
         TextField(requestChannel == .extras ? "搜索短剧" : "搜索在线影视库", text: $query)
@@ -5315,3 +5354,174 @@ private struct ParentChange: View {
   }
 }
 #endif
+
+private struct DeviceChoiceSheet: View {
+  let limit: DeviceLimit
+  let finish: (String?) -> Void
+  @State private var selection: String?
+
+  private var choices: some View {
+    ForEach(limit.devices, id: \.replaceDevice) { item in
+      Button {
+        selection = item.replaceDevice
+      } label: {
+        HStack {
+          VStack(alignment: .leading) {
+            Text(item.device + " #" + item.suffix)
+            Text("最近活跃 " + deviceTime(item.lastSeenAt)).font(.subheadline)
+          }
+          Spacer()
+          Image(systemName: selection == item.replaceDevice ? "checkmark.circle.fill" : "circle")
+        }
+      }.accessibilityIdentifier("choice-" + item.suffix)
+    }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      Text("已达到 3 台设备上限").font(.title2.bold())
+      Text(limit.remaining > 1 ? "还需选择 " + String(limit.remaining) + " 台设备，最后确认后一起退出。" : "请选择要退出的旧设备，为本机腾出名额。")
+      #if os(tvOS)
+      ScrollView { VStack(spacing: 20) { choices }.padding(32) }
+      #else
+      List { choices }
+      #endif
+      HStack {
+        Button("取消登录") { finish(nil) }
+        Spacer()
+        Button(limit.remaining > 1 ? "继续选择" : "退出所选设备并登录") { finish(selection) }
+          .disabled(selection == nil).accessibilityIdentifier("replaceLogin")
+      }
+    }.padding()
+    #if os(macOS)
+    .frame(width: 480, height: 440)
+    #endif
+  }
+}
+
+private func deviceTime(_ value: String) -> String {
+  let format = ISO8601DateFormatter()
+  format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+  return format.date(from: value)?.formatted(date: .abbreviated, time: .shortened) ?? value
+}
+
+private struct DeviceListButton: View {
+  @ObservedObject var account: Account
+  @State private var showing = false
+
+  var body: some View {
+    Button { showing = true } label: {
+      Label("登录设备", systemImage: "desktopcomputer")
+    }
+    .accessibilityIdentifier("loginDevices")
+    .sheet(isPresented: $showing) {
+      LoginDevices(account: account, source: account.service)
+    }
+  }
+}
+
+struct LoginDevices: View {
+  struct Device: Decodable, Identifiable {
+    struct Login: Decodable {
+      let createdAt: String
+      let status: String
+      let provider: String?
+      var detail: String {
+        let method = provider == "password" ? "密码" : provider == "passcode" ? "通行码" : "其他"
+        let state = status == "active" ? "已登录" : status == "revoked" ? "已退出" : "已失效"
+        return method + " · " + state
+      }
+    }
+    let id, device, lastSeenAt: String
+    let activeCount: Int
+    let current, legacy: Bool
+    let logins: [Login]
+    var title: String { device + " #" + id.prefix(6) }
+  }
+  struct Response: Decodable { let devices: [Device] }
+  struct Revocation: Decodable { let selfRevoked: Bool
+    enum CodingKeys: String, CodingKey { case selfRevoked = "self" }
+  }
+  @ObservedObject var account: Account
+  let source: Service
+  @Environment(\.dismiss) private var dismiss
+  @State private var devices: [Device] = []
+  @State private var pending: Device?
+  @State private var loading = false
+  @State private var errorText: String?
+  @State private var expanded: String?
+
+  private func reload(removing device: Device? = nil) async {
+    guard !loading, account.service === source, let viewer = account.viewer else { return }
+    loading = true
+    errorText = nil
+    defer { loading = false }
+    do {
+      if let device {
+        guard !device.current, device.activeCount > 0, device.id.count == 64,
+          device.id.allSatisfy({ $0.isHexDigit }) else { throw ServiceError.invalid }
+        let result: Revocation = try await source.request("auth/devices/" + device.id, csrf: viewer.csrfToken, deleting: true)
+        guard account.service === source else { return }
+        if result.selfRevoked { account.expireSession(); return }
+        devices.removeAll { $0.id == device.id }
+      }
+      let response: Response = try await source.request("auth/devices")
+      guard account.service === source, !Task.isCancelled else { return }
+      devices = response.devices
+    } catch {
+      guard account.service === source, !Task.isCancelled else { return }
+      if error as? ServiceError == .expired { account.expireSession() }
+      else { errorText = "无法确认设备状态，请刷新后重试。" }
+    }
+  }
+
+  var body: some View {
+    VStack(spacing: 12) {
+      HStack {
+        Text("登录设备").font(.headline)
+        Spacer()
+        Button("刷新") { Task { await reload() } }.disabled(loading)
+        Button("关闭") { dismiss() }.accessibilityIdentifier("closeDevices")
+      }.padding(.horizontal)
+      if loading { ProgressView() }
+      if let errorText { Text(errorText).foregroundStyle(.orange) }
+      ScrollView {
+        VStack(alignment: .leading, spacing: 20) {
+          ForEach(devices) { device in
+            VStack(alignment: .leading, spacing: 8) {
+              Text(device.title).font(.headline)
+              Text(device.current ? "当前设备" : device.activeCount > 0 ? "已登录" : "已退出或失效")
+              Text("最近活跃 " + deviceTime(device.lastSeenAt)).font(.subheadline).foregroundStyle(.secondary)
+              if device.legacy { Text("旧版单次登录").font(.caption) }
+              Button(expanded == device.id ? "收起记录" : "登录记录") {
+                expanded = expanded == device.id ? nil : device.id
+              }
+              if expanded == device.id {
+                ForEach(device.logins.indices, id: \.self) { i in
+                  Text(deviceTime(device.logins[i].createdAt) + " · " + device.logins[i].detail).font(.subheadline)
+                }
+              }
+              if !device.current && device.activeCount > 0 {
+                Button("退出此设备", role: .destructive) { pending = device }
+                  .accessibilityIdentifier("revokeDevice-" + device.id)
+              }
+            }.padding(.vertical, 6)
+            #if !os(tvOS)
+            .buttonStyle(.borderless)
+            #endif
+          }
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal)
+      }.disabled(loading)
+    }
+    .padding(.vertical)
+    #if os(macOS)
+    .frame(width: 480, height: 500)
+    #endif
+    .task { await reload() }
+    .alert(item: $pending) { device in
+      Alert(title: Text("退出 " + device.title + "？"), message: Text("将结束本账号在该设备上的全部登录。"),
+        primaryButton: .destructive(Text("确认退出")) { Task { await reload(removing: device) } },
+        secondaryButton: .cancel(Text("取消")))
+    }
+  }
+}

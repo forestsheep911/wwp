@@ -407,6 +407,14 @@ const invalidConfirmations = macConfirmation || process.argv.includes("-only-tes
   ? [{member: null}, {member: {id: " ", name: "viewer"}}, {role: "unknown"}, {csrfToken: " "}] : [];
 const loginFailures = process.argv.includes("-only-testing:WWPUITests/OnlineTests/testConfirmationTransport") ? [400, 401, 404, 408, 409, 504, 410] : [];
 let loginAttempts = 0, loginAborts = 0, checkAborts = 0, loginLogouts = 0;
+const androidDevices = process.argv[2] === "--direct-check" && process.argv.includes("--android-devices");
+const tvDevices = process.argv.includes("-only-testing:TVTests/TelevisionTests/testLoginDevices");
+const macDeviceUI = process.argv[2] === "--mac" && process.argv.includes("--device-ui");
+const macDevices = macDeviceUI || (process.argv[2] === "--direct-check" && process.argv.includes("--mac-devices"));
+const devicePlatform = androidDevices ? "android" : tvDevices ? "tvos" : macDevices ? "macos" : "ios";
+const iosDevices = process.argv.includes("-only-testing:WWPUITests/OnlineTests/testLoginDevices");
+const deviceTest = androidDevices || macDevices || tvDevices || iosDevices;
+let deviceReads = 0, deviceDeletes = 0, installation, challenges = 0, replaced = false;
 const directCatalog = process.argv.includes("-only-testing:WWPUITests/OnlineTests/testCatalog");
 const singleIntoMerged = process.argv.includes("-only-testing:WWPUITests/OnlineTests/testSingleIntoMerged");
 const previousMerged = process.argv.includes("-only-testing:WWPUITests/OnlineTests/testPreviousMerged");
@@ -550,6 +558,11 @@ let unexpected = 0;
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, origin);
   const path = decodeURIComponent(url.pathname);
+  if (deviceTest && ["/api/auth/email-login", "/api/auth/check"].includes(path)) {
+    const header = req.headers["x-wwpdw-device"];
+    if (!header?.startsWith(devicePlatform + ":") || !/^[a-z]+:[0-9a-f-]{36}$/i.test(header) || (installation && installation !== header)) unexpected++;
+    installation = header;
+  }
   if (delayedSite) console.log("site-event", path, resumeReads, unexpected);
   if (interruptedBackgroundGrant && path === "/test/background-grant" && req.method === "GET") {
     if (heldGrant) {
@@ -766,6 +779,16 @@ const server = createServer(async (req, res) => {
     let raw = "";
     for await (const chunk of req) raw += chunk;
     const body = JSON.parse(raw);
+    if (deviceTest) {
+      if (!body.replaceDevice) {
+        challenges++;
+        return send({ code: "DEVICE_LIMIT", remaining: 1, limit: 3, devices: ["macOS", "Android", "Windows"].map((name, i) => ({
+          device: name + " App", suffix: "old00" + i, lastSeenAt: new Date().toISOString(), replaceDevice: "choice" + i
+        })) }, 409);
+      }
+      if (body.replaceDevice !== "choice1" || challenges !== (iosDevices || macDeviceUI ? 2 : 1) || sessions.size) unexpected++;
+      replaced = true;
+    }
     if (searchTabs && (path !== "/api/auth/email-login" || "passcode" in body || sessions.size ||
         body.email !== ["viewer@example.test", "second@example.test"][issuedLogins])) unexpected++;
     if (passcodeUpgrade && (issuedLogins === 0
@@ -1092,6 +1115,20 @@ const server = createServer(async (req, res) => {
     viewers.get(cookie).member.emailAccount = checkedLogins === 2;
   }
   if (path === "/api/auth/check") return send({ ...(viewers.get(cookie) ?? member), csrfToken });
+  if (deviceTest && path === "/api/auth/devices" && req.method === "GET") {
+    deviceReads++;
+    const time = new Date().toISOString();
+    return send({devices: [true, false].map(current => ({
+      id: (current ? "a" : "b").repeat(64), device: current ? ({android:"Android", macos:"macOS", tvos:"tvOS", ios:"iOS"}[devicePlatform] + " App") : "网页 · Safari",
+      activeCount: current || !deviceDeletes ? 1 : 0, current, legacy: false, lastSeenAt: time,
+      logins: [{createdAt: time, provider: "password", status: current || !deviceDeletes ? "active" : "revoked"}]
+    }))});
+  }
+  if (deviceTest && path === "/api/auth/devices/" + "b".repeat(64) && req.method === "DELETE") {
+    if (req.headers["x-wwpdw-csrf-token"] !== csrfToken || req.headers.origin !== origin) return send({}, 403);
+    deviceDeletes++;
+    return send({self: false});
+  }
   if (path === "/api/auth/logout" && req.method === "POST") {
     if (req.headers["x-wwpdw-csrf-token"] !== csrfToken) return send({}, 403);
     if (savedLoginCheck || searchTabs || loginRecovery || passcodeConfirmation || confirmationTransport) loginLogouts++;
@@ -2388,6 +2425,12 @@ server.listen(catalogOnly ? 18567 : 0, "127.0.0.1", () => {
       console.log({ activeSessions: sessions.size, opened, released, cancelled, heartbeats, outstanding: seats.size,
         segments: [...calls].filter(k => k.endsWith(".m4s")).length,
         range: calls.has("range"), poster: calls.has("poster"), logout: calls.has("logout") });
+      if (androidDevices || macDevices) {
+        console.log({challenges, replaced, deviceReads, deviceDeletes, unexpected, active: sessions.size});
+        process.exitCode = !replaced || !installation || deviceReads < 2 || deviceDeletes !== 1 || unexpected || sessions.size ? 1 : 0;
+        server.close();
+        return;
+      }
       if (savedLoginCheck) {
         console.log({issuedLogins, checkedLogins, loginLogouts, unexpected, active:sessions.size});
         process.exitCode = issuedLogins !== 2 || checkedLogins !== (windowsRestore ? 6 : 4) || loginLogouts !== 2 || unexpected || sessions.size ? 1 : 0;
@@ -2546,6 +2589,7 @@ server.listen(catalogOnly ? 18567 : 0, "127.0.0.1", () => {
   if (macStream && grantHold) macArgs.push("--hold");
   if (macConfirmation) macArgs.push("--confirmation-transport");
   if (macKeepLogin) macArgs.push("--keep-login");
+  if (macDeviceUI) macArgs.push("-emailOnlyFixture");
   if (macScopes) macArgs.push("--search-scopes", "-emailOnlyFixture");
   if (macShortMigration) macArgs.push("--short-migration");
   if (macPrivateExit) macArgs.push("--exit-private");
@@ -2556,13 +2600,16 @@ server.listen(catalogOnly ? 18567 : 0, "127.0.0.1", () => {
   if (macStream && appleAccess) macArgs.push("--access");
   if (macStream && reviewNext) macArgs.push("--review-next");
   if (macInterrupted && process.argv.includes("--resume")) macArgs.push("--resume");
-  const runIOS = (args, role = "") => spawn("xcodebuild", ["-project", "WWP.xcodeproj", "-scheme", "WWP",
+  const runIOS = (args, role = "") => spawn("xcodebuild", ["-project", "WWP.xcodeproj", "-scheme", tvDevices ? "WWPTV" : "WWP",
     "-derivedDataPath", "../../.local-data/apple/build", "-parallel-testing-enabled", "NO", "-collect-test-diagnostics", "never",
     "COMPILER_INDEX_STORE_ENABLE=NO", ...args, "test"], {
     cwd: here, stdio: "inherit", env: { ...process.env, TEST_RUNNER_WWP_SWIPE_ROLE: role, TEST_RUNNER_WWP_FIXTURE_PORT: port, TEST_RUNNER_WWP_EXPIRE_ONLY: expireOnly ? "1" : "0", TEST_RUNNER_WWP_REPLAY: idleReplay ? "idle" : replayOnly ? "1" : "0", TEST_RUNNER_WWP_INTERRUPTED: interruptedOnly ? "1" : "0", TEST_RUNNER_WWP_EMBEDDED_ONLY: embeddedOnly ? "1" : "0" }
   });
   let pairedStage = 0;
-  let runner = mac ? spawn(macStream ? (process.env.WWP_MAC_STREAM_RUNNER || "../../.local-data/apple/MacStreamChecks") : (process.env.WWP_MAC_CHECKS_RUNNER || "../../.local-data/apple/MacChecks"), macArgs, {
+  const macRunner = macDeviceUI ? "../../.local-data/apple/MacDeviceUIChecks"
+    : macStream ? (process.env.WWP_MAC_STREAM_RUNNER || "../../.local-data/apple/MacStreamChecks")
+    : (process.env.WWP_MAC_CHECKS_RUNNER || "../../.local-data/apple/MacChecks");
+  let runner = mac ? spawn(macRunner, macArgs, {
     cwd: here, stdio: embeddedCheck ? ["pipe", "inherit", "inherit"] : "inherit", env: { ...process.env, WWP_FIXTURE_PORT: port }
   }) : runIOS(process.argv.slice(2), pairedSeries || pairedTest ? "send" : "");
   if (mac && embeddedCheck) {
@@ -2593,6 +2640,11 @@ server.listen(catalogOnly ? 18567 : 0, "127.0.0.1", () => {
       return;
     }
     server.close();
+    if (deviceTest) {
+      console.log({challenges, replaced, deviceReads, deviceDeletes, unexpected, active: sessions.size});
+      process.exitCode = !replaced || !installation || deviceReads !== 2 || deviceDeletes !== 1 || unexpected || sessions.size ? 1 : (code ?? 1);
+      return;
+    }
     if (pairedHistory) {
       console.log({historyWrites, pairedStage, issuedLogins, checkedLogins});
       if (!calls.has("restored-scope") || issuedLogins !== 3 || checkedLogins !== 4) unexpected++;

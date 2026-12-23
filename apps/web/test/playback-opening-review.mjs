@@ -52,7 +52,7 @@ async function scenario(name, run, { billingEnabled = false, blockPopup = false,
       adminSignedIn = true;
       body = { auth: { ok: true, role: "admin" }, csrfToken: "fixture" };
     } else if (path.endsWith("/auth/check")) body = { ok: true, role: "member", csrfToken: "fixture", member: { id: "test", name: "测试" } };
-    else if (path.endsWith("/auth/sessions")) body = { sessions: [] };
+    else if (path.endsWith("/auth/devices")) body = { devices: [] };
     else if (path.endsWith("/public-routes")) body = { entries };
     else if (path === `/api/library-assets/${workKey}`) body = { result: work };
     else if (path.endsWith("/credit-policy")) body = { billingEnabled, unitSymbol: "🍀", playbackReplayFreeHours: 168 };
@@ -139,7 +139,7 @@ try {
     await expect(page.locator('a[href="/profile/usage"]')).toHaveCount(0);
     await page.getByRole("button", { name: /^账号与设备/ }).click();
     const accountSettings = page.getByRole("dialog", { name: "账号与设备" });
-    await expect(accountSettings.getByText("已登录的设备", { exact: true })).toBeVisible();
+    await expect(accountSettings.getByText("已登录 0 台设备 · 最多 3 台", { exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(accountSettings).toHaveCount(0);
     await page.getByRole("link", { name: /^求片/ }).click();
