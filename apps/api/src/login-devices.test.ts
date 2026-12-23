@@ -75,3 +75,35 @@ test("over-limit legacy accounts require all selections before any replacement",
   const victims = replacementVictims(old, record, second.devices[0].replaceDevice);
   assert.deepEqual(victims.map(r => r.device), [first.devices[0].device, second.devices[0].device]);
 });
+
+test("model descriptions are optional and do not determine installation identity", () => {
+  const hint = deviceHint("ios:" + id, "", "iPhone17,1")!;
+  assert.equal(hint.installation, ios.installation);
+  assert.equal(hint.device, "iOS App · iPhone17,1");
+  for (const value of ["a".repeat(49), "bad\nheader", ["phone"], "<tag>", ""]) {
+    assert.deepEqual(deviceHint("ios:" + id, "", value), ios);
+  }
+});
+
+test("revocation details require the session secret and stop at expiry", async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "wwp-revoked-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  let now = Date.now();
+  const store = createSessionStore({ backend: "local", localDataDir: dir, now: () => new Date(now), idleTtlMs: 5000 });
+  const session = await store.create(member, {}, undefined, ios);
+  const newer = deviceHint("ios:" + id, "", "iPhone17,1")!;
+  await store.authenticate(session.cookieValue, newer);
+  const [device] = await store.devices(member, session.id);
+  assert.equal(device.device, newer.device);
+  assert.equal(device.activeCount, 1);
+  await store.revoke(session.id, "device_replaced");
+  const reasons: string[] = [];
+  const read = (cookie: string) => store.authenticate(cookie, undefined, reason => reasons.push(reason));
+  assert.equal(await read(session.id + "." + "a".repeat(43)), undefined);
+  assert.deepEqual(reasons, []);
+  assert.equal(await read(session.cookieValue), undefined);
+  assert.deepEqual(reasons, ["device_replaced"]);
+  now += 5001;
+  assert.equal(await read(session.cookieValue), undefined);
+  assert.equal(reasons.length, 1);
+});

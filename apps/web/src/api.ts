@@ -83,7 +83,8 @@ export class ApiError extends Error {
     message: string,
     readonly statusCode: number,
     readonly requestId: string,
-    readonly retryAfterMs = 0
+    readonly retryAfterMs = 0,
+    readonly sessionEnd?: string
   ) {
     super(message);
     this.name = "ApiError";
@@ -206,20 +207,25 @@ async function waitForAuthenticationBackend(authentication: AuthSnapshot) {
 }
 
 let volatileDevice: string | undefined;
+function webDevice(id: string) {
+  const model = navigator.userAgent.match(/Android [^;()]+; ([^;()]+?)(?: Build\/[^;()]*)?[;)]/)?.[1];
+  return { "x-wwpdw-device": "web:" + id,
+    ...(model && /^[A-Za-z0-9][A-Za-z0-9 .,()+_-]{0,47}$/.test(model) && model !== "K" ? { "x-wwpdw-model": model } : {}) };
+}
 function deviceHeaders(url: string): Record<string, string> {
   if (!/\/api\/auth\/(?:login|email-login|email-register|check)$/.test(url)) return {};
   const key = "wwp.installation.v1";
   try {
     const stored = localStorage.getItem(key);
     if (stored && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(stored)) {
-      return { "x-wwpdw-device": "web:" + stored };
+      return webDevice(stored);
     }
     volatileDevice ??= globalThis.crypto?.randomUUID?.();
     if (volatileDevice) localStorage.setItem(key, volatileDevice);
   } catch {
     volatileDevice ??= globalThis.crypto?.randomUUID?.();
   }
-  return volatileDevice ? { "x-wwpdw-device": "web:" + volatileDevice } : {};
+  return volatileDevice ? webDevice(volatileDevice) : {};
 }
 
 function createRequestId() {
@@ -265,7 +271,8 @@ async function request<T>(url: string, init?: RequestInit, options: { inAuthQueu
         payload.error ?? `Request failed with ${response.status}`,
         response.status,
         responseRequestId,
-        Number.isFinite(retryAfterMs) ? retryAfterMs : 0
+        Number.isFinite(retryAfterMs) ? retryAfterMs : 0,
+        response.status === 401 ? response.headers.get("x-wwpdw-session-end") ?? undefined : undefined
       );
     }
 

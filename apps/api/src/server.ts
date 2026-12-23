@@ -637,8 +637,11 @@ async function requireAccess(
   }
 
   const hint = context.path === "/api/auth/check" && request.method === "GET"
-    ? deviceHint(request.headers["x-wwpdw-device"], requestDevice(request).device) : undefined;
-  const session = await sessionStore.authenticate(readCookie(request), hint);
+    ? deviceHint(request.headers["x-wwpdw-device"], requestDevice(request).device, request.headers["x-wwpdw-model"]) : undefined;
+  let ended: string | undefined;
+  const session = await sessionStore.authenticate(readCookie(request), hint, reason => {
+    if (reason === "device_replaced" || reason === "device_logout" || reason === "admin_revoked") ended = reason;
+  });
   const identity = await identityForSession(session);
   if (!identity) {
     if (session) await sessionStore.revoke(session.id, "member_unavailable");
@@ -646,6 +649,10 @@ async function requireAccess(
       requestId: context.requestId,
       path: context.path
     });
+    if (ended) {
+      response.setHeader("x-wwpdw-session-end", ended);
+      response.setHeader("Cache-Control", "no-store");
+    }
     sendJson(response, 401, { error: "Access key did not match." });
     return undefined;
   }
@@ -745,7 +752,7 @@ async function sendAuthenticatedSession(
   const device = requestDevice(request);
   try {
     const issued = await sessionStore.create(sessionSubject(identity), { ipAddress: requestIp(request), device: device.device, userAgent: device.userAgent }, ticket,
-      deviceHint(request.headers["x-wwpdw-device"], device.device), replaceDevice);
+      deviceHint(request.headers["x-wwpdw-device"], device.device, request.headers["x-wwpdw-model"]), replaceDevice);
     await recordLoginAudit(request, identity, context);
     sendJson(response, statusCode, { ...payload, auth: authPayload(identity), csrfToken: issued.csrfToken }, { "Set-Cookie": sessionCookie(issued.cookieValue, issued.record.idleExpiresAt) });
   } catch (error) {
@@ -812,7 +819,7 @@ function loginAuditEntry(
     memberName: identity.memberName,
     ipAddress,
     ipLocation: requestLocation(request, ipAddress),
-    device: deviceHint(request.headers["x-wwpdw-device"], device.device)?.device ?? device.device,
+    device: deviceHint(request.headers["x-wwpdw-device"], device.device, request.headers["x-wwpdw-model"])?.device ?? device.device,
     userAgent: device.userAgent,
     requestId
   };
@@ -5456,7 +5463,12 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
         role: identity?.role,
         memberId: identity?.memberId
       });
-      sendJson(response, 200, { ...authPayload(identity!), csrfToken: context.session!.csrfToken });
+      // Only sessions issued before device admission need a migration check.
+      const reviewDevices = context.session!.reviewDevices &&
+        (await sessionStore.devices(sessionSubject(identity!), context.session!.id))
+          .filter(device => device.activeCount > 0).length > memberDeviceLimit;
+      sendJson(response, 200, { ...authPayload(identity!), csrfToken: context.session!.csrfToken,
+        ...(reviewDevices && { reviewDevices: true }) });
       return;
     }
 
@@ -5497,14 +5509,14 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
         if (subject.role !== "member" || !subject.passwordVersion) return true;
         return sessionOwner.role === "member" && sessionOwner.passwordVersion === subject.passwordVersion;
       });
-      sendJson(response, 200, { sessions: sessions.map(({ secretHash, csrfToken, pendingReplacement, ...session }) => ({ ...session, current: session.id === context.session!.id })) });
+      sendJson(response, 200, { sessions: sessions.map(({ secretHash, csrfToken, pendingReplacement, deviceLimitChecked, ...session }) => ({ ...session, current: session.id === context.session!.id })) });
       return;
     }
 
     if (request.method === "GET" && pathname === "/api/admin/sessions") {
       if (!requireAdmin(identity, response, context)) return;
       const sessions = await sessionStore.listActive();
-      sendJson(response, 200, { sessions: sessions.map(({ secretHash, csrfToken, pendingReplacement, ...session }) => session) });
+      sendJson(response, 200, { sessions: sessions.map(({ secretHash, csrfToken, pendingReplacement, deviceLimitChecked, ...session }) => session) });
       return;
     }
 

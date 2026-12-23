@@ -26,6 +26,7 @@ import { ConnectionWait } from "./ConnectionWait";
 type AccessMode = "login" | "register" | "forgot" | "password-reset";
 
 export function AccessGate({
+  sessionNotice,
   theme,
   skin,
   onToggleTheme,
@@ -34,6 +35,7 @@ export function AccessGate({
   passwordResetToken,
   onPasswordResetExit
 }: {
+  sessionNotice?: string;
   theme: AppTheme;
   skin: AppSkin;
   onToggleTheme: () => void;
@@ -50,7 +52,7 @@ export function AccessGate({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [limit, setLimit] = useState<DeviceLimitError>();
-  const [replacement, setReplacement] = useState("");
+  const [selected, setSelected] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const themeToggleTitle = theme === "dark" ? copy.layout.themeToLight : copy.layout.themeToDark;
   const confirming = mode === "register" || mode === "password-reset";
@@ -70,7 +72,7 @@ export function AccessGate({
 
   async function submit(event: FormEvent, choice?: string) {
     event.preventDefault();
-    if (limit && !choice) return;
+    if (limit && (!choice || selected.length !== limit.remaining)) return;
     if (loading) return;
     if (confirming && value !== confirmValue) {
       setError("两次输入不一致，请再确认。");
@@ -102,7 +104,7 @@ export function AccessGate({
           break;
       }
     } catch (accessError) {
-      setReplacement("");
+      setSelected([]);
       if (accessError instanceof DeviceLimitError) {
         setLimit(accessError);
         return;
@@ -137,26 +139,32 @@ export function AccessGate({
           <CardTitle className="text-4xl sm:text-3xl">{copy.app.name}</CardTitle>
         </CardHeader>
         <CardContent className="p-5 pt-0">
+          {!limit && mode === "login" && sessionNotice && !error && (
+            <p role="status" className="mb-3 text-sm text-amber-300">{sessionNotice}</p>
+          )}
           {limit ? (
-            <form className="grid gap-3" onSubmit={e => void submit(e, replacement)}>
+            <form className="grid gap-3" onSubmit={e => void submit(e, selected.join(","))}>
               <h2 className="text-lg font-semibold">已达到 3 台设备上限</h2>
               <p className="text-sm leading-6 text-slate-300">
-                {limit.remaining > 1 ? "还需选择 " + limit.remaining + " 台旧设备。全部选好后才会退出。" : "选择一台旧设备退出，腾出名额登录本机。"}
+                {limit.remaining > 1 ? `请选出 ${limit.remaining} 台旧设备，确认后一起退出。已选 ${selected.length} 台。` : "选择一台旧设备退出，腾出名额登录本机。"}
               </p>
               <div className="grid max-h-[45dvh] gap-2 overflow-y-auto">
                 {limit.devices.map(item => (
                   <label key={item.replaceDevice} className="flex cursor-pointer items-center gap-3 rounded-lg border border-slate-700 p-3 has-[:checked]:border-emerald-400">
-                    <input type="radio" name="device" className="accent-emerald-400" disabled={loading}
-                      checked={replacement === item.replaceDevice} onChange={() => setReplacement(item.replaceDevice)} />
+                    <input type={limit.remaining > 1 ? "checkbox" : "radio"} name="device" className="accent-emerald-400"
+                      disabled={loading || (limit.remaining > 1 && selected.length >= limit.remaining && !selected.includes(item.replaceDevice))}
+                      checked={selected.includes(item.replaceDevice)}
+                      onChange={event => setSelected(limit.remaining === 1 ? [item.replaceDevice] : event.target.checked
+                        ? [...selected, item.replaceDevice] : selected.filter(value => value !== item.replaceDevice))} />
                     <span className="grid gap-1 text-sm">{item.device} #{item.suffix}
                       <span className="text-xs text-slate-400">最近活跃 {new Date(item.lastSeenAt).toLocaleString()}</span>
                     </span>
                   </label>
                 ))}
               </div>
-              <Button type="submit" disabled={loading || !replacement}>{limit.remaining > 1 ? "继续选择" : "退出所选设备并登录"}</Button>
+              <Button type="submit" disabled={loading || selected.length !== limit.remaining}>退出所选设备并登录</Button>
               <Button type="button" variant="ghost" disabled={loading} onClick={() => {
-                setLimit(undefined); setReplacement(""); setValue("");
+                setLimit(undefined); setSelected([]); setValue("");
               }}>取消登录</Button>
             </form>
           ) : <>

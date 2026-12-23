@@ -232,6 +232,8 @@ internal class CatalogClient(val origin: String, private val installation: Strin
         private set
     var canPlay = false
         private set
+    var administrator = false
+        private set
     var name = ""
         private set
 
@@ -249,6 +251,10 @@ internal class CatalogClient(val origin: String, private val installation: Strin
             val login = path == "/api/auth/email-login"
             if (installation != null && (login || path == "/api/auth/check")) {
                 connection.setRequestProperty("x-wwpdw-device", "android:$installation")
+                val model = android.os.Build.MODEL.orEmpty().trim()
+                if (model.matches(Regex("[A-Za-z0-9][A-Za-z0-9 .,()+_-]{0,47}"))) {
+                    connection.setRequestProperty("x-wwpdw-model", model)
+                }
             }
             connection.readTimeout = if (login || path == "/api/auth/check" || path == "/api/direct-download") 90000 else 18000
             connection.useCaches = false
@@ -312,7 +318,12 @@ internal class CatalogClient(val origin: String, private val installation: Strin
                     if (headers.any { (k, v) -> k.equals("Set-Cookie", true) &&
                         v.any { it.startsWith("wwpdw_session=") } }) cookieReceived = System.currentTimeMillis()
                 }
-                401 -> throw CatalogError("登录已过期，请重新登录", true)
+                401 -> throw CatalogError(when (connection.getHeaderField("x-wwpdw-session-end")) {
+                    "device_replaced" -> "新设备登录时替换了本设备，请重新登录。"
+                    "device_logout" -> "本设备已在其他设备上被移除，请重新登录。"
+                    "admin_revoked" -> "管理员已移除本设备，请重新登录。"
+                    else -> "登录已过期，请重新登录"
+                }, true)
                 403 -> throw CatalogError("当前账号无法访问")
                 404 -> if (path.startsWith("/api/auth/devices"))
                     throw CatalogError("设备信息不可用，请重新打开登录设备")
@@ -463,6 +474,7 @@ internal class CatalogClient(val origin: String, private val installation: Strin
         private set
 
     fun login(email: String, password: String, replacement: String? = null) {
+        deviceChoices = emptyList()
         val track: (HttpURLConnection) -> Unit = {
             loginConnection = it
             if (loginCancelled) throw java.util.concurrent.CancellationException()
@@ -495,6 +507,7 @@ internal class CatalogClient(val origin: String, private val installation: Strin
             viewer.optJSONObject("member")?.optJSONArray("contentScopes").containsScope("extras")
         val types = viewer.optJSONObject("member")?.optJSONArray("vipTypes")
         val admin = viewer.getString("role") == "admin"
+        administrator = admin
         principal = when {
             admin -> "$origin/admin"
             member != null -> "$origin/member/$member"
@@ -527,7 +540,9 @@ internal class CatalogClient(val origin: String, private val installation: Strin
         return allowed
     }
 
-    data class LoginDevice(val id: String, val title: String, val summary: String, val history: String, val removable: Boolean)
+    data class LoginDevice(val id: String, val title: String, val summary: String, val history: String, val active: Boolean, val current: Boolean) {
+        val removable get() = active && !current
+    }
 
     fun devices(): List<LoginDevice> {
         val rows = json("auth/devices").getJSONArray("devices")
@@ -556,7 +571,8 @@ internal class CatalogClient(val origin: String, private val installation: Strin
                 }
                 time(entry.getString("createdAt")) + " · " + method + " · " + status
             }
-            LoginDevice(id, title, state + " · 最近活跃 " + time(row.getString("lastSeenAt")), history, active && !current)
+            val latest = if (logins.length() > 0) "\n最近登录 " + time(logins.getJSONObject(0).getString("createdAt")) else ""
+            LoginDevice(id, title, state + latest + "\n最近活跃 " + time(row.getString("lastSeenAt")), history, active, current)
         }
     }
 

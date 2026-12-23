@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, readFile, writeFile, rename } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -187,6 +187,7 @@ try {
   await expect(profile(fourth)).toBeVisible();
   await second.reload();
   await expect(email(second)).toBeVisible();
+  await expect(second.getByText(/新设备登录时替换了本设备/)).toBeVisible();
   const active = await devices(fourth);
   assert.equal(active.length, 3);
   assert.ok(
@@ -194,6 +195,9 @@ try {
   );
   await profile(fourth).click();
   const dialog = fourth.getByRole("dialog");
+  await expect(dialog.getByText("已登录 3 台设备 · 最多 3 台")).toBeVisible();
+  await expect(dialog.getByText(/^最近登录 /)).toHaveCount(3);
+  await expect(dialog.getByText(/^最近活跃 /)).toHaveCount(3);
   const remove = dialog
     .getByText("#" + ids[2].slice(0, 6))
     .locator("../../..")
@@ -206,6 +210,7 @@ try {
   await expect(dialog.getByText(/已登录 2 台设备/)).toBeVisible();
   await third.reload();
   await expect(email(third)).toBeVisible();
+  await expect(third.getByText(/本设备已在其他设备上被移除/)).toBeVisible();
   await login(second);
   await expect(profile(second)).toBeVisible();
   assert.equal((await devices(second)).find((d) => d.current).id, ids[1]);
@@ -232,7 +237,7 @@ try {
     await expect(email(second)).toBeVisible();
     const shared = await devices(fourth);
     assert.equal(shared.length, 3);
-    assert.ok(shared.some((d) => d.device === "macOS App"));
+    assert.ok(shared.some((d) => d.device.startsWith("macOS App · ")));
   }
   let admin;
   for (let i = 0; i < 4; i++) {
@@ -257,11 +262,12 @@ try {
   ).toBeVisible();
   await first.reload();
   await expect(email(first)).toBeVisible();
+  await expect(first.getByText(/管理员已移除本设备/)).toBeVisible();
   assert.equal((await devices(fourth)).length, 2);
   if (native) {
     await fourth.reload();
     await profile(fourth).click();
-    await expect(dialog.getByText(/macOS App/)).toBeVisible();
+    await expect(dialog.getByText(/macOS App · [A-Za-z0-9]/)).toBeVisible();
     fourth.once("dialog", (d) => d.accept());
     await dialog.getByRole("button", { name: "移除" }).click();
     await expect(dialog.getByText(/已登录 1 台设备/)).toBeVisible();
@@ -271,6 +277,60 @@ try {
       "PASS macOS replaces a browser and is removed from another browser",
     );
   }
+  // Seed only this fixture's disposable local store with pre-admission sessions.
+  const old = await newProfile(0);
+  const address = "legacy@example.test";
+  await login(old, true, address);
+  await expect(profile(old)).toBeVisible();
+  const [original] = await devices(old);
+  const file = join(dir, "session-state.json");
+  const state = JSON.parse(await readFile(file, "utf8"));
+  const saved = Object.values(state.sessions).find(
+    (row) => row.deviceId === original.id,
+  );
+  assert.ok(saved);
+  delete saved.deviceLimitChecked;
+  delete saved.deviceId;
+  for (let n = 1; n <= 4; n++) {
+    const id = randomUUID();
+    state.sessions[id] = { ...saved, id, device: "Legacy " + n };
+  }
+  await writeFile(file + ".seed", JSON.stringify(state));
+  await rename(file + ".seed", file);
+  await old.reload();
+  const review = old.getByRole("dialog");
+  await expect(review.getByText(/请移除 2 台/)).toBeVisible();
+  old.once("dialog", (d) => d.accept());
+  await review
+    .getByText(/Legacy 1/)
+    .locator("../..")
+    .getByRole("button", { name: "移除" })
+    .click();
+  await expect(review.getByText(/请移除 1 台/)).toBeVisible();
+  const incoming = await newProfile(3);
+  await login(incoming, false, address);
+  const replace = incoming.getByRole("button", { name: "退出所选设备并登录" });
+  await incoming.getByText(/Legacy 2/).click();
+  await expect(replace).toBeDisabled();
+  await incoming.getByText(/Legacy 3/).click();
+  await expect(replace).toBeEnabled();
+  await incoming.getByText("取消登录").click();
+  assert.equal((await devices(old)).length, 4);
+  await login(incoming, false, address);
+  await incoming.getByText(/Legacy 2/).click();
+  await incoming.getByText(/Legacy 3/).click();
+  await replace.click();
+  await expect(profile(incoming)).toBeVisible();
+  const retained = await devices(old);
+  assert.equal(retained.length, 3);
+  assert.ok(retained.some((d) => d.current && d.id === original.id));
+  assert.ok(retained.some((d) => d.device === "Legacy 4"));
+  await old.reload();
+  await expect(profile(old)).toBeVisible();
+  await expect(review).toHaveCount(0);
+  console.log(
+    "PASS upgrade of five existing sessions, cancellation and selective replacement",
+  );
   assert.deepEqual(errors, []);
   console.log(
     "PASS four concurrent administrator profiles and scoped member removal",

@@ -57,6 +57,7 @@ import {
   releasePlaybackAdmission,
   requestPlaybackAdmission,
   transientFailure,
+  ApiError,
   isUnauthorizedError,
   listCachedAssets,
   listCacheJobs,
@@ -262,6 +263,7 @@ function CinemaApp() {
   const locationRoute = useLocationRoute();
   const [initialRoute] = useState<CinemaRoute>(() => routeFromLocation());
   const [hasStoredAccessKey] = useState(false);
+  const [sessionNotice, setSessionNotice] = useState("");
   const [unlocked, setUnlocked] = useState(false);
   const [authRestoring, setAuthRestoring] = useState(true);
   const [connectionFailed, setConnectionFailed] = useState(false);
@@ -1164,6 +1166,14 @@ function CinemaApp() {
 
   function handleRequestError(errorValue: unknown, fallback: string) {
     if (isUnauthorizedError(errorValue)) {
+      if (errorValue instanceof ApiError && errorValue.sessionEnd) {
+        const notice = new Map([
+          ["device_replaced", "新设备登录时替换了本设备，请重新登录。"],
+          ["device_logout", "本设备已在其他设备上被移除，请重新登录。"],
+          ["admin_revoked", "管理员已移除本设备，请重新登录。"]
+        ]).get(errorValue.sessionEnd);
+        if (notice) setSessionNotice(notice);
+      }
       resetDiscoveryLoads();
       clearSessionState();
       void clearBrowseCache();
@@ -2164,7 +2174,9 @@ function CinemaApp() {
   }
 
   function completeAuth(auth: AuthCheckResponse) {
+    setSessionNotice("");
     applyAuth(auth);
+    if (auth.reviewDevices && auth.role === "member") setProfileOpen(true);
     setUnlocked(true);
     setAuthHandoffVersion((currentVersion) => currentVersion + 1);
   }
@@ -3844,6 +3856,7 @@ function CinemaApp() {
       <>
         {serviceWakeDialog}
         <AccessGate
+          sessionNotice={sessionNotice}
           passwordResetToken={passwordResetToken}
           onPasswordResetExit={(reset) => {
             const url = new URL(window.location.href);

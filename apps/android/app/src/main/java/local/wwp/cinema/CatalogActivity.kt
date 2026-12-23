@@ -145,19 +145,21 @@ class CatalogActivity : Activity() {
             body.addView(button("重试恢复登录", true) { restoreSession() })
             body.addView(button("清除本机登录并换账号") { forgetSession(); login() })
         }
+        var expiredReason = "登录已过期，请重新登录"
         request({
             try {
                 savedSession.restore(client)
                 runCatching { savedSession.seal(client) }
             } catch (error: CatalogError) {
                 if (!error.expired) throw error
+                expiredReason = error.reason
                 null
             }
         }, onError = { retry(if (client.loginCancelled) "已取消恢复登录" else "暂时无法确认登录状态，请稍后重试") }) { result ->
             restoring = false
             when {
                 client.loginCancelled -> retry("已取消恢复登录")
-                result == null -> { forgetSession(); login("登录已过期，请重新登录") }
+                result == null -> { forgetSession(); login(expiredReason) }
                 else -> {
                     result.getOrNull()?.let { savedSession.save(client.origin, it) }
                     retained = true
@@ -252,7 +254,7 @@ class CatalogActivity : Activity() {
                 result.fold(done) { error ->
                     val reason = (error as? CatalogError)?.reason ?: "连接失败，请检查网络或站点"
                     if (error is CatalogError && error.expired && session != null) {
-                        forgetSession(); clear(); login("登录已过期，请重新登录")
+                        forgetSession(); clear(); login(reason)
                     } else if (onError != null) onError(reason)
                     else Toast.makeText(this, if (error is CatalogError && error.expired) "登录失败，请核对凭据" else reason, Toast.LENGTH_LONG).show()
                 }
@@ -538,8 +540,14 @@ class CatalogActivity : Activity() {
         if (session !== client) return
         request({ client.devices() }) { devices ->
             if (session !== client) return@request
-            dialogBuilder().setTitle("登录设备 · 会员最多 3 台").setItems(devices.map { it.title + " · " +
-                it.summary.substringBefore(" · ") }.toTypedArray()) { _, index ->
+            val used = devices.count { it.active }
+            val quota = when {
+                client.administrator -> "管理员不限数量"
+                used > 3 -> "请移除 ${used - 3} 台"
+                else -> "最多 3 台"
+            }
+            dialogBuilder().setTitle("已登录 $used 台 · $quota").setItems(devices.map { it.title + " · " +
+                it.summary.substringBefore("\n") }.toTypedArray()) { _, index ->
                 val device = devices[index]
                 val detail = dialogBuilder().setTitle(device.title)
                     .setMessage(device.summary + "\n\n登录记录\n" + device.history)

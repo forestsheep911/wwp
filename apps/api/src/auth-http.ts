@@ -29,9 +29,9 @@ export function applyCors(request: http.IncomingMessage, response: http.ServerRe
   if (!origin || !allowedOrigins().has(origin)) return false;
   response.setHeader("Access-Control-Allow-Origin", origin);
   response.setHeader("Access-Control-Allow-Credentials", "true");
-  response.setHeader("Access-Control-Allow-Headers", `content-type,x-request-id,x-wwpdw-device,${csrfHeaderName}`);
+  response.setHeader("Access-Control-Allow-Headers", `content-type,x-request-id,x-wwpdw-device,x-wwpdw-model,${csrfHeaderName}`);
   response.setHeader("Access-Control-Allow-Methods", "GET,POST,DELETE,OPTIONS");
-  response.setHeader("Access-Control-Expose-Headers", "x-request-id");
+  response.setHeader("Access-Control-Expose-Headers", "x-request-id,x-wwpdw-session-end");
   response.setHeader("Vary", "Origin");
   return true;
 }

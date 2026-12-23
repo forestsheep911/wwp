@@ -85,7 +85,7 @@ internal sealed partial class CatalogClient
                 var uri = await bridge.Start(cancel);
                 cancel.ThrowIfCancellationRequested();
                 var failure = await play(uri);
-                if (bridge.RenewalFailure is SessionExpired) throw new SessionExpired();
+                if (bridge.RenewalFailure is SessionExpired expired) throw expired;
                 if (failure == null) return;
                 throw bridge.RenewalFailure as PlaybackError ?? bridge.MediaFailure ?? failure;
             }

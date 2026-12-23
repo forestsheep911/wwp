@@ -20,6 +20,8 @@ if (args.Contains("--devices"))
     try { await client.RevokeDevice(devices[0]); Check(false); } catch (System.Text.Json.JsonException) { }
     await client.RevokeDevice(devices[1]);
     Check(handler.Deletes == 1);
+    try { await client.Devices(); Check(false); }
+    catch (SessionExpired error) { Check(error.Notice?.Contains("替换") == true); }
     Console.WriteLine("PASS Windows device registration, history and authenticated remote logout");
     return;
 }
@@ -2038,6 +2040,11 @@ sealed class DeviceHandler : HttpMessageHandler
     private string? installation;
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
     {
+        if (Deletes > 0) {
+            var ended = new HttpResponseMessage(System.Net.HttpStatusCode.Unauthorized);
+            ended.Headers.Add("x-wwpdw-session-end", "device_replaced");
+            return Task.FromResult(ended);
+        }
         var path = request.RequestUri!.AbsolutePath;
         if (path is "/api/auth/email-login" or "/api/auth/check")
         {

@@ -77,7 +77,7 @@ public partial class CatalogWindow : Window
         try { await action(); }
         catch (PlaybackError e) { Notice.Text = e.Message; }
         catch (OperationCanceledException) when (pending?.IsCancellationRequested == true) { Notice.Text = "已取消播放。"; }
-        catch (SessionExpired error) { Reset(Browse.IsVisible ? "登录已过期，请重新登录。" : CatalogClient.LoginFailure(error), Access.IsVisible); }
+        catch (SessionExpired error) { Reset(error.Notice ?? (Browse.IsVisible ? "登录已过期，请重新登录。" : CatalogClient.LoginFailure(error)), Access.IsVisible); }
         catch (Exception error) when (Access.IsVisible)
         {
             Reset(CatalogClient.LoginFailure(error), true);
@@ -271,11 +271,16 @@ public partial class CatalogWindow : Window
             var refresh = new Button { Content = "刷新", HorizontalAlignment = HorizontalAlignment.Right };
             refresh.Click += (_, _) => dialog.DialogResult = true;
             list.Children.Add(refresh);
+            var used = devices.Count(item => item.ActiveCount > 0);
+            var quota = source.Administrator ? "管理员不限数量" : used > 3 ? $"请移除 {used - 3} 台旧设备" : "最多 3 台";
+            list.Children.Add(new TextBlock { Text = $"已登录 {used} 台 · {quota}" });
             foreach (var item in devices)
             {
                 var state = item.Current ? "当前设备" : item.Removable ? "已登录" : "已退出或失效";
                 list.Children.Add(new TextBlock { Text = item.Title + "   ·   " + state,
                     FontWeight = FontWeights.Bold, Margin = new Thickness(0, 14, 0, 4) });
+                if (item.Logins.FirstOrDefault() is { } recent)
+                    list.Children.Add(new TextBlock { Text = $"最近登录 {recent.CreatedAt.LocalDateTime:g}" });
                 list.Children.Add(new TextBlock { Text = $"最近活跃 {item.LastSeenAt.LocalDateTime:g}" });
                 var history = new StackPanel();
                 foreach (var login in item.Logins)
@@ -434,7 +439,7 @@ public partial class CatalogWindow : Window
             if (!closed && client == source && image.Tag == request && image.DataContext == row)
                 image.Source = cover;
         }
-        catch (SessionExpired) { if (!closed && client == source && !busy) Reset("登录已过期，请重新登录。"); }
+        catch (SessionExpired error) { if (!closed && client == source && !busy) Reset(error.Notice ?? "登录已过期，请重新登录。"); }
         catch (Exception) { /* A missing or unreadable thumbnail leaves the placeholder visible. */ }
         finally { if (image.Tag == request) image.Tag = null; }
     }

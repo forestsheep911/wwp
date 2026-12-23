@@ -19,12 +19,12 @@ struct MacDeviceChecks {
     let list: LoginDevices.Response = try await account.service.request("auth/devices")
     if env["WWP_REPLACE_SUFFIX"] != nil {
       guard list.devices.filter({ $0.activeCount > 0 }).count == 3,
-            list.devices.contains(where: { $0.current && $0.device == "macOS App" }),
+            list.devices.contains(where: { $0.current && $0.device.hasPrefix("macOS App · ") }),
             list.devices.contains(where: { $0.id.hasPrefix(suffix) && $0.activeCount == 0 }) else { exit(1) }
       FileHandle.standardOutput.write(Data("ready".utf8))
       guard readLine() == "check" else { exit(1) }
       do { _ = try await account.service.check(); exit(1) }
-      catch ServiceError.expired { return }
+      catch ServiceError.expired { guard account.service.sessionEndMessage?.contains("移除") == true else { exit(1) }; return }
     }
     guard let other = list.devices.first(where: { !$0.current && $0.activeCount > 0 }) else { exit(1) }
     let result: LoginDevices.Revocation = try await account.service.request(

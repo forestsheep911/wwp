@@ -5,12 +5,15 @@ const names = { web: "网页", ios: "iOS", macos: "macOS", tvos: "tvOS", android
 export type DeviceHint = { installation: string; device: string };
 
 // Client-supplied grouping hint only. Never use this to authenticate a session.
-export function deviceHint(header: string | string[] | undefined, browser: string): DeviceHint | undefined {
+export function deviceHint(header: string | string[] | undefined, browser: string, model?: string | string[]): DeviceHint | undefined {
   if (typeof header !== "string") return;
   const match = /^(web|ios|macos|tvos|android|windows):[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.exec(header);
   if (!match) return;
   const platform = match[1].toLowerCase() as keyof typeof names;
-  return { installation: header.toLowerCase(), device: platform === "web" ? "网页 · " + browser : names[platform] + " App" };
+  const detail = typeof model === "string" && /^[A-Za-z0-9][A-Za-z0-9 .,()+_-]{0,47}$/.test(model)
+    ? model.trim() : "";
+  const label = platform === "web" ? "网页 · " + browser : names[platform] + " App";
+  return { installation: header.toLowerCase(), device: detail ? label + " · " + detail : label };
 }
 
 export function deviceKey(subject: SessionSubject, installation: string) {

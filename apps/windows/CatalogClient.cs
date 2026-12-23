@@ -364,7 +364,20 @@ internal sealed record CatalogPage(CatalogFilm[] Results, bool? HasMore, int? Ne
 
     public int? Next(int offset) => HasMore == true && NextOffset > (Reset == true ? 0 : offset) ? NextOffset : null;
 }
-internal sealed class SessionExpired : Exception { }
+internal sealed class SessionExpired : Exception
+{
+    public string? Notice { get; }
+    public SessionExpired(HttpResponseMessage? response = null)
+    {
+        if (response != null && response.Headers.TryGetValues("x-wwpdw-session-end", out var values))
+            Notice = values.FirstOrDefault() switch {
+                "device_replaced" => "新设备登录时替换了本设备，请重新登录。",
+                "device_logout" => "本设备已在其他设备上被移除，请重新登录。",
+                "admin_revoked" => "管理员已移除本设备，请重新登录。",
+                _ => null
+            };
+    }
+}
 
 internal sealed partial class CatalogClient : IDisposable
 {
@@ -393,6 +406,17 @@ internal sealed partial class CatalogClient : IDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* Process-local fallback. */ }
         return "windows:" + id;
     });
+    private static readonly Lazy<string?> Model = new(() =>
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        try {
+            var model = (Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\HARDWARE\DESCRIPTION\System\BIOS",
+                "SystemProductName", null) as string)?.Trim();
+            return model != null && System.Text.RegularExpressions.Regex.IsMatch(model, @"^[A-Za-z0-9][A-Za-z0-9 .,()+_-]{0,47}\z") ? model : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return null; }
+    });
+    public bool Administrator { get; private set; }
     private readonly HttpClient http;
     private string? csrf;
     public bool CanBrowseExtras { get; private set; }
@@ -474,7 +498,10 @@ internal sealed partial class CatalogClient : IDisposable
     {
         using var req = new HttpRequestMessage(delete ? HttpMethod.Delete : body == null ? HttpMethod.Get : HttpMethod.Post, "/api/" + path);
         if (path is "auth/email-login" or "auth/check")
+        {
             req.Headers.Add("x-wwpdw-device", DeviceHeader.Value);
+            if (Model.Value is string model) req.Headers.Add("x-wwpdw-model", model);
+        }
         if (body != null || delete)
         {
             if (body != null)
@@ -496,7 +523,7 @@ internal sealed partial class CatalogClient : IDisposable
             var limit = await response.Content.ReadFromJsonAsync<DeviceLimit>(deadline.Token);
             if (limit is { Code: "DEVICE_LIMIT", Devices.Length: > 0 }) throw new LimitReached(limit);
         }
-        if (response.StatusCode == HttpStatusCode.Unauthorized) { ClearSession(); throw new SessionExpired(); }
+        if (response.StatusCode == HttpStatusCode.Unauthorized) { ClearSession(); throw new SessionExpired(response); }
         if (path == "direct-download") HoldPlayback(response);
         var transient = response.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.BadGateway
             or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout;
@@ -653,6 +680,7 @@ internal sealed partial class CatalogClient : IDisposable
         ClearPosters();
         restrictions.Clear();
         csrf = viewer.CsrfToken;
+        Administrator = viewer.Role == "admin";
         memberId = viewer.Member?.Id;
 #if CATALOG_CHECKS
         CanReadUsage = viewer.Role == "member" && !string.IsNullOrWhiteSpace(memberId);
@@ -719,7 +747,7 @@ internal sealed partial class CatalogClient : IDisposable
             deadline.CancelAfter(TimeSpan.FromSeconds(18));
             using var response = await http.GetAsync(path, deadline.Token);
             if (generation != current) return null;
-            if (response.StatusCode == HttpStatusCode.Unauthorized) { ClearSession(); throw new SessionExpired(); }
+            if (response.StatusCode == HttpStatusCode.Unauthorized) { ClearSession(); throw new SessionExpired(response); }
             if (!response.IsSuccessStatusCode || response.Content.Headers.ContentType?.MediaType?.StartsWith("image/") != true) return null;
             var data = await response.Content.ReadAsByteArrayAsync(token);
             if (generation != current) return null;

@@ -82,6 +82,7 @@ test("login forwards only selected request data and rewrites Set-Cookie", async 
       cookie: "wwpdw_session=old",
       "user-agent": "Test Browser",
       "x-wwpdw-device": "web:example",
+      "x-wwpdw-model": "Pixel 9",
       "content-type": "application/json",
       "x-request-id": "req-test",
       authorization: "must-not-forward"
@@ -93,6 +94,7 @@ test("login forwards only selected request data and rewrites Set-Cookie", async 
   assert.equal(upstream.init.headers.cookie, "wwpdw_session=old");
   assert.equal(upstream.init.headers["user-agent"], "Test Browser");
   assert.equal(upstream.init.headers["x-wwpdw-device"], "web:example");
+  assert.equal(upstream.init.headers["x-wwpdw-model"], "Pixel 9");
   assert.equal(upstream.init.headers.authorization, undefined);
   assert.match(ctx.res.headers["Set-Cookie"], /SameSite=Lax/);
   assert.equal(ctx.res.status, 200);

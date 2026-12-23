@@ -1616,7 +1616,7 @@ final class Account: ObservableObject {
     #if os(iOS)
     let address = signedInEmail
     #endif
-    reset(ServiceError.expired.localizedDescription)
+    reset(service.sessionEndMessage ?? ServiceError.expired.localizedDescription)
     #if os(iOS)
     expiredEmail = address
     #endif
@@ -5485,12 +5485,22 @@ struct LoginDevices: View {
       }.padding(.horizontal)
       if loading { ProgressView() }
       if let errorText { Text(errorText).foregroundStyle(.orange) }
+      if !devices.isEmpty {
+        let used = devices.filter { $0.activeCount > 0 }.count
+        let admin = account.viewer?.role == "admin"
+        Text(admin ? "已登录 \(used) 台 · 管理员不限数量" : "已登录 \(used) 台 · 最多 3 台")
+          .font(.subheadline)
+        if !admin && used > 3 { Text("请移除 \(used - 3) 台旧设备，保留常用设备。").foregroundStyle(.orange) }
+      }
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
           ForEach(devices) { device in
             VStack(alignment: .leading, spacing: 8) {
               Text(device.title).font(.headline)
               Text(device.current ? "当前设备" : device.activeCount > 0 ? "已登录" : "已退出或失效")
+              if let login = device.logins.first {
+                Text("最近登录 " + deviceTime(login.createdAt)).font(.subheadline).foregroundStyle(.secondary)
+              }
               Text("最近活跃 " + deviceTime(device.lastSeenAt)).font(.subheadline).foregroundStyle(.secondary)
               if device.legacy { Text("旧版单次登录").font(.caption) }
               Button(expanded == device.id ? "收起记录" : "登录记录") {

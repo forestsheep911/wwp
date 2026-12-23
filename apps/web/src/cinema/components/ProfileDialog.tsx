@@ -165,6 +165,7 @@ export function ProfileDialog({
             <Button type="button" variant="ghost" size="sm" disabled={sessionsLoading || !!pending} onClick={onRefresh}>刷新</Button>
           </div>
           <p className="text-xs leading-5 text-slate-400">每个浏览器配置和 App 安装分别记录。退出后会结束该账号在此设备上的全部登录并释放名额。</p>
+          {!admin && active.length > 3 && <p role="status" className="text-sm text-amber-300">此账号已有 {active.length} 台设备登录。请移除 {active.length - 3} 台，保留常用设备。下次登录时需完成选择。</p>}
           {admin && <Input aria-label="筛选登录设备" placeholder="搜索账号、设备或编号" value={filter} onChange={e => setFilter(e.target.value)} />}
           <div className="flex gap-2">
             {["已登录", "最近退出或过期"].map((label, i) => (

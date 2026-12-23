@@ -1046,6 +1046,20 @@ enum LibrarySite: String, CaseIterable {
 }
 
 final class Service {
+  @MainActor private(set) var sessionEndMessage: String?
+  private static let model: String? = {
+    #if os(macOS)
+    let field = "hw.model"
+    #else
+    let field = "hw.machine"
+    #endif
+    var length = 0
+    guard sysctlbyname(field, nil, &length, nil, 0) == 0, length > 1, length <= 49 else { return nil }
+    var bytes = [CChar](repeating: 0, count: length)
+    guard sysctlbyname(field, &bytes, &length, nil, 0) == 0 else { return nil }
+    return String(cString: bytes)
+  }()
+
   private static let deviceHeader: String = {
     #if os(iOS)
     let platform = "ios"
@@ -1186,7 +1200,10 @@ final class Service {
     #else
     let loginRequest = path == "auth/login" || path == "auth/email-login" || path == "auth/check"
     #endif
-    if loginRequest { req.setValue(Self.deviceHeader, forHTTPHeaderField: "x-wwpdw-device") }
+    if loginRequest {
+      req.setValue(Self.deviceHeader, forHTTPHeaderField: "x-wwpdw-device")
+      req.setValue(Self.model, forHTTPHeaderField: "x-wwpdw-model")
+    }
     if loginRequest || path == "direct-download" {
       req.timeoutInterval = 90
     }
@@ -1267,7 +1284,17 @@ final class Service {
     case 401 where path == "auth/email-login": throw LoginIssue.credentials
     case 429 where loginRequest:
       throw LoginIssue.throttled
-    case 401: throw ServiceError.expired
+    case 401:
+      let reason = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "x-wwpdw-session-end")
+      await MainActor.run {
+        switch reason {
+        case "device_replaced": self.sessionEndMessage = "新设备登录时替换了本设备，请重新登录。"
+        case "device_logout": self.sessionEndMessage = "本设备已在其他设备上被移除，请重新登录。"
+        case "admin_revoked": self.sessionEndMessage = "管理员已移除本设备，请重新登录。"
+        default: break
+        }
+      }
+      throw ServiceError.expired
     case 403 where path.hasPrefix("library-assets/"): throw ServiceError.detailDenied
     case 403 where path == "direct-download": throw PlaybackIssue.forbidden
     case 429 where path == "direct-download": throw PlaybackIssue.throttled

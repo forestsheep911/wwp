@@ -2,8 +2,8 @@ const { createHash } = require("node:crypto");
 const { readFileSync } = require("node:fs");
 const proxyBuildId = createHash("sha256").update(readFileSync(__filename)).digest("hex").slice(0, 16);
 const allowedMethods = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
-const requestHeaders = ["content-type", "cookie", "if-modified-since", "if-none-match", "range", "user-agent", "x-wwpdw-device", "x-request-id", "x-wwpdw-csrf-token"];
-const responseHeaders = ["accept-ranges", "allow", "cache-control", "content-range", "content-type", "etag", "last-modified", "location", "retry-after", "x-request-id"];
+const requestHeaders = ["content-type", "cookie", "if-modified-since", "if-none-match", "range", "user-agent", "x-wwpdw-device", "x-wwpdw-model", "x-request-id", "x-wwpdw-csrf-token"];
+const responseHeaders = ["accept-ranges", "allow", "cache-control", "content-range", "content-type", "etag", "last-modified", "location", "retry-after", "x-request-id", "x-wwpdw-session-end"];
 const healthProxyTimeoutMs = 25_000;
 const maxAbortSignalTimeoutMs = 2_147_483_647;
 

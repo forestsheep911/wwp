@@ -26,6 +26,7 @@ export interface SessionRecord {
   pendingReplacement?: string;
   device?: string;
   deviceId?: string;
+  deviceLimitChecked?: boolean;
   ipAddress?: string;
   userAgent?: string;
 }
@@ -45,6 +46,7 @@ export interface AuthenticatedSession {
   idleExpiresAt: string;
   absoluteExpiresAt: string;
   renewed: boolean;
+  reviewDevices?: boolean;
 }
 
 interface SubjectGeneration {
@@ -250,6 +252,7 @@ export class SessionStore {
     const now = this.now();
     const secret = rawSecret();
     const record: SessionRecord = {
+      deviceLimitChecked: true,
       id: randomUUID(), secretHash: sha256(secret), csrfToken: rawSecret(), subject, subjectGeneration: expected.generation,
       createdAt: now.toISOString(), lastSeenAt: now.toISOString(),
       idleExpiresAt: new Date(now.getTime() + this.idleTtlMs).toISOString(),
@@ -280,28 +283,32 @@ export class SessionStore {
     return { id: record.id, secret, cookieValue: `${record.id}.${secret}`, csrfToken: record.csrfToken, record };
   }
 
-  async authenticate(cookieValue: string | undefined, hint?: DeviceHint): Promise<AuthenticatedSession | undefined> {
+  async authenticate(cookieValue: string | undefined, hint?: DeviceHint, onRevoked?: (reason: string) => void): Promise<AuthenticatedSession | undefined> {
     const [id, secret, ...extra] = (cookieValue ?? "").split(".");
     if (!id || !secret || extra.length || !validSessionId(id) || !/^[A-Za-z0-9_-]{43}$/.test(secret)) return undefined;
     return this.mutate<AuthenticatedSession | undefined>(id, async (record) => {
       const now = this.now();
-      if (!record || record.revokedAt || new Date(record.idleExpiresAt) <= now || new Date(record.absoluteExpiresAt) <= now || !safeEqual(record.secretHash, sha256(secret))) return { value: undefined };
-      if (record.pendingReplacement) {
-        await this.resolveReplacements([record]);
-        if (record.revokedAt) return { value: undefined };
+      if (!record || new Date(record.idleExpiresAt) <= now || new Date(record.absoluteExpiresAt) <= now || !safeEqual(record.secretHash, sha256(secret))) return { value: undefined };
+      if (record.pendingReplacement) await this.resolveReplacements([record]);
+      if (record.revokedAt) {
+        if (record.revokedReason) onRevoked?.(record.revokedReason);
+        return { value: undefined };
       }
       if (!generationMatches(record, await this.readSubject(record.subject))) return { value: undefined };
       const remaining = new Date(record.idleExpiresAt).getTime() - now.getTime();
       const absolute = new Date(record.absoluteExpiresAt).getTime();
       const nextIdle = Math.min(absolute, now.getTime() + this.idleTtlMs);
       const renewed = remaining <= this.renewalThresholdMs;
-      const binding = !record.deviceId && hint ? { deviceId: deviceKey(record.subject, hint.installation), device: hint.device } : undefined;
+      const key = hint && deviceKey(record.subject, hint.installation);
+      const binding = hint && (!record.deviceId || (key === record.deviceId && hint.device !== record.device))
+        ? { deviceId: key, device: hint.device } : undefined;
       const updated = { ...record, ...binding, lastSeenAt: now.toISOString(), idleExpiresAt: renewed ? new Date(nextIdle).toISOString() : record.idleExpiresAt };
       return {
         // Every request still reads revocation and expiry. Persisting last-seen
         // at most once a minute avoids a burst of reads contending on one ETag.
         record: binding || renewed || now.getTime() - new Date(record.lastSeenAt).getTime() >= sessionTouchIntervalMs ? updated : undefined,
-        value: { id: updated.id, subject: updated.subject, csrfToken: updated.csrfToken, idleExpiresAt: updated.idleExpiresAt, absoluteExpiresAt: updated.absoluteExpiresAt, renewed }
+        value: { id: updated.id, subject: updated.subject, csrfToken: updated.csrfToken, idleExpiresAt: updated.idleExpiresAt, absoluteExpiresAt: updated.absoluteExpiresAt, renewed,
+          reviewDevices: !record.deviceLimitChecked && record.subject.role === "member" }
       };
     });
   }
@@ -312,13 +319,13 @@ export class SessionStore {
   }
 
   async listForSubject(subject: SessionSubject) {
-    const [records, current] = await Promise.all([this.list(), this.readSubject(subject)]);
+    const [records, current] = await Promise.all([this.list(subject), this.readSubject(subject)]);
     return records.filter((record) => subjectKey(record.subject) === subjectKey(subject) && this.unexpired(record) && generationMatches(record, current))
       .sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt));
   }
   async devices(owner: SessionSubject | undefined, current: string,
     isValid?: (subject: SessionSubject) => Promise<boolean>) {
-    const records = (await this.list()).filter(r => !owner || subjectKey(r.subject) === subjectKey(owner));
+    const records = await this.list(owner);
     const live = await this.activeRecords(records);
     const active = new Set<string>();
     const valid = new Map<string, boolean>();
@@ -527,12 +534,16 @@ export class SessionStore {
     }
   }
 
-  private async list() {
-    if (!this.table) return Object.values((await this.readLocal()).sessions);
+  private async list(owner?: SessionSubject) {
+    const matches = (r: SessionRecord) => !owner || subjectKey(r.subject) === subjectKey(owner);
+    if (!this.table) return Object.values((await this.readLocal()).sessions).filter(matches);
     const records: SessionRecord[] = [];
-    const filter = `PartitionKey eq '${sessionPartitionKey}'`;
+    const filter = `PartitionKey eq '${sessionPartitionKey}'` +
+      (owner ? ` and subjectKey eq '${subjectKey(owner).replaceAll("'", "''")}'` : "");
     for await (const entity of this.table.listEntities<Record<string, unknown>>({ queryOptions: { filter } })) {
-      if (entity.rowKey && validSessionId(entity.rowKey)) records.push(JSON.parse(String(entity.payload)) as SessionRecord);
+      if (!entity.rowKey || !validSessionId(entity.rowKey)) continue;
+      const record = JSON.parse(String(entity.payload)) as SessionRecord;
+      if (matches(record)) records.push(record);
     }
     return this.resolveReplacements(records);
   }
