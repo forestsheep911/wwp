@@ -150,7 +150,7 @@ final class OnlineTests: XCTestCase {
     XCTAssertTrue(app.buttons["cancelLogin"].isEnabled)
     XCTAssertTrue(app.buttons["work-test/item"].waitForExistence(timeout: 32))
     declineFixturePasswordSave(app)
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(login.waitForExistence(timeout: 6))
     XCTAssertFalse(login.isEnabled)
   }
@@ -288,7 +288,7 @@ final class OnlineTests: XCTestCase {
     XCTAssertTrue(app.buttons["work-test/item"].waitForExistence(timeout: 30))
     // On iPad the system alert can arrive after the catalog is already interactive.
     declineFixturePasswordSave(app, alertWait: UIDevice.current.userInterfaceIdiom == .pad ? 4 : 0)
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 5))
     XCTAssertFalse(app.buttons["login"].isEnabled)
     XCTAssertFalse((app.textFields["email"].value as? String ?? "").contains("viewer@"))
@@ -361,12 +361,12 @@ final class OnlineTests: XCTestCase {
     app.navigationBars.buttons.firstMatch.tap()
     XCTAssertTrue(app.buttons["resume-demo/next"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["enableProgress"].exists)
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     signIn("empty")
     XCTAssertTrue(app.staticTexts["当前片库暂无可续播的影片"].waitForExistence(timeout: 5))
     app.buttons["closeSiteHistory"].tap()
     XCTAssertFalse(app.buttons["resume-demo/next"].exists)
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.secureTextFields["secret"].waitForExistence(timeout: 5))
   }
 
@@ -448,7 +448,7 @@ final class OnlineTests: XCTestCase {
     missing.tap()
     XCTAssertTrue(app.staticTexts["当前账号仅可浏览"].waitForExistence(timeout: 5))
     app.navigationBars.buttons.firstMatch.tap()
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.secureTextFields["secret"].waitForExistence(timeout: 5))
   }
 
@@ -462,31 +462,48 @@ final class OnlineTests: XCTestCase {
     app.textFields["email"].tap()
     app.textFields["email"].typeText("viewer@example.test")
     login(app, passwordPromptWait: 4)
+    app.buttons["tab-profile"].tap()
     let enable = app.buttons["enableProgress"]
     let refresh = app.buttons["refreshProgress"]
     let disable = app.buttons["关闭进度同步"]
     let card = app.buttons["resume-demo/episode"]
+    func reveal(_ action: XCUIElement) {
+      XCTAssertTrue(action.waitForExistence(timeout: 8))
+      for _ in 0..<5 {
+        if action.isHittable && action.frame.maxY < app.buttons["tab-profile"].frame.minY { return }
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.72))
+        start.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.48)), withVelocity: .slow, thenHoldForDuration: 0.3)
+      }
+    }
     func expectTime(_ stamp: String) {
+      app.buttons["tab-home"].tap()
       let match = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", stamp), object: card)
       XCTAssertEqual(XCTWaiter.wait(for: [match], timeout: 8), .completed)
       print("Progress card", card.label)
     }
+    reveal(enable)
     enable.tap()
     app.alerts.firstMatch.buttons["开启并同步"].tap()
     XCTAssertTrue(refresh.waitForExistence(timeout: 8))
     expectTime("00:06")
+    app.buttons["tab-profile"].tap()
+    reveal(disable)
     XCTAssertTrue(refresh.isHittable && disable.isHittable)
     XCTAssertFalse(refresh.frame.intersects(disable.frame))
     let home = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-    home.name = "Home sync controls"
+    home.name = "Profile sync controls"
     home.lifetime = .keepAlways
     add(home)
+    reveal(refresh)
     refresh.tap()
     expectTime("00:15")
+    app.buttons["tab-profile"].tap()
+    reveal(disable)
     disable.tap()
     XCTAssertTrue(enable.waitForExistence(timeout: 4))
     app.terminate()
     app.launch()
+    app.buttons["tab-profile"].tap()
     XCTAssertTrue(enable.waitForExistence(timeout: 12))
     XCTAssertFalse(refresh.exists || disable.exists)
     expectTime("00:15")
@@ -526,14 +543,18 @@ final class OnlineTests: XCTestCase {
     removeProgress("再次同步时可能恢复")
     app.terminate()
     app.launch()
+    app.buttons["tab-profile"].tap()
     XCTAssertTrue(enable.waitForExistence(timeout: 12))
     XCTAssertFalse(card.exists)
+    reveal(enable)
     enable.tap()
     app.alerts.firstMatch.buttons["开启并同步"].tap()
     XCTAssertTrue(refresh.waitForExistence(timeout: 8))
     expectTime("00:15")
     removeProgress("其他设备同步后也会移除")
+    app.buttons["tab-profile"].tap()
     XCTAssertTrue(refresh.waitForExistence(timeout: 6))
+    reveal(refresh)
     refresh.tap()
     XCTAssertTrue(refresh.waitForExistence(timeout: 6))
     XCTAssertFalse(card.exists)
@@ -550,6 +571,7 @@ final class OnlineTests: XCTestCase {
     app.textFields["email"].tap()
     app.textFields["email"].typeText("mixed@example.test")
     login(app, passwordPromptWait: 4)
+    app.buttons["tab-profile"].tap()
     let status = app.staticTexts["进度仅保存在本机"]
     let site = app.buttons["siteHistory"]
     let enable = app.buttons["enableProgress"]
@@ -828,7 +850,7 @@ final class OnlineTests: XCTestCase {
       XCTAssertFalse(error.exists || app.buttons["work-test/item"].exists)
     }
     XCTAssertFalse(app.buttons["work-pull-2"].exists)
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 6))
   }
 
@@ -1026,11 +1048,11 @@ final class OnlineTests: XCTestCase {
     XCTAssertTrue(app.buttons["work-test/item"].waitForExistence(timeout: 6))
     app.buttons["clearQuery"].tap()
     XCTAssertTrue(history.waitForExistence(timeout: 4))
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.secureTextFields["secret"].waitForExistence(timeout: 5))
     login(app)
     XCTAssertFalse(history.exists)
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.secureTextFields["secret"].waitForExistence(timeout: 5))
   }
 
@@ -1057,13 +1079,14 @@ final class OnlineTests: XCTestCase {
     let old = app.buttons["shelf-home"]
     let ordinary = app.buttons["shelf-public"]
     let restricted = app.buttons["shelf-private"]
-    let open = app.buttons["openShelf"]
+    let open = app.buttons["profileShelf"]
     let close = app.buttons["closeShelf"]
     func checkOthers() {
       XCTAssertFalse(app.buttons["shelf-adult"].exists || app.buttons["shelf-unknown"].exists)
     }
     XCTAssertTrue(home.waitForExistence(timeout: 8))
     declineFixturePasswordSave(app)
+    app.buttons["tab-profile"].tap()
     open.tap()
     XCTAssertTrue(old.waitForExistence(timeout: 6))
     if tablet { XCTAssertGreaterThan(app.frame.width, app.frame.height) }
@@ -1107,6 +1130,7 @@ final class OnlineTests: XCTestCase {
       XCTAssertTrue(ordinary.waitForExistence(timeout: 4))
     }
     close.tap()
+    app.buttons["tab-home"].tap()
     XCTAssertTrue(home.waitForNonExistence(timeout: 3))
     let more = app.buttons["加载更多"]
     XCTAssertTrue(more.waitForExistence(timeout: 3))
@@ -1131,6 +1155,7 @@ final class OnlineTests: XCTestCase {
     let final = app.buttons["work-safe-final"]
     XCTAssertFalse(final.waitForExistence(timeout: 2))
     XCTAssertTrue(more.waitForExistence(timeout: 4))
+    if more.frame.maxY >= app.buttons["tab-home"].frame.minY { app.swipeUp() }
     more.tap()
     XCTAssertTrue(final.waitForExistence(timeout: 6))
     XCTAssertFalse(more.exists || app.buttons["work-unknown"].exists)
@@ -1138,7 +1163,7 @@ final class OnlineTests: XCTestCase {
     unlockFixture(app)
     chooseZone(app)
     XCTAssertTrue(app.buttons["work-private"].waitForExistence(timeout: 6))
-    open.tap()
+    app.buttons["openShelf"].tap()
     XCTAssertTrue(restricted.waitForExistence(timeout: 6))
     XCTAssertTrue(old.exists)
     XCTAssertFalse(ordinary.exists)
@@ -1174,6 +1199,13 @@ final class OnlineTests: XCTestCase {
     let app = try launchEmailViewer(expectedWork: "work-public-shelf")
     let secret = app.secureTextFields["secret"]
     if tablet { XCTAssertGreaterThan(app.frame.width, app.frame.height) }
+    for id in ["memberMenu", "playbackHelp", "openShelf", "logout", "siteHistory", "enableProgress"] {
+      XCTAssertFalse(app.buttons[id].exists)
+    }
+    let home = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    home.name = "Clean home"
+    home.lifetime = .keepAlways
+    add(home)
     let poster = app.buttons["work-public-shelf"]
     check(poster, "看过")
     let filter = app.buttons["toggleWatched"]
@@ -1217,7 +1249,8 @@ final class OnlineTests: XCTestCase {
     XCTAssertTrue(app.staticTexts["片单已在其他设备更新，请核对后重新选择。"].waitForExistence(timeout: 6))
     check(want, "已标记")
     app.navigationBars.buttons.firstMatch.tap()
-    app.buttons["openShelf"].tap()
+    app.buttons["tab-profile"].tap()
+    app.buttons["profileShelf"].tap()
     let entry = app.buttons["shelf-public-shelf"]
     XCTAssertTrue(entry.waitForExistence(timeout: 6))
     app.segmentedControls.buttons["看过"].tap()
@@ -1242,7 +1275,7 @@ final class OnlineTests: XCTestCase {
     XCTAssertTrue(app.staticTexts["片单还是空的"].waitForExistence(timeout: 5))
     XCTAssertFalse(app.buttons["resetShelfFilters"].exists)
     app.buttons["closeShelf"].tap()
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(secret.waitForExistence(timeout: 6))
     XCTAssertFalse(app.buttons["openShelf"].exists)
   }
@@ -1448,7 +1481,7 @@ final class OnlineTests: XCTestCase {
     app.buttons["closeStream"].tap()
     XCTAssertTrue(app.buttons["stream"].waitForExistence(timeout: 5))
     app.navigationBars.buttons.firstMatch.tap()
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(secret.waitForExistence(timeout: 5))
   }
 
@@ -1531,8 +1564,9 @@ final class OnlineTests: XCTestCase {
       request.httpMethod = "POST"
       let (_, response) = try await URLSession.shared.data(for: request)
       XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 204)
-      app.buttons["memberMenu"].tap()
+      app.buttons["tab-profile"].tap()
       app.buttons["refreshMemberAccess"].tap()
+      app.buttons["tab-home"].tap()
       XCTAssertTrue(film.waitForExistence(timeout: 8))
       XCTAssertFalse(app.buttons["clearQuery"].exists)
       XCTAssertFalse(app.buttons["work-fixture-film"].exists)
@@ -1821,14 +1855,13 @@ final class OnlineTests: XCTestCase {
 
   @MainActor
   private func logoutFromCatalog(_ app: XCUIApplication) {
-    // iPadOS can put primary actions in More after the toolbar gains a shelf button.
-    let more = app.navigationBars.buttons["OverflowBarButtonItem"]
-    if !app.buttons["logout"].waitForExistence(timeout: 2), more.exists {
-      more.tap()
+    if !app.buttons["profileLogout"].exists { app.buttons["tab-profile"].tap() }
+    let signOut = app.buttons["profileLogout"]
+    for _ in 0..<4 {
+      if signOut.isHittable && signOut.frame.maxY < app.buttons["tab-profile"].frame.minY { break }
+      app.swipeUp()
     }
-    let logout = app.buttons.matching(NSPredicate(format: "identifier == 'logout' OR label == '退出登录'")).firstMatch
-    XCTAssertTrue(logout.waitForExistence(timeout: 6))
-    logout.tap()
+    signOut.tap()
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 5))
   }
 
@@ -1843,8 +1876,8 @@ final class OnlineTests: XCTestCase {
     login(app)
     XCUIDevice.shared.orientation = .landscapeLeft
     sleep(1)
-    let logout = app.buttons["logout"]
-    if !logout.exists { app.navigationBars.buttons["OverflowBarButtonItem"].tap() }
+    app.buttons["tab-profile"].tap()
+    let logout = app.buttons["profileLogout"]
     XCTAssertTrue(logout.waitForExistence(timeout: 4))
     logout.tap()
     let secret = app.secureTextFields["secret"]
@@ -1921,7 +1954,7 @@ final class OnlineTests: XCTestCase {
     app.navigationBars.buttons.firstMatch.tap()
     let resume = app.buttons["resume-demo/episode"]
     XCTAssertTrue(resume.waitForExistence(timeout: 5))
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 2))
     XCTAssertFalse(resume.exists)
     XCTAssertFalse((app.textFields["email"].value as? String ?? "").contains("first@"))
@@ -1929,9 +1962,9 @@ final class OnlineTests: XCTestCase {
     XCTAssertFalse(resume.exists)
     XCTAssertFalse(app.buttons["recentSearches"].exists)
     sleep(10)
-    XCTAssertTrue(app.buttons["logout"].exists)
+    XCTAssertTrue(app.buttons["tab-profile"].exists)
     XCTAssertFalse(resume.exists)
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.staticTexts["已清除本机登录。服务器未确认退出，请在网页端检查会话。"].waitForExistence(timeout: 5))
   }
 
@@ -2423,7 +2456,7 @@ final class OnlineTests: XCTestCase {
     XCUIDevice.shared.orientation = .portrait
     XCTAssertTrue(app.buttons["stream"].waitForExistence(timeout: 5))
     app.navigationBars.buttons.firstMatch.tap()
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 5))
   }
 
@@ -2475,7 +2508,7 @@ final class OnlineTests: XCTestCase {
     app.buttons["closeStream"].tap()
     XCTAssertTrue(app.buttons["stream"].waitForExistence(timeout: 5))
     app.navigationBars.buttons.firstMatch.tap()
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 5))
   }
 
@@ -4706,7 +4739,7 @@ final class OnlineTests: XCTestCase {
     app.buttons["closeStream"].tap()
     XCTAssertTrue(app.buttons["stream"].waitForExistence(timeout: 5))
     app.navigationBars.buttons.firstMatch.tap()
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 5))
   }
 
@@ -4720,7 +4753,7 @@ final class OnlineTests: XCTestCase {
     app.buttons["closeStream"].tap()
     XCTAssertTrue(app.buttons["stream"].waitForExistence(timeout: 5))
     app.navigationBars.buttons.firstMatch.tap()
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 5))
   }
 
@@ -5588,7 +5621,7 @@ final class OnlineTests: XCTestCase {
     sleep(1)
     XCTAssertLessThan(app.frame.width, app.frame.height)
     app.navigationBars.buttons.firstMatch.tap()
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 5))
   }
 
@@ -5792,7 +5825,7 @@ final class OnlineTests: XCTestCase {
     app.buttons["closeStream"].tap()
     XCTAssertTrue(app.buttons["stream"].waitForExistence(timeout: 5))
     app.navigationBars.buttons.firstMatch.tap()
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 5))
   }
 
@@ -6214,7 +6247,7 @@ final class OnlineTests: XCTestCase {
     app.buttons["closeStream"].tap()
     XCTAssertTrue(app.buttons["stream"].waitForExistence(timeout: 5))
     app.navigationBars.buttons.firstMatch.tap()
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 5))
   }
 
@@ -6629,7 +6662,7 @@ final class OnlineTests: XCTestCase {
     XCTAssertTrue(play.waitForExistence(timeout: 6))
     XCTAssertTrue(play.label.hasSuffix(stopped), play.label)
     app.navigationBars.buttons.firstMatch.tap()
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 5))
   }
 
@@ -6658,7 +6691,7 @@ final class OnlineTests: XCTestCase {
     XCTAssertGreaterThan(advanced, target + 8)
     XCTAssertGreaterThanOrEqual(try seconds(play.label), advanced)
     app.navigationBars.buttons.firstMatch.tap()
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 5))
   }
 
@@ -6796,7 +6829,7 @@ final class OnlineTests: XCTestCase {
     app.buttons["closeStream"].tap()
     XCTAssertTrue(app.buttons["stream"].waitForExistence(timeout: 5))
     app.navigationBars.buttons.firstMatch.tap()
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 5))
   }
 
@@ -8182,7 +8215,7 @@ final class OnlineTests: XCTestCase {
     }
     app.buttons["closeStream"].tap()
     app.navigationBars.buttons.firstMatch.tap()
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 5))
   }
 
@@ -10402,7 +10435,7 @@ final class OnlineTests: XCTestCase {
     app.buttons["closeStream"].tap()
     XCTAssertTrue(play.waitForExistence(timeout: 5))
     app.navigationBars.buttons.firstMatch.tap()
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 6))
   }
 
@@ -10480,7 +10513,7 @@ final class OnlineTests: XCTestCase {
     XCTAssertTrue(first.exists)
     app.navigationBars.buttons.firstMatch.tap()
     XCTAssertTrue(card96.waitForExistence(timeout: 5))
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 5))
   }
 
@@ -10506,7 +10539,7 @@ final class OnlineTests: XCTestCase {
     }
     XCTAssertTrue(app.buttons["allShortEpisodes"].waitForExistence(timeout: 5))
     app.navigationBars.buttons.firstMatch.tap()
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 5))
   }
 
@@ -10556,7 +10589,8 @@ final class OnlineTests: XCTestCase {
     app.buttons["closeStream"].tap()
     XCTAssertTrue(picker.waitForExistence(timeout: 5))
     app.navigationBars.buttons.firstMatch.tap()
-    app.buttons["playbackHelp"].tap()
+    app.buttons["tab-profile"].tap()
+    app.buttons["profilePlayback"].tap()
     XCTAssertTrue(app.staticTexts["左右滑"].waitForExistence(timeout: 3))
     app.swipeUp()
     let version = app.staticTexts["appVersion"]
@@ -10564,7 +10598,7 @@ final class OnlineTests: XCTestCase {
     XCTAssertTrue(version.label.hasPrefix("WWP "))
     print("Signed-in version", version.label)
     app.buttons["closePlaybackHelp"].tap()
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 5))
   }
 
@@ -10847,7 +10881,7 @@ final class OnlineTests: XCTestCase {
     XCTAssertFalse(choose.exists)
     if local { XCTAssertEqual(card.label, original) }
     else { XCTAssertTrue(card.label.contains("第 97 集 · 00:07"), card.label) }
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 5))
   }
 
@@ -10921,7 +10955,7 @@ final class OnlineTests: XCTestCase {
     XCTAssertTrue(app.buttons["history-film-one"].waitForExistence(timeout: 5))
     XCTAssertFalse(app.buttons["history-episode-one"].exists)
     app.navigationBars.buttons.firstMatch.tap()
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 6))
   }
 
@@ -11108,7 +11142,7 @@ final class OnlineTests: XCTestCase {
     XCTAssertTrue(play.waitForExistence(timeout: 5))
     XCTAssertFalse(current.exists)
     app.navigationBars.buttons.firstMatch.tap()
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 5))
   }
 
@@ -12080,7 +12114,7 @@ final class OnlineTests: XCTestCase {
     app.buttons["closeStream"].tap()
     XCTAssertTrue(app.buttons["allShortEpisodes"].waitForExistence(timeout: 6))
     app.navigationBars.buttons.firstMatch.tap()
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 5))
   }
 
@@ -12182,7 +12216,7 @@ final class OnlineTests: XCTestCase {
     app.buttons["closeStream"].tap()
     XCTAssertTrue(app.buttons["allShortEpisodes"].waitForExistence(timeout: 6))
     app.navigationBars.buttons.firstMatch.tap()
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 5))
   }
 
@@ -12258,12 +12292,7 @@ final class OnlineTests: XCTestCase {
     XCTAssertTrue(app.buttons["allShortEpisodes"].label.contains("119 集"))
     XCTAssertTrue(app.buttons["previousShort"].label.contains("第 96 集"))
     app.navigationBars.buttons.firstMatch.tap()
-    if !app.buttons["logout"].exists && app.buttons["OverflowBarButtonItem"].exists {
-      app.buttons["OverflowBarButtonItem"].tap()
-      app.buttons["退出登录"].firstMatch.tap()
-    } else {
-      app.buttons["logout"].tap()
-    }
+    logoutFromCatalog(app)
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 5))
   }
 
@@ -12588,7 +12617,7 @@ final class OnlineTests: XCTestCase {
     backToLibrary()
     XCTAssertTrue(old.waitForExistence(timeout: 5))
     backToLibrary()
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 5))
   }
 
@@ -12830,7 +12859,7 @@ final class OnlineTests: XCTestCase {
       XCTAssertFalse(app.staticTexts["catalogRefreshFailed"].exists)
       XCTAssertFalse(app.buttons["work-stale"].exists)
     }
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 6))
   }
 
@@ -13117,12 +13146,10 @@ final class OnlineTests: XCTestCase {
     recentShorts.tap()
     expectResult("短剧搜索结果")
     checkShortsOnly()
-    let member = app.buttons["memberMenu"]
-    if !member.exists { app.navigationBars.buttons["OverflowBarButtonItem"].tap() }
-    let refresh = app.buttons.matching(NSPredicate(format: "identifier == 'refreshMemberAccess' OR label == '刷新观看权限'")).firstMatch
-    if !refresh.exists { (member.exists ? member : app.buttons["测试观众"]).tap() }
-    refresh.tap()
+    app.buttons["tab-profile"].tap()
+    app.buttons["refreshMemberAccess"].tap()
     XCTAssertTrue(app.staticTexts["memberAccessNotice"].waitForExistence(timeout: 5))
+    app.buttons["tab-home"].tap()
     XCTAssertTrue(app.buttons["channel-recommended"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["channel-recommended"].isSelected)
     XCTAssertFalse(shortCard.exists)
@@ -13193,7 +13220,7 @@ final class OnlineTests: XCTestCase {
     XCTAssertTrue(app.buttons["lockLibrary"].exists)
     XCTAssertFalse(waiting.exists)
     XCTAssertFalse(reload.exists)
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 6))
   }
 
@@ -13488,7 +13515,7 @@ final class OnlineTests: XCTestCase {
     app.buttons["lockLibrary"].tap()
     openZone(app)
     for _ in 0..<4 { reject("593816", "不正确") }
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 5))
     app.buttons["邮箱"].tap()
     app.textFields["email"].tap()
@@ -13549,7 +13576,7 @@ final class OnlineTests: XCTestCase {
     app.buttons["lockLibrary"].tap()
     openZone(app)
     reject("593816", "不正确")
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 5))
   }
 
@@ -14066,7 +14093,7 @@ final class OnlineTests: XCTestCase {
     login(app)
     let work = app.buttons["work-test/item"]
     XCTAssertTrue(work.waitForExistence(timeout: 8))
-    app.buttons["memberMenu"].tap()
+    app.buttons["tab-profile"].tap()
     app.buttons["refreshMemberAccess"].tap()
     XCTAssertTrue(app.staticTexts["memberAccessNotice"].waitForExistence(timeout: 5))
     app.terminate()
@@ -14074,7 +14101,7 @@ final class OnlineTests: XCTestCase {
     sleep(16)
     app.launch()
     XCTAssertTrue(work.waitForExistence(timeout: 8))
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 5))
   }
 
@@ -14493,7 +14520,7 @@ final class OnlineTests: XCTestCase {
     XCTAssertTrue(app.buttons["enableProgress"].waitForExistence(timeout: 12))
     XCTAssertFalse(app.buttons["refreshProgress"].exists)
     verifyResult()
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 6))
   }
 
@@ -14513,7 +14540,7 @@ final class OnlineTests: XCTestCase {
       declineFixturePasswordSave(app)
     }
     func signOut() {
-      app.buttons["logout"].tap()
+      logoutFromCatalog(app)
       XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 6))
     }
     func restartWithoutProgress() {
@@ -14600,7 +14627,7 @@ final class OnlineTests: XCTestCase {
     XCTAssertLessThanOrEqual(seconds, last + 3)
     if let saved { XCTAssertEqual(restored, saved) }
     app.navigationBars.buttons.firstMatch.tap()
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 5))
   }
 
@@ -14742,7 +14769,7 @@ final class OnlineTests: XCTestCase {
       XCTAssertEqual(play.label, saved)
     }
     app.navigationBars.buttons.firstMatch.tap()
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 5))
   }
 
@@ -14896,7 +14923,7 @@ final class OnlineTests: XCTestCase {
       XCTAssertTrue(app.staticTexts["请家长退出并重新登录，设置本机的 6 位 PIN。"].waitForExistence(timeout: 10))
       XCTAssertFalse(item.exists || card.exists || app.secureTextFields["parentPIN"].exists)
       XCTAssertFalse(app.buttons["siteHistory"].exists || app.buttons["openShelf"].exists)
-      app.buttons["logout"].tap()
+      logoutFromCatalog(app)
       XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 6))
       signIn(protected: true)
     }
@@ -15306,7 +15333,7 @@ final class OnlineTests: XCTestCase {
     loginButton.tap()
     XCTAssertTrue(work.waitForExistence(timeout: 8))
     declineFixturePasswordSave(app)
-    app.buttons["memberMenu"].tap()
+    app.buttons["tab-profile"].tap()
     app.buttons["refreshMemberAccess"].tap()
     XCTAssertTrue(app.staticTexts["请使用邮箱和密码重新登录。"].waitForExistence(timeout: 6))
     XCTAssertFalse(work.exists)
@@ -15359,7 +15386,7 @@ final class OnlineTests: XCTestCase {
       sleep(10)
       app.launch()
       XCTAssertTrue(work.waitForExistence(timeout: 10))
-      app.buttons["logout"].tap()
+      logoutFromCatalog(app)
       XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 5))
       app.buttons["playbackHelp"].tap()
       let version = app.staticTexts["appVersion"]
@@ -15371,7 +15398,7 @@ final class OnlineTests: XCTestCase {
     } else {
       app.launch()
       XCTAssertTrue(work.waitForExistence(timeout: 10))
-      app.buttons["logout"].tap()
+      logoutFromCatalog(app)
       XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 5))
       app.terminate()
     }
@@ -16219,7 +16246,7 @@ final class OnlineTests: XCTestCase {
     XCTAssertTrue(app.buttons["stream"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["stream"].label.contains("继续观看"))
     app.navigationBars.buttons.firstMatch.tap()
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 5))
   }
 
@@ -16293,7 +16320,7 @@ final class OnlineTests: XCTestCase {
     XCTAssertTrue(play.waitForExistence(timeout: 5))
     XCTAssertTrue(play.label.contains("继续观看"))
     app.navigationBars.buttons.firstMatch.tap()
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.buttons["login"].waitForExistence(timeout: 5))
   }
 
@@ -16378,7 +16405,7 @@ final class OnlineTests: XCTestCase {
     XCTAssertTrue(play.waitForExistence(timeout: 5))
     XCTAssertEqual(play.label, "立即播放")
     app.navigationBars.buttons.firstMatch.tap()
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(app.secureTextFields["secret"].waitForExistence(timeout: 6))
   }
 
@@ -16577,7 +16604,7 @@ final class OnlineTests: XCTestCase {
       app.buttons["关闭进度同步"].tap()
       XCTAssertTrue(app.buttons["enableProgress"].waitForExistence(timeout: 5))
     }
-    app.buttons["logout"].tap()
+    logoutFromCatalog(app)
     XCTAssertTrue(secret.waitForExistence(timeout: 5))
   }
 }

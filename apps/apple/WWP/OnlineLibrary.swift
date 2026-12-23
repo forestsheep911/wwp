@@ -1719,7 +1719,6 @@ struct OnlineLibrary: View {
       let id = UUID()
     }
     @State private var shelfDestination: ShelfDestination?
-    @State private var accessMessage: String?
   #elseif os(macOS)
     @State private var showShelf = false
   #endif
@@ -2146,7 +2145,6 @@ struct OnlineLibrary: View {
   private func lockLibrary() {
     guard account.viewer?.needsParentPIN == true else { return }
     shelfDestination = nil
-    accessMessage = nil
     let wasPrivate = account.requiresParentPIN
     account.lockParentGate()
     if wasPrivate { account.openGate() }
@@ -2176,50 +2174,22 @@ struct OnlineLibrary: View {
             #endif
           #endif
           .toolbar {
-            ToolbarItem(placement: .navigation) {
-              #if os(iOS)
-              if let member = viewer.member, member.vipTypes != nil {
-                Menu {
-                  Button {
-                    let source = account.service
-                    Task {
-                      let result = await account.refreshAccess(from: source)
-                      guard account.service === source, account.viewer != nil else { return }
-                      accessMessage = result ?? "观看权限已刷新"
-                    }
-                  } label: {
-                    Label("刷新观看权限", systemImage: "arrow.clockwise")
-                  }.accessibilityIdentifier("refreshMemberAccess")
-                } label: {
-                  HStack(spacing: 4) {
-                    Text(member.name).lineLimit(1)
-                    Image(systemName: "chevron.down").font(.caption)
-                  }
-                }.disabled(account.busy || account.syncBusy).accessibilityIdentifier("memberMenu")
-              } else {
-                Text(viewer.member?.name ?? viewer.role).lineLimit(1)
-              }
-              #else
-              Text(viewer.member?.name ?? viewer.role).lineLimit(1)
-              #endif
-            }
             #if os(iOS)
-              ToolbarItem(placement: .topBarTrailing) { PlaybackHelpButton() }
+            if account.zone != nil {
               if viewer.canUseShelf {
                 ToolbarItem(placement: .topBarTrailing) {
                   Button { shelfDestination = ShelfDestination(route: account.route) } label: {
-                    Label("在线片单", systemImage: "list.star")
+                    Label("专区片单", systemImage: "list.star")
                   }.disabled(account.shelfBusy).accessibilityIdentifier("openShelf")
                 }
               }
-            #endif
-            #if os(iOS)
-            if account.zone != nil {
-              ToolbarItem(placement: .topBarTrailing) {
-                ExitPrivateArea(account: account)
-              }
+              ToolbarItem(placement: .topBarTrailing) { ExitPrivateArea(account: account) }
             }
-            #elseif os(macOS)
+            #else
+            ToolbarItem(placement: .navigation) {
+              Text(viewer.member?.name ?? viewer.role).lineLimit(1)
+            }
+            #if os(macOS)
             if account.zone != nil {
               ToolbarItemGroup {
                 Button("专区片单") { showShelf = true }
@@ -2236,6 +2206,7 @@ struct OnlineLibrary: View {
               Button("退出登录") { Task { await account.logout() } }
                 .disabled(account.busy).accessibilityIdentifier("logout")
             }
+            #endif
           }
       } else {
         #if os(iOS) || os(macOS)
@@ -2265,17 +2236,7 @@ struct OnlineLibrary: View {
     #if os(iOS)
       .task { await account.resumeLogin() }
       .onChange(of: account.viewer == nil) {
-        if account.viewer == nil { shelfDestination = nil; accessMessage = nil }
-      }
-      .overlay(alignment: .bottom) {
-        if let accessMessage {
-          Text(accessMessage).font(.subheadline).padding(12).background(.regularMaterial, in: Capsule())
-            .padding().allowsHitTesting(false).accessibilityIdentifier("memberAccessNotice")
-            .task(id: accessMessage) {
-              do { try await Task.sleep(for: .seconds(3)) } catch { return }
-              self.accessMessage = nil
-            }
-        }
+        if account.viewer == nil { shelfDestination = nil }
       }
     #endif
   }
@@ -2347,6 +2308,7 @@ private struct MobileSections<Home: View>: View {
   @State private var selection = MobileSection.home
   @State private var publicHistory = RecentSearches()
   @State private var shelf = false
+  @State private var profileResume: Catalog.ResumeDestination?
   @State private var message: String?
 
   private struct MiniEpisode: Equatable {
@@ -2767,8 +2729,8 @@ private struct MobileSections<Home: View>: View {
               guard account.service === service else { return }
               message = result ?? "观看权限已刷新"
             }
-          }.disabled(account.busy || account.syncBusy)
-          if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
+          }.disabled(account.busy || account.syncBusy).accessibilityIdentifier("refreshMemberAccess")
+          if let message { Text(message).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("memberAccessNotice") }
         }
       }
       Section {
@@ -2784,6 +2746,13 @@ private struct MobileSections<Home: View>: View {
           ZoneEntry(account: account, profile: true)
         }
       }
+      if account.canSync {
+        Section("观看进度") {
+          ProgressControls(account: account) { entry, film in
+            profileResume = Catalog.ResumeDestination(entry: entry, verified: film)
+          }.listRowInsets(EdgeInsets())
+        }
+      }
       Section {
         PlaybackHelpButton(identifier: "profilePlayback", showTitle: true)
         VStack(alignment: .leading, spacing: 4) {
@@ -2795,7 +2764,13 @@ private struct MobileSections<Home: View>: View {
         Button("退出登录", role: .destructive) { Task { await account.logout() } }
           .disabled(account.busy).accessibilityIdentifier("profileLogout")
       }
-    }.navigationTitle("我的")
+    }
+    .contentMargins(.bottom, dock.minimized || visibleStop != nil ? 160 : 76, for: .scrollContent)
+    .navigationTitle("我的")
+      .navigationDestination(item: $profileResume) { destination in
+        WorkDetail(account: account, service: account.service, work: destination.entry.work,
+          resume: destination.entry, verified: destination.verified)
+      }
       .navigationDestination(isPresented: $shelf) { MemberShelf(account: account, embedded: true, isPresented: { shelf }) }
   }
 }
@@ -3363,7 +3338,7 @@ struct Catalog: View {
 
   // Keep the verified film in the navigation value. The destination may be
   // evaluated with an earlier snapshot of separate view state.
-  private struct ResumeDestination: Hashable {
+  fileprivate struct ResumeDestination: Hashable {
     let entry: OnlineResume
     let verified: Work?
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.entry == rhs.entry }
@@ -3901,7 +3876,12 @@ struct Catalog: View {
         }.font(.subheadline)
       }
       #endif
-      if mode == .home && query.isEmpty && account.canSync {
+      #if os(iOS)
+      let showProgress = account.zone != nil
+      #else
+      let showProgress = true
+      #endif
+      if showProgress && mode == .home && query.isEmpty && account.canSync {
         ProgressControls(account: account) { entry, film in
           selectedResume = ResumeDestination(entry: entry, verified: film)
         }
