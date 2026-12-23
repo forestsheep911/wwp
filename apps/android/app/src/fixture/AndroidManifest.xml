@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <instrumentation android:name="local.wwp.cinema.PinChecks" android:targetPackage="local.wwp.cinema.fixture" />
+  <application android:networkSecurityConfig="@xml/fixture_network">
+    <activity android:name=".CinemaActivity" android:exported="true"
+        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"/>
+  </application>
+</manifest>

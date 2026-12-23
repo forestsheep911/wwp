@@ -1,0 +1,81 @@
+<Window x:Class="WWP.Cinema" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="WWP 播放器"
+        Background="#0B1016" Foreground="#F2F8FF" Width="1150" Height="760"
+        MinWidth="820" MinHeight="550" WindowStartupLocation="CenterScreen"
+        FontFamily="Microsoft YaHei UI" FontSize="15" PreviewKeyDown="KeyPressed" Closing="ClosingWindow">
+  <Grid>
+    <Grid x:Name="Screen" Background="Black">
+      <Grid x:Name="VideoHost"/>
+      <Border x:Name="CaptionBox" Visibility="Collapsed" Background="#B8000000" CornerRadius="8"
+              IsHitTestVisible="False" Margin="45,0,45,110" Padding="14,6" VerticalAlignment="Bottom" HorizontalAlignment="Center">
+        <TextBlock x:Name="CaptionText" TextWrapping="Wrap" TextAlignment="Center" Foreground="White"
+                   FontSize="24" FontWeight="SemiBold"/>
+      </Border>
+      <Button x:Name="ChapterButton" Content="章节" Click="ShowChapters" HorizontalAlignment="Center"
+              VerticalAlignment="Top" Margin="22" Visibility="Collapsed"/>
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="18">
+        <Button x:Name="SpeedButton" Content="1×" Click="ShowSpeed" ToolTip="播放速度 · [ 减速 · ] 加速 · 0 正常速度" AutomationProperties.Name="播放速度"/>
+        <Button x:Name="SoundButton" Content="音量 50%" Click="ShowVolume" ToolTip="↑ ↓ 调节播放器音量 · M 静音"/>
+        <Button x:Name="CaptionButton" Content="字幕" Click="ShowCaptions" ToolTip="S 切换字幕 · Z / X 调整时间 · MP4 / SRT / WebVTT"/>
+      </StackPanel>
+      <StackPanel HorizontalAlignment="Left" VerticalAlignment="Top" Margin="18" Orientation="Horizontal">
+        <Button Content="‹ 返回" Click="Leave"/>
+        <Button Content="快捷键" Click="ToggleShortcuts" ToolTip="播放快捷键 · F1" Padding="12,10"/>
+        <CheckBox x:Name="StreamAutoplay" Content="连播" Foreground="White" VerticalAlignment="Center"
+                  Margin="12,0" Padding="4,8" Visibility="Collapsed"
+                  AutomationProperties.Name="自动播放下一集" ToolTip="自动播放下一集"/>
+      </StackPanel>
+      <TextBlock x:Name="WaitNotice" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"
+                 Background="#DC111923" Foreground="{StaticResource Mint}" Padding="16,10" IsHitTestVisible="False"
+                 AutomationProperties.LiveSetting="Polite"/>
+      <TextBlock x:Name="PlaybackNotice" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"
+                 Background="#DC111923" Foreground="{StaticResource Mint}" Padding="16,10" IsHitTestVisible="False"
+                 AutomationProperties.LiveSetting="Polite"/>
+      <Border x:Name="ShortcutGuide" Visibility="Collapsed" Background="#F0111923" CornerRadius="14"
+              HorizontalAlignment="Left" VerticalAlignment="Top" Margin="22,78,0,0" Padding="20">
+        <StackPanel>
+          <TextBlock FontWeight="SemiBold" FontSize="17" Margin="0,0,0,12">播放快捷键</TextBlock>
+          <StackPanel Orientation="Horizontal" TextBlock.LineHeight="21">
+            <TextBlock Foreground="{StaticResource Mint}" TextAlignment="Right" Margin="0,0,20,0">空格 / K<LineBreak/>←  → / J  L<LineBreak/>Shift + ←  →<LineBreak/>1 – 9<LineBreak/>Home<LineBreak/>Ctrl + J<LineBreak/>[  ]<LineBreak/>0<LineBreak/>↑  ↓<LineBreak/>M<LineBreak/>S<LineBreak/>Z / X<LineBreak/>F / F11<LineBreak/>F1 / Esc</TextBlock>
+            <TextBlock>播放或暂停<LineBreak/>后退或快进 10 秒<LineBreak/>后退或快进 1 秒<LineBreak/>跳到全片的 10% – 90%<LineBreak/>回到开头<LineBreak/>跳到指定时间<LineBreak/>减速或加速<LineBreak/>恢复正常速度<LineBreak/>调节播放器音量<LineBreak/>静音或恢复声音<LineBreak/>切换字幕或关闭<LineBreak/>提前或延后 0.5 秒<LineBreak/>切换全屏<LineBreak/>关闭此面板</TextBlock>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+      <Border Background="#C009101B" VerticalAlignment="Bottom" Padding="18">
+        <DockPanel>
+          <Button x:Name="Pause" Click="PauseOrPlay" Content="暂停"/>
+          <Button Content="−10 秒" Tag="-10" Click="Jump"/>
+          <Button Content="+10 秒" Tag="10" Click="Jump"/>
+          <Button x:Name="StreamPicker" Content="选集" Click="PickEpisode" Visibility="Collapsed"
+                  IsEnabled="{Binding IsEnabled, ElementName=TimeButton}"/>
+          <Button x:Name="StreamNext" Content="下一集" Click="SkipEpisode" Visibility="Collapsed"
+                  ToolTip="播放下一集，保留本集进度" IsEnabled="{Binding IsEnabled, ElementName=TimeButton}"/>
+          <Button DockPanel.Dock="Right" Content="全屏" Click="ToggleFull"/>
+          <Button DockPanel.Dock="Right" x:Name="TimeButton" Click="OpenTime" IsEnabled="False"
+                  AutomationProperties.Name="跳到指定时间" ToolTip="跳到指定时间 (Ctrl+J)" Padding="8,6">
+            <TextBlock x:Name="Elapsed"/>
+          </Button>
+          <Slider x:Name="Seek" ToolTip="← → 跳转十秒 · Shift + ← → 微调一秒 · 1–9 跳至 10%–90% · Home 回到开头"
+                  AutomationProperties.Name="播放进度" IsMoveToPointEnabled="True" VerticalAlignment="Center" ValueChanged="SeekChanged" Margin="10,0"/>
+        </DockPanel>
+      </Border>
+    </Grid>
+    <Grid x:Name="TimePanel" Visibility="Collapsed" Background="#88000000" KeyboardNavigation.TabNavigation="Cycle">
+      <Border Background="#F4111923" CornerRadius="16" Padding="22" Width="354"
+              HorizontalAlignment="Center" VerticalAlignment="Center">
+        <StackPanel>
+          <TextBlock FontSize="18" FontWeight="SemiBold">跳到指定时间</TextBlock>
+          <TextBlock x:Name="TimeDuration" Margin="0,8,0,14"/>
+          <TextBox x:Name="TimeInput" AutomationProperties.Name="目标时间" TextChanged="TimeChanged"
+                   Padding="10,8" Background="#203243" Foreground="White" CaretBrush="White"
+                   BorderBrush="{StaticResource Mint}" FontSize="18"/>
+          <TextBlock x:Name="TimeHint" Margin="0,8,0,14" FontSize="13" AutomationProperties.LiveSetting="Polite"/>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button Content="取消" Click="CloseTime"/>
+            <Button x:Name="TimeSubmit" Content="跳转" Click="SubmitTime" Background="{StaticResource Mint}" Foreground="#081920"/>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Grid>
+  </Grid>
+</Window>
