@@ -41,3 +41,23 @@ node --import tsx tools/notion-soft-subtitles.mjs track.vtt zh-Hans ASSET_KEY --
 - Azure 与本地索引均有 1 个软字幕净版和原有 3 个烧录版。刷新时海报字段读取告警，本地原索引也没有海报。作品链接为 [生之欲](https://gentle-rock-049daed00.7.azurestaticapps.net/works/生之欲-生きる-w_a56020b1d69b4293b04b9728ccc12a99)。
 - 用发布代码和 Azure 索引中的版本标识从 Notion 实读字幕，852 毫秒返回 1,591 条，89,774 字节与本地一致。旧口令登录返回 401，没有做生产登录后的播放或计费验收，没有写入登录态验收凭证。
 - `.local-data/softsub-ikiru/release/` 保存本次清单、媒体记录回读、字幕绑定、云端索引前后对照和 acceptance.log。保留上传恢复清单和 NAS 净版。测速样本、历史构建和重复诊断文件列为可归档候选，未清理。
+
+### 2026-12-24 两部本地软字幕试验
+
+本地工作集为 `.local-data/softsub-pair/`。USB Taliban2T 的 `wwp-tmp/softsub-pair-20261224/` 存放 Oculus.mp4、Shadows.mp4 和 4K 编码器 work。NAS 卷 4 提供《鬼遮眼》源 MKV，卷 1 提供《被遗忘的祖先的阴影》原盘 00007.m2ts。重启时按 NFS 导出重新核对路径，保留失败产物和锁，确认进程结束后再按插件恢复。
+
+- start.zsh 复制 HEVC 并转 AAC，导出简中、繁中、英语和两种中英双语 SRT。新增双语标记 zh-Hans-x-en、zh-Hant-x-en 供本地试播。
+- shadows.zsh 使用项目编码器保留 UHD SDR 分辨率，使用已校准的 subhd-649611-zh-Hans-retimed.srt，428 条。
+- 两份 accept.zsh 等待对应小写片名 .ready，完成探测、严格解码、make.mjs 封装本地网页和 browser.cjs 跳播切换测试。以 Oculus 和 Shadows 命名的 .accept、.json、.decode-pass、.playback-pass 及截图用于验收。网页依赖 USB 挂载。尚未上传或发布。
+
+#### 2026-12-24 《鬼遮眼》本地通过，已通知
+
+USB 上 Oculus.mp4 为 3,848,835,918 字节，01:44:03.271，1920×800 HEVC hvc1 10-bit BT.709，AAC 原声。第三轨经 ffprobe 确认为 24 章章节数据，Chrome 作为 metadata 处理。初检误计轨数，复核后独立完成严格解码。Oculus.chapters.json、Oculus.decode-pass、Oculus.browser4.log、Oculus.playback-pass 和 Oculus-*.jpg 保存验收依据。
+
+本机 Chrome 打开 Oculus.html，五轨切换、关闭和前中后跳播通过。双语第二行曾靠近进度条，已调整本地多行位置并复测。两条中文及两条双语各 1002 条，英文 988 条，均在 01:38:20.850 结束。每条双语轨 91,068 字节、79 段，通过单块构造检查。未逐句听校，保留来源字幕片头署名。无真实 Notion 写入、上线或移动端验证。重新构建本地试映页需沿用完整 web 样式，运行 oculus.cjs 时只统计 subtitles 类型。保留初检日志作诊断。
+
+#### 2026-12-24 《被遗忘的祖先的阴影》本地通过
+
+USB 上 Shadows.mp4 共 4,764,830,951 字节，01:36:36.791，3840×2160 HEVC hvc1、BT.709 SDR、AAC 单声道。严格全片解码通过。Chrome 初检将隐藏 metadata 计入字幕，改用 shadows-check.cjs 按 subtitles 类型复验。Shadows.html 加载简中 428 条，末条结束于 01:35:59.080，跳播与关闭均通过。抽查 04:38、43:31、01:29:46 截图，字幕清晰，未见重复烧录。未逐句听校。
+
+两部成片及本地试播页均保留。Shadows.json、Shadows.browser.log、Shadows.decode-pass、Shadows.playback-pass 和截图供复核。初检日志及缩略图可供后续归档，未清理。仅在 macOS Chrome 验收，未上传或部署。

@@ -3,7 +3,7 @@ import type { PlaybackSubtitle } from "@wwpdw/shared";
 
 // The page is the Media Assets row, never the work shared by several edits.
 const keyPattern = /^notion-page-([a-f0-9-]{32,36})-media-asset-([a-f0-9]{32})$/i;
-const languages = new Set(["zh-Hans", "zh-Hant", "en", "ja"]);
+const languages = new Set(["zh-Hans", "zh-Hant", "en", "ja", "zh-Hans-x-en", "zh-Hant-x-en"]);
 
 export function subtitlePage(assetKey: string, title: string) {
   return /软字幕|軟字幕|\bsoftsub\b/i.test(title) ? keyPattern.exec(assetKey)?.[2] : undefined;

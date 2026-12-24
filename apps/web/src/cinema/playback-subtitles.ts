@@ -1,7 +1,7 @@
 import type Artplayer from "artplayer";
 import type { PlaybackSubtitle } from "@wwpdw/shared";
 
-const names = new Map([["zh-Hans", "简体中文"], ["zh-Hant", "繁體中文"], ["en", "English"], ["ja", "日本語"]]);
+const names = new Map([["zh-Hans", "简体中文"], ["zh-Hant", "繁體中文"], ["en", "English"], ["ja", "日本語"], ["zh-Hans-x-en", "简中＋英文"], ["zh-Hant-x-en", "繁中＋英文"]]);
 
 // Native tracks also work when a mobile browser takes the video fullscreen.
 export function installPlaybackSubtitles(art: Artplayer, subtitles: PlaybackSubtitle[] = []) {
@@ -29,7 +29,8 @@ export function installPlaybackSubtitles(art: Artplayer, subtitles: PlaybackSubt
     const line = art.controls.show ? Math.max(45, 90 - 7200 / height) : 88;
     for (const cue of Array.from(active) as VTTCue[]) {
       cue.snapToLines = false;
-      cue.line = line;
+      const extraLines = cue.text.split("\n").length - 1;
+      cue.line = Math.max(20, line - 10 * extraLines);
     }
   };
   art.video.classList.add("wwp-captioned");

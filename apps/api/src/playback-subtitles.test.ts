@@ -41,3 +41,8 @@ test("invalid cues, wrong headers and unsupported languages fail closed", () => 
   const broken = {...code("en"), rich_text: [{plain_text:"not vtt"}]};
   assert.deepEqual(readSubtitleBlocks(key, [broken, code("ja")]), [{language:"ja", vtt}]);
 });
+
+test("bilingual and monolingual tracks coexist in default order", () => {
+  const languages = ["zh-Hans", "zh-Hant", "en", "zh-Hans-x-en", "zh-Hant-x-en"];
+  assert.deepEqual(readSubtitleBlocks(key, languages.map(code))?.map(t => t.language), languages);
+});
