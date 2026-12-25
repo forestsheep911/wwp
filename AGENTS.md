@@ -24,3 +24,10 @@
 ## Notion attachment transport
 
 - Use the global `notion-attachment-transfer` skill and implementation for attachment upload/download, route changes, probes and traffic evidence. Project tools are compatibility/business adapters. Do not add independent transport implementations. Film/spec/Media Assets/ledger and release gates stay in this project.
+
+## Native build storage lifecycle
+
+- For native client development, read `docs/native-storage.md` and the latest working-set entries in `docs/native-app.md` before starting substantial builds or downloads. A new build must not silently add another permanent full DerivedData tree.
+- At successful build/test completion, release that invocation's regenerable intermediate/module/index caches through its owned build lifecycle. Preserve products, dSYM, logs and failure/recovery evidence. Never clean another live job's paths.
+- At a successful delivery checkpoint, review historical generated App/IPA/installers against the current release, rollback, physical-device baseline and active validation/recovery set. Within authorized cleanup, archive cold outputs to verified external storage, record restore indexes, then release exact accepted local copies. Age, a build number, and a temporary-looking name alone do not establish disposability.
+- Check whole-container free space before and after checkpoints. Under 50 GiB, review accumulated historical outputs; under 20 GiB, do not start new bulky local staging until placement and space have been resolved. Keep latency-sensitive active code/builds on APFS, and select checked external storage for suitable archives and source material.

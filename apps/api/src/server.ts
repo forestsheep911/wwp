@@ -6,6 +6,7 @@ import { createPublicIdentityStore } from "./public-identities.js";
 import type { PublicIdentity } from "@wwpdw/shared";
 import { createCollectionDocumentStore } from "@wwpdw/cache-store";
 import { MemberCollectionService } from "./member-collection.js";
+import { handleMemberProgress } from "./member-progress.js";
 import { handleMemberCollection } from "./member-collection-http.js";
 import "./env.js";
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
@@ -118,7 +119,8 @@ import { mergeCachedPosters } from "./poster-refresh.js";
 const port = Number(process.env.API_PORT ?? 8787);
 const store = createCacheStore();
 const searchIndex = createSearchIndexStore();
-const memberCollections = new MemberCollectionService(createCollectionDocumentStore(), () => searchIndex.listAllResults(), result => store.hydrateMoviePosterUrls(result));
+const memberDocuments = createCollectionDocumentStore();
+const memberCollections = new MemberCollectionService(memberDocuments, () => searchIndex.listAllResults(), result => store.hydrateMoviePosterUrls(result));
 const websitePeopleEnabled = !["0", "false", "no", "off"].includes(
   (process.env.WWPDW_WEBSITE_PEOPLE_ENABLED ?? "true").toLowerCase()
 );
@@ -5424,6 +5426,11 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
       }
       const updated = await membership.identity(identity.memberId);
       sendJson(response, updated ? 200 : 401, updated ? authPayload(updated) : { error: "请重新登录。" }, { "Cache-Control": "no-store" });
+      return;
+    }
+
+    if (pathname === "/api/member/progress" && identity) {
+      await handleMemberProgress(request, response, identity, memberDocuments);
       return;
     }
 
