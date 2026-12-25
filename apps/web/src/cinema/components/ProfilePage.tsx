@@ -160,7 +160,7 @@ export function ProfilePage({
 function ProfileSection({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="grid gap-2">
-      <h2 className="px-1 text-xs font-semibold tracking-[0.16em] text-slate-500">{title}</h2>
+      <h2 className="px-1 text-xs font-semibold tracking-[0.16em] text-slate-300">{title}</h2>
       <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/75">
         {children}
       </div>
@@ -202,7 +202,7 @@ function ProfileAction({
             </span>
           ) : null}
         </span>
-        <span className="mt-0.5 block truncate text-xs text-slate-500">{detail}</span>
+        <span className="mt-0.5 block text-[13px] leading-5 text-slate-300">{detail}</span>
       </span>
       <ChevronRight className="h-4 w-4 shrink-0 text-slate-600 transition-transform group-active:translate-x-0.5" />
     </Element>
