@@ -127,7 +127,10 @@ export function ProfilePage({
           </>
         ) : null}
         {showAdmin ? (
-          <ProfileAction icon={<ShieldCheck />} label="管理后台" detail="成员、资源和系统管理" href="/admin" onClick={onOpenAdmin} />
+          <>
+            <ProfileAction icon={<Settings2 />} label="登录设备" detail="查看所有账号和登录记录" onClick={onOpenProfile} />
+            <ProfileAction icon={<ShieldCheck />} label="管理后台" detail="成员、资源和系统管理" href="/admin" onClick={onOpenAdmin} />
+          </>
         ) : null}
         <ProfileAction icon={<BookOpen />} label="使用说明" detail="播放和使用说明" href="/help" onClick={onOpenHelp} />
         <ProfileAction

@@ -108,6 +108,7 @@ interface AdminPanelProps {
   onAdjustCredits: (delta: number) => void;
   onRefreshJobs: () => void;
   onRefreshCachedAssets: () => void;
+  onOpenDevices: () => void;
   onRefreshLoginAudit: () => void;
   onRefreshMovieRequests: () => void;
   onRefreshNotices: () => void;
@@ -149,6 +150,7 @@ export function AdminPanel({
   onAdjustCredits,
   onRefreshJobs,
   onRefreshCachedAssets,
+  onOpenDevices,
   onRefreshLoginAudit,
   onRefreshMovieRequests,
   onRefreshNotices,
@@ -332,6 +334,7 @@ export function AdminPanel({
         </TabsContent>
 
         <TabsContent value="security">
+          <Button type="button" variant="outline" className="mb-3" onClick={onOpenDevices}>管理登录设备</Button>
           <AdminLoginAuditPanel
             events={loginAudit}
             loading={loginAuditLoading}

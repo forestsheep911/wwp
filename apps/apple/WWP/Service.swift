@@ -1,6 +1,16 @@
 import Foundation
 import ImageIO
 
+struct DeviceLimit: Error, Decodable, Identifiable {
+  struct Choice: Decodable {
+    let device, suffix, lastSeenAt, replaceDevice: String
+  }
+  let code: String
+  let remaining: Int
+  let devices: [Choice]
+  var id: String { devices.map(\.replaceDevice).joined(separator: ";") }
+}
+
 struct Viewer: Decodable {
   struct Member: Decodable {
     let id: String
@@ -1036,6 +1046,36 @@ enum LibrarySite: String, CaseIterable {
 }
 
 final class Service {
+  @MainActor private(set) var sessionEndMessage: String?
+  private static let model: String? = {
+    #if os(macOS)
+    let field = "hw.model"
+    #else
+    let field = "hw.machine"
+    #endif
+    var length = 0
+    guard sysctlbyname(field, nil, &length, nil, 0) == 0, length > 1, length <= 49 else { return nil }
+    var bytes = [CChar](repeating: 0, count: length)
+    guard sysctlbyname(field, &bytes, &length, nil, 0) == 0 else { return nil }
+    return String(cString: bytes)
+  }()
+
+  private static let deviceHeader: String = {
+    #if os(iOS)
+    let platform = "ios"
+    #elseif os(tvOS)
+    let platform = "tvos"
+    #else
+    let platform = "macos"
+    #endif
+    let key = "wwp.installation.v1"
+    let defaults = UserDefaults.standard
+    let id = defaults.string(forKey: key).flatMap { UUID(uuidString: $0) } ?? UUID()
+    defaults.set(id.uuidString, forKey: key)
+    return platform + ":" + id.uuidString
+  }()
+
+
   #if !os(tvOS)
   @MainActor private var playbackHold: (until: ContinuousClock.Instant, issue: PlaybackIssue)?
 
@@ -1160,6 +1200,10 @@ final class Service {
     #else
     let loginRequest = path == "auth/login" || path == "auth/email-login" || path == "auth/check"
     #endif
+    if loginRequest {
+      req.setValue(Self.deviceHeader, forHTTPHeaderField: "x-wwpdw-device")
+      req.setValue(Self.model, forHTTPHeaderField: "x-wwpdw-model")
+    }
     if loginRequest || path == "direct-download" {
       req.timeoutInterval = 90
     }
@@ -1232,11 +1276,25 @@ final class Service {
         throw ServiceError.invalid
       }
       return result
+    case 409 where path == "auth/email-login" || path == "auth/login":
+      if let limit = try? JSONDecoder().decode(DeviceLimit.self, from: data),
+         limit.code == "DEVICE_LIMIT", !limit.devices.isEmpty { throw limit }
+      throw ServiceError.unavailable
     case 400 where path == "auth/email-login": throw LoginIssue.invalidEmailInput
     case 401 where path == "auth/email-login": throw LoginIssue.credentials
     case 429 where loginRequest:
       throw LoginIssue.throttled
-    case 401: throw ServiceError.expired
+    case 401:
+      let reason = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "x-wwpdw-session-end")
+      await MainActor.run {
+        switch reason {
+        case "device_replaced": self.sessionEndMessage = "新设备登录时替换了本设备，请重新登录。"
+        case "device_logout": self.sessionEndMessage = "本设备已在其他设备上被移除，请重新登录。"
+        case "admin_revoked": self.sessionEndMessage = "管理员已移除本设备，请重新登录。"
+        default: break
+        }
+      }
+      throw ServiceError.expired
     case 403 where path.hasPrefix("library-assets/"): throw ServiceError.detailDenied
     case 403 where path == "direct-download": throw PlaybackIssue.forbidden
     case 429 where path == "direct-download": throw PlaybackIssue.throttled
@@ -1263,7 +1321,7 @@ final class Service {
   }
   #endif
 
-  func login(email: String?, secret: String, confirming: @MainActor () -> Void = {}) async throws -> Viewer {
+  func login(email: String?, secret: String, replacement: String? = nil, confirming: @MainActor () -> Void = {}) async throws -> Viewer {
     struct Login: Decodable { let csrfToken: String }
     #if os(iOS) || os(macOS)
     if emailOnly && (email?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false || secret.isEmpty) {
@@ -1272,11 +1330,13 @@ final class Service {
     #endif
     #if (os(iOS) && !(DEBUG && targetEnvironment(simulator))) || (os(macOS) && !WWP_LOCAL_TESTS)
     guard let email else { throw LoginIssue.invalidEmailInput }
-    let issued: Login = try await request("auth/email-login", body: ["email": email, "password": secret])
+    var credentials = ["email": email, "password": secret]
+    credentials["replaceDevice"] = replacement
+    let issued: Login = try await request("auth/email-login", body: credentials)
     #else
-    let issued: Login = try await request(
-      email == nil ? "auth/login" : "auth/email-login",
-      body: email.map { ["email": $0, "password": secret] } ?? ["passcode": secret])
+    var credentials = email.map { ["email": $0, "password": secret] } ?? ["passcode": secret]
+    credentials["replaceDevice"] = replacement
+    let issued: Login = try await request(email == nil ? "auth/login" : "auth/email-login", body: credentials)
     #endif
     do {
       try Task.checkCancellation()

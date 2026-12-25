@@ -4,7 +4,8 @@ import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import type { TableClient } from "@azure/data-tables";
+import { applySessionBatch } from "./session-table-fixture.js";
+import type { TableClient, TableTransaction } from "@azure/data-tables";
 
 import { createSessionStore } from "./session-store.js";
 
@@ -16,6 +17,9 @@ const gate = () => {
 };
 
 class VersionedTable {
+  async submitTransaction(actions: TableTransaction["actions"]) {
+    applySessionBatch(this.records, actions, false);
+  }
   records = new Map<string, Record<string, unknown>>();
   updateAttempts = 0;
   beforeUpdate?: () => Promise<void>;
@@ -169,7 +173,7 @@ test("separate local processes preserve all concurrently created session records
   const script = `
     import { createSessionStore } from ${JSON.stringify(moduleUrl)};
     const store = createSessionStore({ backend: "local", localDataDir: ${JSON.stringify(dir)} });
-    await Promise.all(Array.from({length: 20}, () => store.create({role:"member",memberId:"isolated",memberName:"test"})));
+    await Promise.all(Array.from({length: 20}, () => store.create({role:"member",memberId:"isolated",memberName:"test"}, {}, undefined, { installation:"same-browser", device:"Browser" })));
   `;
   async function childRun() {
     const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "--eval", script], { stdio: ["ignore", "ignore", "pipe"] });

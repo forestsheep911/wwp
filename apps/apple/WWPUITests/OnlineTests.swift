@@ -121,6 +121,46 @@ final class OnlineTests: XCTestCase {
   }
 
   @MainActor
+  func testLoginDevices() throws {
+    let app = try launchFixture(arguments: ["-emailOnlyFixture"])
+    app.textFields["email"].tap()
+    app.textFields["email"].typeText("viewer@example.test")
+    app.secureTextFields["secret"].tap()
+    app.secureTextFields["secret"].typeText("123456")
+    app.buttons["login"].tap()
+    let replacement = app.buttons["replaceLogin"]
+    XCTAssertTrue(replacement.waitForExistence(timeout: 8))
+    XCTAssertFalse(replacement.isEnabled)
+    app.buttons["choice-old000"].tap()
+    XCTAssertTrue(replacement.isEnabled)
+    app.buttons["取消登录"].tap()
+    XCTAssertTrue(replacement.waitForNonExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["login"].isEnabled)
+    app.secureTextFields["secret"].tap()
+    app.secureTextFields["secret"].typeText("123456")
+    app.buttons["login"].tap()
+    XCTAssertTrue(replacement.waitForExistence(timeout: 8))
+    XCTAssertFalse(replacement.isEnabled)
+    app.buttons["choice-old001"].tap()
+    replacement.tap()
+    XCTAssertTrue(app.buttons["work-test/item"].waitForExistence(timeout: 8))
+    declineFixturePasswordSave(app, alertWait: 5)
+    app.buttons["tab-profile"].tap()
+    app.buttons["loginDevices"].tap()
+    let other = app.buttons["revokeDevice-" + String(repeating: "b", count: 64)]
+    XCTAssertTrue(other.waitForExistence(timeout: 8))
+    XCTAssertFalse(app.buttons["revokeDevice-" + String(repeating: "a", count: 64)].exists)
+    other.tap()
+    app.alerts.buttons["取消"].tap()
+    other.tap()
+    app.alerts.buttons["确认退出"].tap()
+    XCTAssertTrue(other.waitForNonExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["已退出或失效"].waitForExistence(timeout: 6))
+    app.buttons["closeDevices"].tap()
+    logoutFromCatalog(app)
+  }
+
+  @MainActor
   func testPasscodeConfirmation() throws {
     let app = try launchFixture()
     let secret = app.secureTextFields["secret"]
