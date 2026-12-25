@@ -334,13 +334,13 @@ async function readAccess(authentication: AuthSnapshot, options: { syncIdentitie
   return auth;
 }
 
-export function checkAccess() {
+export function checkAccess(options: { syncIdentities?: boolean } = {}) {
   const generation = authGeneration;
   return serializeAuthentication(() => {
     assertAuthenticationGeneration(generation);
     // An earlier queued restoration may discover the subject in this same
     // generation. Bind to it only after rejecting superseded auth intentions.
-    return readAccess(authSnapshot());
+    return readAccess(authSnapshot(), options);
   });
 }
 

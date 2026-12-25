@@ -144,9 +144,10 @@ try {
     return (await res.json()).devices.filter((d) => d.activeCount);
   }
   async function newProfile(i) {
-    const p = await browser.newPage({
+    const context = await browser.newContext({
       viewport: { width: i === 3 ? 390 : 1280, height: 844 },
     });
+    const p = await context.newPage();
     p.setDefaultTimeout(8000);
     p.on("pageerror", (e) => errors.push(e.name));
 
@@ -175,6 +176,96 @@ try {
     (await first.request.get(origin + "/api/admin/devices")).status(),
     403,
   );
+  // Only the catalog, viewing permission and media are fixtures. The auth
+  // cookie, revocation and subsequent 401 come from the running API.
+  const watching = await second.context().newPage();
+  watching.setDefaultTimeout(8000);
+  const title = "本地设备切换测试";
+  const assetKey = "video-test";
+  const asset = {
+    assetKey,
+    title,
+    status: "ready",
+    line: "domestic",
+    preparedLines: ["domestic"],
+  };
+  let unreachable = false;
+  await watching.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) {
+      if (url.host === "file.notion.so") return;
+      return route.abort();
+    }
+    const path = url.pathname;
+
+    if (path.endsWith("/auth/check")) {
+      if (unreachable) return route.abort("internetdisconnected");
+      const response = await route.fetch();
+      if (!response.ok()) return route.fulfill({ response });
+      const body = await response.json();
+      body.member.canPlay = true;
+      return route.fulfill({ response, json: body });
+    }
+    if (path.endsWith("/public-routes"))
+      return route.fulfill({
+        json: {
+          entries: [
+            {
+              kind: "video",
+              id: "v_test",
+              key: assetKey,
+              title,
+              path: "/watch/v_test",
+              aliases: [],
+            },
+          ],
+        },
+      });
+    if (path.endsWith("/cached-assets"))
+      return route.fulfill({ json: { items: [{ asset }] } });
+    if (path.includes("/api/assets/"))
+      return route.fulfill({ json: { assetKey, asset, playable: true } });
+    if (path.endsWith("/direct-download"))
+      return route.fulfill({
+        json: {
+          assetKey,
+          title,
+          downloadUrl: "https://file.notion.so/fixture.mp4",
+          expiresAt: "2099-01-01T00:17:00.000Z",
+        },
+      });
+    return route.continue();
+  });
+  await watching.goto(origin + "/watch/v_test", {
+    waitUntil: "domcontentloaded",
+  });
+  const video = watching.locator("video").first();
+  await video.waitFor({ state: "attached" });
+  await video.evaluate(async (element) => {
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d");
+    const draw = () => {
+      if (!element.isConnected) return;
+      ctx.fillText(String(performance.now()), 10, 25);
+      requestAnimationFrame(draw);
+    };
+    draw();
+    element.muted = true;
+    element.srcObject = canvas.captureStream(10);
+    await element.play();
+  });
+  await expect
+    .poll(() => video.evaluate((v) => v.currentTime))
+    .toBeGreaterThan(0);
+  unreachable = true;
+  const failed = watching.waitForEvent("requestfailed", (r) =>
+    r.url().endsWith("/auth/check"),
+  );
+  await watching.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange")),
+  );
+  await failed;
+  await expect(video).toHaveCount(1);
   const confirm = fourth.getByRole("button", { name: "退出所选设备并登录" });
   await expect(confirm).toBeDisabled();
   await fourth.getByText("#" + ids[0].slice(0, 6), { exact: false }).click();
@@ -185,6 +276,20 @@ try {
   await fourth.getByText("#" + ids[1].slice(0, 6), { exact: false }).click();
   await confirm.click();
   await expect(profile(fourth)).toBeVisible();
+  await expect(video).toHaveCount(1);
+  const denied = await second.request.get(
+    origin + "/api/playback-admission/video-test",
+  );
+  assert.equal(denied.status(), 401);
+  assert.equal(denied.headers()["x-wwpdw-session-end"], "device_replaced");
+  unreachable = false;
+  await watching.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(watching.getByText(/新设备登录时替换了本设备/)).toBeVisible();
+  await expect(video).toHaveCount(0);
+  await watching.close();
+  console.log(
+    "PASS playback survives network loss and stops after confirmed replacement",
+  );
   await second.reload();
   await expect(email(second)).toBeVisible();
   await expect(second.getByText(/新设备登录时替换了本设备/)).toBeVisible();
@@ -331,6 +436,45 @@ try {
   console.log(
     "PASS upgrade of five existing sessions, cancellation and selective replacement",
   );
+  const reset = await newProfile(0);
+  const resetEmail = "reset@example.test";
+  await login(reset, true, resetEmail);
+  await expect(profile(reset)).toBeVisible();
+  const before = (await devices(reset))[0].id;
+  await reset.context().clearCookies();
+  await reset.evaluate(() => localStorage.clear());
+  await reset.reload();
+  await login(reset, false, resetEmail);
+  await expect(profile(reset)).toBeVisible();
+  const after = await devices(reset);
+  assert.equal(after.length, 2);
+  assert.ok(after.some((d) => d.id === before && !d.current));
+  const install = () =>
+    browser.newContext({
+      extraHTTPHeaders: { origin, "x-wwpdw-device": "android:" + randomUUID() },
+    });
+  const oldApp = await install(),
+    newApp = await install();
+  const signIn = (app, replaceDevice) =>
+    app.request.post(origin + "/api/auth/email-login", {
+      data: { email: resetEmail, password, replaceDevice },
+    });
+  assert.equal((await signIn(oldApp)).status(), 200);
+  const appId = (await devices(oldApp)).find((d) => d.current).id;
+  const limit = await signIn(newApp);
+  assert.equal(limit.status(), 409);
+  const choice = (await limit.json()).devices.find(
+    (d) => d.suffix === appId.slice(0, 6),
+  );
+  assert.equal((await signIn(newApp, choice.replaceDevice)).status(), 200);
+  assert.equal(
+    (await oldApp.request.get(origin + "/api/auth/check")).status(),
+    401,
+  );
+  const finalDevices = await devices(newApp);
+  assert.equal(finalDevices.length, 3);
+  assert.ok(after.every((d) => finalDevices.some((f) => f.id === d.id)));
+  console.log("PASS cleared browser storage and simulated Android reinstall");
   assert.deepEqual(errors, []);
   console.log(
     "PASS four concurrent administrator profiles and scoped member removal",

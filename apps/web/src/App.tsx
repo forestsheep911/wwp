@@ -1906,24 +1906,43 @@ function CinemaApp() {
   }
 
   useEffect(() => {
-    const ticketId = playback?.admission?.ticketId;
-    if (!ticketId) return;
+    if (!playback) return;
+    const ticketId = playback.admission?.ticketId;
     const owner = playbackOwnershipRef.current;
     const token = owner.current();
     if (!token) return;
-    const keepAlive = () => {
-      if (!owner.isCurrent(token)) return;
-      void requestPlaybackAdmission(playback.assetKey, ticketId, playback.line)
-        .then(admission => { owner.adoptTicket(token, admission.ticketId); })
-        .catch(() => undefined);
+    let disposed = false;
+    let pending = false;
+    const keepAlive = async () => {
+      if (disposed || pending || !owner.isCurrent(token)) return;
+      pending = true;
+      try {
+        if (ticketId) {
+          const admission = await requestPlaybackAdmission(playback.assetKey, ticketId, playback.line);
+          owner.adoptTicket(token, admission.ticketId);
+        } else {
+          // Direct media links can outlive the login that obtained them.
+          await checkAccess({ syncIdentities: false });
+        }
+      } catch (error) {
+        // A failed network request is not a confirmed revocation.
+        if (!disposed && owner.isCurrent(token) && isUnauthorizedError(error)) {
+          handleRequestError(error, "登录已失效，请重新登录。");
+        }
+      } finally {
+        pending = false;
+      }
     };
-    const timer = window.setInterval(keepAlive, 20_000);
+    const timer = window.setInterval(keepAlive, ticketId ? 20_000 : 60_000);
     const handleVisibility = () => {
-      if (document.visibilityState === "visible") keepAlive();
+      if (document.visibilityState === "visible") void keepAlive();
     };
     document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("online", keepAlive);
     return () => {
+      disposed = true;
       window.clearInterval(timer);
+      window.removeEventListener("online", keepAlive);
       document.removeEventListener("visibilitychange", handleVisibility);
     };
   }, [playback?.admission?.ticketId, playback?.assetKey, playback?.line]);

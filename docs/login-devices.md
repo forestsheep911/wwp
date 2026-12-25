@@ -33,7 +33,7 @@
 
 在 macOS 的独立工作区使用本地 APFS 构建。网页基线 4c500d9 的构建和代理保留在 `.audit/device-base/`。验证日志保留在 `.audit/`，网页构建在 `apps/web/dist/`，Windows 交叉编译产物在 `apps/windows/bin/`。没有生成安装包或更新交付及回滚版本。
 
-本轮在 macOS 完成 API 类型检查和网页构建。Chromium 使用模拟接口验证手机和桌面宽度下的取消、替换，以及会员和管理员的设备管理。iPhone 和 Android API 37 模拟器覆盖选择旧设备、替换、取消日常移除、确认移除和本机退出。iPhone 还验证了选中后取消登录，重新输入密码时不保留上次选择。tvOS 模拟器通过遥控器验证满额时选择第二台旧设备、确认登录、日常移除和本机退出。macOS 使用本机 SwiftUI 窗口对接本地测试服务，验证取消、重新选择、替换、工具栏移除和退出，Windows 使用交叉编译和模拟 HTTP 测试。本地存储和 Azure Table 测试替身均验证了争用最后一个名额和同时替换同一台旧设备。iOS、Android、tvOS 实机、Windows 本机和真实 Azure 环境仍待验证。
+本轮在 macOS 完成 API 类型检查和网页构建。Chromium 使用模拟接口验证手机和桌面宽度下的取消、替换，以及会员和管理员的设备管理。iPhone 和 Android API 37 模拟器覆盖选择旧设备、替换、取消日常移除、确认移除和本机退出。iPhone 还验证了选中后取消登录，重新输入密码时不保留上次选择。tvOS 模拟器通过遥控器验证满额时选择第二台旧设备、确认登录、日常移除和本机退出。macOS 使用本机 SwiftUI 窗口对接本地测试服务，验证取消、重新选择、替换、工具栏移除和退出，Windows 使用交叉编译和模拟 HTTP 测试。本地存储和 Azure Table 测试替身均验证了争用最后一个名额和同时替换同一台旧设备。iOS、Android、tvOS 实机、Windows 本机仍待验证。
 
 ### 设备操作回归
 
@@ -55,7 +55,7 @@ npm install --prefix .audit/azurite --ignore-scripts --no-audit --no-fund azurit
 node --import tsx apps/api/test/device-azurite.ts .audit/azurite/node_modules/azurite/dist/src/table/main.js
 ```
 
-测试强制两个独立客户端在同一次读取结果上争用最后一个名额，检查一次 HTTP 412 版本冲突、刷新后要求用户选择、替换后同一安装的多个会话失效、其他设备保留、手动移除后可以重新登录和管理员豁免。已在 macOS 运行，Windows 和云端 Azure Table 尚未实测。
+测试强制两个独立客户端在同一次读取结果上争用最后一个名额，检查一次 HTTP 412 版本冲突、刷新后要求用户选择、替换后同一安装的多个会话失效、其他设备保留、手动移除后可以重新登录和管理员豁免。已在 macOS 运行，Windows 本机尚未实测，云端结果见下文。
 
 
 当一次替换涉及超过 98 条有效会话时，服务端先分批标记候选会话，每批通过账号行的 ETag 校验写入顺序。最后一个事务同时写入替换完成记录和新会话。没有完成记录的标记不会使旧会话失效。准备期间若发生新登录，服务端会重新核对选择。存储维护时，仍有会话引用的 `replacement-` 完成记录必须保留。启用此流程前应确保所有 API 实例均能识别这些记录。
@@ -80,3 +80,24 @@ xcrun swiftc -DWWP_LOCAL_TESTS -parse-as-library -swift-version 5 "${files[@]}" 
   apps/apple/MacDeviceUIChecks.swift -o .local-data/apple/MacDeviceUIChecks &&
   node --import tsx apps/apple/test-online.mjs --mac --device-ui
 ```
+
+## 2026-12-24 上线前检查
+
+在仓库根目录使用已登录的 Azure CLI 身份。此 Mac 在命令进程中指定 AZURE_CONFIG_DIR="$HOME/.azure-boccaro"。以下两个脚本分别接受存储账号、存储账号与表名。
+
+```text
+node --import tsx apps/api/test/device-azurite.ts --live-isolated <account>
+node --import tsx apps/api/test/device-inventory.ts <account> <table>
+```
+
+- 云端测试新建随机表，已验证两个客户端争抢最后一个名额只有一个成功、指定替换使同一安装的两个会话失效、其他设备保留、主动释放后重新登录和管理员豁免。测试结束已核实表被清理。异常中断时按当次日志的完整表名核实归属及清理结果，禁止按前缀批量删除。198 条会话压力场景只在本地 Azurite 验证。
+- 第二条命令仅用于切换前只读估算。北京时间 01:07 共发现 5 个会员账号的 13 条候选会话，均无安装编号。逐条计算时有 2 个账号可能超过上限。统计排除了过期、撤销和代次失效记录，未核对账号删除和密码版本，同一设备可能重复，只作上界参考。遇到待完成的替换记录应停止估算。保留历史登录，由本人选择要退出的设备。
+- macOS 上的 Chromium 与本地 BFF、API 联测使用合成视频，模拟登录检查断网，恢复后确认替换原因及播放器卸载。网页播放票据每 20 秒续期，直链每 60 秒检查，恢复联网或页面重新可见也会检查。网络错误保留播放。后台计时器可能延后，已签发直链仍可能有效，原生端需等下一次受保护请求发现撤销。
+- 浏览器清除 Cookie 和本地存储后重新登录会新增名额。用新 Android 安装编号模拟重装，第四台需选旧设备后才能进入。真机重装需另测系统备份恢复是否沿用编号。
+
+## 发布顺序与回滚
+
+1. 获准合并后从 main 发布。重新确认当前生产 API 修订、网页构建来源、静态资源和 BFF，留存可恢复版本。先用空 VITE_API_BASE_URL 重建原版，逐字节核对线上 JS/CSS，再构建目标版本。
+2. 先备齐能处理 409 DEVICE_LIMIT 的网页、BFF 和原生客户端。发布前验证旧版遇到满额能通过升级或已登录网页释放名额。旧版可能仅显示登录失败，升级渠道和提示未就绪时暂缓切换。
+3. 按 infra/deploy-api-containerapp 的对应平台脚本发布 API，切换期间暂停新增登录与设备变更，排空旧写入，避免两版同时签发。随后按 infra/deploy-web-staticapp 发布网页和 BFF，核验公开 JS/CSS 字节、BFF 版本及 API 活跃修订，再开放登录并跟进原生版本。使用专用测试账号复核第四台选择、取消、旧端 401 原因、主动释放及管理员豁免。
+4. 若出现误踢、超过上限仍签发或集中登录失败，先暂停登录和设备变更。客户端故障可回退已保存的网页及 BFF，保留兼容新会话格式的 API。旧 API 可能误读 admission 记录、忽略跨批替换状态或放行已撤销会话。服务端回退前必须在隔离表验证兼容版本能识别新记录并保持撤销和限额，再切换和复测。禁止用旧快照覆盖在线会话或直接删除事务标记。

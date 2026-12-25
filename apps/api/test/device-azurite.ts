@@ -8,11 +8,49 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { AzureNamedKeyCredential, TableClient } from "@azure/data-tables";
+import { AzureCliCredential } from "@azure/identity";
+import { randomUUID } from "node:crypto";
+import {
+  AzureNamedKeyCredential,
+  TableClient,
+  TableServiceClient,
+} from "@azure/data-tables";
 import { DeviceLimitError } from "../src/login-devices.js";
 import { createSessionStore } from "../src/session-store.js";
 
 test("Azure Tables SDK: device admission and replacement across independent clients", async (t) => {
+  if (process.argv[2] === "--live-isolated") {
+    const account = process.argv[3];
+    assert.match(account, /^[a-z0-9]{3,24}$/);
+    const endpoint = "https://" + account + ".table.core.windows.net";
+    const credential = new AzureCliCredential();
+    const options = { retryOptions: { maxRetries: 0 } };
+    const service = new TableServiceClient(endpoint, credential, options);
+    const table = "wwpdevicecheck" + randomUUID().replaceAll("-", "");
+    console.log("Isolated table", table);
+    let created = false;
+    t.after(async () => {
+      if (!created) return;
+      await service.deleteTable(table);
+      for await (const entry of service.listTables({
+        queryOptions: { filter: "TableName eq '" + table + "'" },
+      })) {
+        assert.notEqual(entry.name, table, "Test table cleanup not confirmed");
+      }
+      console.log("Verified isolated table cleanup");
+    });
+    await service.createTable(table, {
+      onResponse: (response) => {
+        created = response.status === 201 || response.status === 204;
+      },
+    });
+    assert.ok(created, "Refusing to use an existing table");
+    await checkDevices(
+      () => new TableClient(endpoint, table, credential, options),
+      false,
+    );
+    return;
+  }
   assert.ok(process.argv[2], "Provide the local azurite-table JS entry");
   const account = "devicefixture";
   const key = randomBytes(64).toString("base64");
@@ -101,6 +139,10 @@ test("Azure Tables SDK: device admission and replacement across independent clie
       { allowInsecureConnection: true, retryOptions: { maxRetries: 0 } },
     );
   await client().createTable();
+  await checkDevices(client, true);
+});
+
+async function checkDevices(client: () => TableClient, stress: boolean) {
   const clients = [client(), client()];
   const stores = clients.map((tableClient) =>
     createSessionStore({ backend: "azure", tableClient }),
@@ -188,6 +230,7 @@ test("Azure Tables SDK: device admission and replacement across independent clie
   assert.equal((await stores[1].listForSubject(admin)).length, 4);
   assert.equal((await stores[1].listForSubject(member)).length, 3);
 
+  if (!stress) return;
   // A single installation can outgrow the Azure transaction operation limit.
   const many = [desktop];
   while (many.length < 198) many.push(await login("desktop", many.length % 2));
@@ -242,10 +285,14 @@ test("Azure Tables SDK: device admission and replacement across independent clie
   assert.equal((await stores[0].listForSubject(member)).length, 3);
   const history = await stores[0].devices(member, admitted.id);
   assert.equal(history.find((d) => d.device === "desktop")?.activeCount, 0);
-  await stores[1].revokeDevice(member, admitted.record.deviceId!, winner.value.id);
+  await stores[1].revokeDevice(
+    member,
+    admitted.record.deviceId!,
+    winner.value.id,
+  );
   const fresh = await login("desktop");
   assert.ok(await stores[1].authenticate(fresh.cookieValue));
   assert.equal(await stores[1].authenticate(desktop.cookieValue), undefined);
   const returned = await stores[1].devices(member, fresh.id);
-  assert.equal(returned.find(d => d.device === "desktop")?.activeCount, 1);
-});
+  assert.equal(returned.find((d) => d.device === "desktop")?.activeCount, 1);
+}
