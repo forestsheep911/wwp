@@ -27,6 +27,7 @@
       <DockPanel x:Name="Browse" Visibility="Collapsed">
         <DockPanel DockPanel.Dock="Top" Margin="0,0,0,18">
           <Button DockPanel.Dock="Right" Content="退出登录" Click="SignOut"/>
+          <Button DockPanel.Dock="Right" Content="登录设备" Click="OpenDevices"/>
           <Button x:Name="Zone" DockPanel.Dock="Right" Content="专区" Visibility="Collapsed" Click="SwitchZone"/>
           <Button x:Name="SwitchShelf" DockPanel.Dock="Right" Content="在线片单" Visibility="Collapsed" Click="ToggleShelf"/>
           <Button x:Name="SiteHistory" DockPanel.Dock="Right" Content="站点续播" Visibility="Collapsed" Click="OpenSiteHistory"/>

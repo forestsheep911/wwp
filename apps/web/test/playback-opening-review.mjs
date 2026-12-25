@@ -52,9 +52,7 @@ async function scenario(name, run, { billingEnabled = false, blockPopup = false,
       adminSignedIn = true;
       body = { auth: { ok: true, role: "admin" }, csrfToken: "fixture" };
     } else if (path.endsWith("/auth/check")) body = { ok: true, role: "member", csrfToken: "fixture", member: { id: "test", name: "测试" } };
-    else if (path.endsWith("/auth/sessions")) body = {
-      sessions: [{ id: "test-session", current: true, device: "测试浏览器", lastSeenAt: "2026-12-09T00:00:00Z" }]
-    };
+    else if (path.endsWith("/auth/devices")) body = { devices: [] };
     else if (path.endsWith("/public-routes")) body = { entries };
     else if (path === `/api/library-assets/${workKey}`) body = { result: work };
     else if (path.endsWith("/credit-policy")) body = { billingEnabled, unitSymbol: "🍀", playbackReplayFreeHours: 168 };
@@ -139,10 +137,14 @@ try {
     await expect(page.getByRole("link", { name: /片库统计/ })).toBeVisible();
     await expect(page.locator('a[href="/now-playing"]')).toHaveCount(0);
     await expect(page.locator('a[href="/profile/usage"]')).toHaveCount(0);
+    await page.route("**/api/auth/devices", route => route.fulfill({
+      status: 503, json: { error: "设备服务暂时不可用" }
+    }), { times: 1 });
     await page.getByRole("button", { name: /^账号与设备/ }).click();
     const accountSettings = page.getByRole("dialog", { name: "账号与设备" });
-    await expect(accountSettings.getByText("已登录的设备", { exact: true })).toBeVisible();
-    await expect(accountSettings.getByText("测试浏览器（当前设备）", { exact: true })).toBeVisible();
+    await expect(accountSettings.getByRole("alert")).toHaveText(/^设备服务暂时不可用/);
+    await accountSettings.getByRole("button", { name: "重试" }).click();
+    await expect(accountSettings.getByText("暂无符合条件的设备", { exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(accountSettings).toHaveCount(0);
     await page.getByRole("link", { name: /^求片/ }).click();

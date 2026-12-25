@@ -77,7 +77,7 @@ public partial class CatalogWindow : Window
         try { await action(); }
         catch (PlaybackError e) { Notice.Text = e.Message; }
         catch (OperationCanceledException) when (pending?.IsCancellationRequested == true) { Notice.Text = "已取消播放。"; }
-        catch (SessionExpired error) { Reset(Browse.IsVisible ? "登录已过期，请重新登录。" : CatalogClient.LoginFailure(error), Access.IsVisible); }
+        catch (SessionExpired error) { Reset(error.Notice ?? (Browse.IsVisible ? "登录已过期，请重新登录。" : CatalogClient.LoginFailure(error)), Access.IsVisible); }
         catch (Exception error) when (Access.IsVisible)
         {
             Reset(CatalogClient.LoginFailure(error), true);
@@ -147,6 +147,33 @@ public partial class CatalogWindow : Window
             SignIn(sender, e);
     }
 
+    private string SelectReplacement(CatalogClient.DeviceLimit limit)
+    {
+        var list = new StackPanel { Margin = new Thickness(18) };
+        var dialog = new Window {
+            Owner = this, Title = "已达到 3 台设备上限", Width = 510, Height = 400,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Background, Foreground = Foreground,
+            Content = new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }
+        };
+        list.Children.Add(new TextBlock { Text = limit.Remaining > 1 ? $"还需选择 {limit.Remaining} 台，选齐后才会退出。" : "选择一台旧设备退出，为本机腾出名额。" });
+        string? choice = null;
+        foreach (var device in limit.Devices)
+        {
+            var title = $"{device.Device} #{device.Suffix}";
+            var button = new Button { Content = $"{title} · 最近活跃 {device.LastSeenAt.LocalDateTime:g}" };
+            button.Click += (_, _) => {
+                if (limit.Remaining == 1 && MessageBox.Show(dialog, $"退出所选设备并登录本机？最后选择的是 {title}。",
+                    "确认退出", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+                choice = device.ReplaceDevice;
+                dialog.DialogResult = true;
+            };
+            list.Children.Add(button);
+        }
+        list.Children.Add(new Button { Content = "取消登录", IsCancel = true });
+        if (dialog.ShowDialog() != true || choice == null || closed) throw new LoginCancelled();
+        return choice;
+    }
+
     private async void SignIn(object sender, RoutedEventArgs e)
     {
         if (busy || closed || !Access.IsVisible || loginWait != null) return;
@@ -158,9 +185,23 @@ public partial class CatalogWindow : Window
         await Run(async () => {
             client = new CatalogClient(Origin);
             string name;
-            try { name = await AwaitLogin(token => client.Login(address, Secret.Password, token), restoring: false); }
+            try
+            {
+                string? replacement = null;
+                while (true)
+                {
+                    try {
+                        name = await AwaitLogin(token => client.Login(address, Secret.Password, token, replacement), restoring: false);
+                        break;
+                    }
+                    catch (CatalogClient.LimitReached error) when (!closed) {
+                        replacement = SelectReplacement(error.Limit);
+                    }
+                }
+            }
             catch (LoginCancelled)
             {
+                Secret.Clear();
                 Reset("已取消登录。", true);
                 return;
             }
@@ -211,6 +252,59 @@ public partial class CatalogWindow : Window
             Application.Current?.Shutdown();
         }
     }
+    private async void OpenDevices(object sender, RoutedEventArgs e) => await Run(async () =>
+    {
+        if (client is not { } source) return;
+        while (!closed && source == client)
+        {
+            var devices = await source.Devices();
+            if (closed || source != client) return;
+            Notice.Text = "";
+            var list = new StackPanel { Margin = new Thickness(18) };
+            var dialog = new Window {
+                Owner = this, Title = "登录设备", Width = 510, Height = 540,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                Background = Background, Foreground = Foreground,
+                Content = new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }
+            };
+            CatalogClient.LoginDevice? target = null;
+            var refresh = new Button { Content = "刷新", HorizontalAlignment = HorizontalAlignment.Right };
+            refresh.Click += (_, _) => dialog.DialogResult = true;
+            list.Children.Add(refresh);
+            var used = devices.Count(item => item.ActiveCount > 0);
+            var quota = source.Administrator ? "管理员不限数量" : used > 3 ? $"请移除 {used - 3} 台旧设备" : "最多 3 台";
+            list.Children.Add(new TextBlock { Text = $"已登录 {used} 台 · {quota}" });
+            foreach (var item in devices)
+            {
+                var state = item.Current ? "当前设备" : item.Removable ? "已登录" : "已退出或失效";
+                list.Children.Add(new TextBlock { Text = item.Title + "   ·   " + state,
+                    FontWeight = FontWeights.Bold, Margin = new Thickness(0, 14, 0, 4) });
+                if (item.Logins.FirstOrDefault() is { } recent)
+                    list.Children.Add(new TextBlock { Text = $"最近登录 {recent.CreatedAt.LocalDateTime:g}" });
+                list.Children.Add(new TextBlock { Text = $"最近活跃 {item.LastSeenAt.LocalDateTime:g}" });
+                var history = new StackPanel();
+                foreach (var login in item.Logins)
+                {
+                    var method = login.Provider switch { "password" => "密码", "passcode" => "通行码", _ => "其他" };
+                    var status = login.Status switch { "active" => "已登录", "revoked" => "已退出", _ => "已失效" };
+                    history.Children.Add(new TextBlock { Text = $"{login.CreatedAt.LocalDateTime:g} · {method} · {status}" });
+                }
+                list.Children.Add(new Expander { Header = "登录记录", Content = history, Foreground = Foreground });
+                if (!item.Removable) continue;
+                var remove = new Button { Content = "退出此设备", HorizontalAlignment = HorizontalAlignment.Left };
+                remove.Click += (_, _) => {
+                    if (MessageBox.Show(dialog, $"结束本账号在 {item.Title} 上的全部登录？", "确认退出",
+                        MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+                    target = item;
+                    dialog.DialogResult = true;
+                };
+                list.Children.Add(remove);
+            }
+            if (dialog.ShowDialog() != true || closed || source != client) return;
+            if (target != null) await source.RevokeDevice(target);
+        }
+    });
+
     private async void SignOut(object sender, RoutedEventArgs e)
     {
         if (!busy && !closed) await EndSession();
@@ -345,7 +439,7 @@ public partial class CatalogWindow : Window
             if (!closed && client == source && image.Tag == request && image.DataContext == row)
                 image.Source = cover;
         }
-        catch (SessionExpired) { if (!closed && client == source && !busy) Reset("登录已过期，请重新登录。"); }
+        catch (SessionExpired error) { if (!closed && client == source && !busy) Reset(error.Notice ?? "登录已过期，请重新登录。"); }
         catch (Exception) { /* A missing or unreadable thumbnail leaves the placeholder visible. */ }
         finally { if (image.Tag == request) image.Tag = null; }
     }

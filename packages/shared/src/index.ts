@@ -953,6 +953,7 @@ export interface CachedAssetsResponse {
 export type AccessRole = "admin" | "member";
 
 export interface AuthCheckResponse {
+  reviewDevices?: boolean;
   ok: true;
   role: AccessRole;
   member?: {

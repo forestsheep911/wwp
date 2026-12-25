@@ -104,6 +104,7 @@ import {
   OssPreparationCleanupClaimedError,
   type OssPreparationJob
 } from "./oss-preparation-store.js";
+import { DeviceLimitError, deviceHint, memberDeviceLimit } from "./login-devices.js";
 import { createSessionStore, SessionGenerationChangedError, type AuthenticatedSession, type SessionIssuanceTicket, type SessionSubject } from "./session-store.js";
 import { inferVideoCodec, videoCodecForAsset } from "./playback-codec.js";
 import { PlaybackAdmissionQueue, playbackRequiresLocalAdmission } from "./playback-admission.js";
@@ -635,7 +636,12 @@ async function requireAccess(
     return undefined;
   }
 
-  const session = await sessionStore.authenticate(readCookie(request));
+  const hint = context.path === "/api/auth/check" && request.method === "GET"
+    ? deviceHint(request.headers["x-wwpdw-device"], requestDevice(request).device, request.headers["x-wwpdw-model"]) : undefined;
+  let ended: string | undefined;
+  const session = await sessionStore.authenticate(readCookie(request), hint, reason => {
+    if (reason === "device_replaced" || reason === "device_logout" || reason === "admin_revoked") ended = reason;
+  });
   const identity = await identityForSession(session);
   if (!identity) {
     if (session) await sessionStore.revoke(session.id, "member_unavailable");
@@ -643,6 +649,10 @@ async function requireAccess(
       requestId: context.requestId,
       path: context.path
     });
+    if (ended) {
+      response.setHeader("x-wwpdw-session-end", ended);
+      response.setHeader("Cache-Control", "no-store");
+    }
     sendJson(response, 401, { error: "Access key did not match." });
     return undefined;
   }
@@ -735,13 +745,22 @@ async function sendAuthenticatedSession(
   statusCode: number,
   identity: AccessIdentity,
   payload: Record<string, unknown>,
-  ticket: SessionIssuanceTicket
+  ticket: SessionIssuanceTicket,
+  context: RequestContext,
+  replaceDevice?: unknown
 ) {
   const device = requestDevice(request);
   try {
-    const issued = await sessionStore.create(sessionSubject(identity), { ipAddress: requestIp(request), device: device.device, userAgent: device.userAgent }, ticket);
+    const issued = await sessionStore.create(sessionSubject(identity), { ipAddress: requestIp(request), device: device.device, userAgent: device.userAgent }, ticket,
+      deviceHint(request.headers["x-wwpdw-device"], device.device, request.headers["x-wwpdw-model"]), replaceDevice);
+    await recordLoginAudit(request, identity, context);
     sendJson(response, statusCode, { ...payload, auth: authPayload(identity), csrfToken: issued.csrfToken }, { "Set-Cookie": sessionCookie(issued.cookieValue, issued.record.idleExpiresAt) });
   } catch (error) {
+    if (error instanceof DeviceLimitError) {
+      sendJson(response, 409, { code: "DEVICE_LIMIT", error: error.message, limit: memberDeviceLimit,
+        remaining: error.remaining, devices: error.devices }, { "Cache-Control": "no-store" });
+      return;
+    }
     if (!(error instanceof SessionGenerationChangedError)) throw error;
     sendJson(response, 401, { error: "登录状态已变化，请重新登录。" });
   }
@@ -800,7 +819,7 @@ function loginAuditEntry(
     memberName: identity.memberName,
     ipAddress,
     ipLocation: requestLocation(request, ipAddress),
-    device: device.device,
+    device: deviceHint(request.headers["x-wwpdw-device"], device.device, request.headers["x-wwpdw-model"])?.device ?? device.device,
     userAgent: device.userAgent,
     requestId
   };
@@ -3863,7 +3882,7 @@ async function handleUpdateMemberProfile(
 }
 
 async function handleLogin(request: http.IncomingMessage, response: http.ServerResponse, context: RequestContext) {
-  const body = await readBody<{ passcode?: string }>(request);
+  const body = await readBody<{ passcode?: string; replaceDevice?: unknown }>(request);
   const passcode = body.passcode?.trim() ?? "";
   const identity = isAdminKey(passcode)
     ? (allowAdminPasscode ? { role: "admin" as const } : undefined)
@@ -3881,8 +3900,7 @@ async function handleLogin(request: http.IncomingMessage, response: http.ServerR
     sendJson(response, 401, { error: "Access key did not match." });
     return;
   }
-  await recordLoginAudit(request, verified, context);
-  await sendAuthenticatedSession(request, response, 200, verified, {}, ticket);
+  await sendAuthenticatedSession(request, response, 200, verified, {}, ticket, context, body.replaceDevice);
 }
 
 const emailAuthPaths = new Set(["/api/auth/email-register", "/api/auth/email-login", "/api/auth/forgot-password", "/api/auth/reset-password"]);
@@ -3908,7 +3926,7 @@ function emailAuthAllowed(key: string, limit: number) {
 async function handleEmailAuth(request: http.IncomingMessage, response: http.ServerResponse, context: RequestContext) {
   response.setHeader("Cache-Control", "no-store");
   const action = context.path;
-  const body = await readBody<{ email?: unknown; password?: unknown; name?: unknown; token?: unknown }>(request);
+  const body = await readBody<{ email?: unknown; password?: unknown; name?: unknown; token?: unknown; replaceDevice?: unknown }>(request);
   const email = normalizedEmail(body.email);
   const recovery = action === "/api/auth/forgot-password";
   const reset = action === "/api/auth/reset-password";
@@ -3973,8 +3991,7 @@ async function handleEmailAuth(request: http.IncomingMessage, response: http.Ser
       sendJson(response, 401, { error: "登录状态已变化，请重新登录。" });
       return;
     }
-    await recordLoginAudit(request, identity, context);
-    await sendAuthenticatedSession(request, response, registration ? 201 : 200, identity, {}, ticket);
+    await sendAuthenticatedSession(request, response, registration ? 201 : 200, identity, {}, ticket, context, body.replaceDevice);
   } finally {
     activeEmailAuth -= 1;
   }
@@ -4071,13 +4088,12 @@ async function handleResetMemberPasscode(
     sendJson(response, 401, { error: "登录状态已变化，请重新登录。" });
     return;
   }
-  await recordLoginAudit(request, identity, context);
   logInfo("api.auth.passcode_reset", {
     requestId: context.requestId,
     memberId: result.code.id,
     durationMs: durationMs(startedAt)
   });
-  await sendAuthenticatedSession(request, response, 200, verified, { code: result.code }, ticket);
+  await sendAuthenticatedSession(request, response, 200, verified, { code: result.code }, ticket, context);
 }
 
 function creditUsagePayload(usage: MemberCreditUsageList): MemberCreditUsageResponse {
@@ -5447,7 +5463,12 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
         role: identity?.role,
         memberId: identity?.memberId
       });
-      sendJson(response, 200, { ...authPayload(identity!), csrfToken: context.session!.csrfToken });
+      // Only sessions issued before device admission need a migration check.
+      const reviewDevices = context.session!.reviewDevices &&
+        (await sessionStore.devices(sessionSubject(identity!), context.session!.id))
+          .filter(device => device.activeCount > 0).length > memberDeviceLimit;
+      sendJson(response, 200, { ...authPayload(identity!), csrfToken: context.session!.csrfToken,
+        ...(reviewDevices && { reviewDevices: true }) });
       return;
     }
 
@@ -5463,20 +5484,39 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
       return;
     }
 
+    const devicesRoute = /^\/api\/(auth|admin)\/devices(?:\/([a-f0-9]{64}))?$/.exec(pathname);
+    if (devicesRoute) {
+      const admin = devicesRoute[1] === "admin";
+      if (admin && !requireAdmin(identity, response, context)) return;
+      const owner = admin ? undefined : sessionSubject(identity!);
+      const current = context.session!.id;
+      response.setHeader("Cache-Control", "no-store");
+      if (request.method === "GET" && !devicesRoute[2]) {
+        const devices = await sessionStore.devices(owner, current,
+          admin ? async subject => Boolean(await identityForSession({ subject })) : undefined);
+        sendJson(response, 200, { devices });
+      } else if (request.method === "DELETE" && devicesRoute[2]) {
+        const result = await sessionStore.revokeDevice(owner, devicesRoute[2], current);
+        if (!result) sendJson(response, 404, { error: "设备已退出或不存在。" });
+        else sendJson(response, 200, result, result.self ? { "Set-Cookie": clearSessionCookie() } : {});
+      } else sendJson(response, 405, { error: "Method not allowed." });
+      return;
+    }
+
     if (request.method === "GET" && pathname === "/api/auth/sessions") {
       const subject = sessionSubject(identity!);
       const sessions = (await sessionStore.listForSubject(subject)).filter(({ subject: sessionOwner }) => {
         if (subject.role !== "member" || !subject.passwordVersion) return true;
         return sessionOwner.role === "member" && sessionOwner.passwordVersion === subject.passwordVersion;
       });
-      sendJson(response, 200, { sessions: sessions.map(({ secretHash, csrfToken, ...session }) => ({ ...session, current: session.id === context.session!.id })) });
+      sendJson(response, 200, { sessions: sessions.map(({ secretHash, csrfToken, pendingReplacement, deviceLimitChecked, ...session }) => ({ ...session, current: session.id === context.session!.id })) });
       return;
     }
 
     if (request.method === "GET" && pathname === "/api/admin/sessions") {
       if (!requireAdmin(identity, response, context)) return;
       const sessions = await sessionStore.listActive();
-      sendJson(response, 200, { sessions: sessions.map(({ secretHash, csrfToken, ...session }) => session) });
+      sendJson(response, 200, { sessions: sessions.map(({ secretHash, csrfToken, pendingReplacement, deviceLimitChecked, ...session }) => session) });
       return;
     }
 

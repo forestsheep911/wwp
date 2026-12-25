@@ -1,3 +1,4 @@
+import { DeviceLimitError, deviceHint, memberDeviceLimit } from "./login-devices.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -51,11 +52,11 @@ async function fixture(t: TestContext) {
   const member: SessionSubject = { role: "member", memberId: registered.code.id, memberName: registered.code.name };
   const current = await sessions.create(member);
   const otherDevice = await sessions.create(member);
-  const holds = new Map<string, { ready: ReturnType<typeof gate>; resume: ReturnType<typeof gate> }>();
   const allHolds: Array<{ resume: ReturnType<typeof gate> }> = [];
   t.after(() => { for (const hold of allHolds) hold.resume.release(); });
   const fn = runInNewContext(`${executable}; ({${names.join(",")}})`, {
     Date, adminKey: "isolated-configured-key", SessionGenerationChangedError,
+    DeviceLimitError, deviceHint, memberDeviceLimit,
     sessionStore: sessions, accessStore: access, readCookie, csrfValid, requestOrigin, sessionCookie,
     readBody: async (request: http.IncomingMessage) => {
       const chunks: Buffer[] = [];
@@ -64,8 +65,6 @@ async function fixture(t: TestContext) {
     },
     isAdminKey: () => false,
     recordLoginAudit: async (request: http.IncomingMessage, identity: AccessIdentity) => {
-      const hold = holds.get(request.url ?? "");
-      if (hold) { holds.delete(request.url ?? ""); hold.ready.release(); await hold.resume.promise; }
       await access.recordLoginAudit({ id: randomUUID(), at: new Date().toISOString(), role: identity.role, memberId: identity.memberId });
     },
     requestDevice: () => ({ device: "isolated-http-test" }), requestIp: () => "127.0.0.1",
@@ -102,7 +101,18 @@ async function fixture(t: TestContext) {
   });
   return {
     dir, access, sessions, member, current, otherDevice, request,
-    holdAudit: (route: string) => { const hold = { ready: gate(), resume: gate() }; holds.set(route, hold); allHolds.push(hold); return hold; },
+    holdIssuance: () => {
+      const hold = { ready: gate(), resume: gate() };
+      allHolds.push(hold);
+      const create = sessions.create.bind(sessions);
+      sessions.create = async (...args) => {
+        sessions.create = create;
+        hold.ready.release();
+        await hold.resume.promise;
+        return create(...args);
+      };
+      return hold;
+    },
     holdCapture: () => {
       const hold = { ready: gate(), resume: gate() }; allHolds.push(hold);
       const capture = sessions.captureSubjectGeneration.bind(sessions);
@@ -129,7 +139,7 @@ function cookieValue(response: Response) {
 
 test("a login validated with the old passcode cannot issue a session after a successful reset", async (t) => {
   const f = await fixture(t);
-  const hold = f.holdAudit("/api/auth/login");
+  const hold = f.holdIssuance();
   const pending = f.request("/api/auth/login", { passcode: credentials.before });
   await hold.ready.promise;
   const reset = await f.reset();
@@ -161,7 +171,7 @@ test("a reset between the first credential read and generation capture cannot bl
 for (const route of ["/api/auth/passcode", "/api/member/profile"]) {
   test(`${route} fences pending logins while preserving the current session and CSRF`, async (t) => {
     const f = await fixture(t);
-    const hold = f.holdAudit("/api/auth/login");
+    const hold = f.holdIssuance();
     const pending = f.request("/api/auth/login", { passcode: credentials.before });
     await hold.ready.promise;
     const changed = await f.request(route, { currentPasscode: credentials.before, newPasscode: credentials.after }, true);
@@ -179,7 +189,7 @@ for (const route of ["/api/auth/passcode", "/api/member/profile"]) {
 
 test("subject-wide revocation fences an older login but permits a newly verified login afterwards", async (t) => {
   const f = await fixture(t);
-  const hold = f.holdAudit("/api/auth/login");
+  const hold = f.holdIssuance();
   const pending = f.request("/api/auth/login", { passcode: credentials.before });
   await hold.ready.promise;
   await f.sessions.revokeSubject(f.member, f.current.id, "logout_all");

@@ -97,11 +97,11 @@ public partial class CatalogWindow
                 Secret.Clear();
                 SaveSession();
             }
-            catch (SessionExpired)
+            catch (SessionExpired error)
             {
                 AccountStorage.Forget();
                 RetryRestore.Visibility = ForgetRestore.Visibility = Visibility.Collapsed;
-                Reset("登录已过期，请重新登录。", true);
+                Reset(error.Notice ?? "登录已过期，请重新登录。", true);
                 return;
             }
             catch (Exception error)

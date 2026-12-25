@@ -71,12 +71,20 @@ const backendWakeMaxAttempts = 4;
 const backendWakeRetryDelayMs = 1_000;
 let backendWakePromise: Promise<boolean> | undefined;
 
+export class DeviceLimitError extends Error {
+  constructor(readonly devices: Array<{ device: string; suffix: string; lastSeenAt: string; replaceDevice: string }>,
+    readonly remaining: number) {
+    super("最多同时登录 3 台设备");
+  }
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
     readonly statusCode: number,
     readonly requestId: string,
-    readonly retryAfterMs = 0
+    readonly retryAfterMs = 0,
+    readonly sessionEnd?: string
   ) {
     super(message);
     this.name = "ApiError";
@@ -198,6 +206,28 @@ async function waitForAuthenticationBackend(authentication: AuthSnapshot) {
   if (!ready) throw new ApiError("服务暂时不可用，请稍后重试。", 503, "cold-start-readiness");
 }
 
+let volatileDevice: string | undefined;
+function webDevice(id: string) {
+  const model = navigator.userAgent.match(/Android [^;()]+; ([^;()]+?)(?: Build\/[^;()]*)?[;)]/)?.[1];
+  return { "x-wwpdw-device": "web:" + id,
+    ...(model && /^[A-Za-z0-9][A-Za-z0-9 .,()+_-]{0,47}$/.test(model) && model !== "K" ? { "x-wwpdw-model": model } : {}) };
+}
+function deviceHeaders(url: string): Record<string, string> {
+  if (!/\/api\/auth\/(?:login|email-login|email-register|check)$/.test(url)) return {};
+  const key = "wwp.installation.v1";
+  try {
+    const stored = localStorage.getItem(key);
+    if (stored && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(stored)) {
+      return webDevice(stored);
+    }
+    volatileDevice ??= globalThis.crypto?.randomUUID?.();
+    if (volatileDevice) localStorage.setItem(key, volatileDevice);
+  } catch {
+    volatileDevice ??= globalThis.crypto?.randomUUID?.();
+  }
+  return volatileDevice ? webDevice(volatileDevice) : {};
+}
+
 function createRequestId() {
   return globalThis.crypto?.randomUUID?.() ?? `req_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -220,6 +250,7 @@ async function request<T>(url: string, init?: RequestInit, options: { inAuthQueu
       headers: {
         "Content-Type": "application/json",
         "x-request-id": requestId,
+        ...deviceHeaders(url),
         ...(unsafeRequest && csrfToken ? { "x-wwpdw-csrf-token": csrfToken } : {}),
         ...init?.headers
       }
@@ -228,6 +259,10 @@ async function request<T>(url: string, init?: RequestInit, options: { inAuthQueu
 
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
+      if (response.status === 409 && payload.code === "DEVICE_LIMIT" && Array.isArray(payload.devices)) {
+        assertAuthentication(authentication);
+        throw new DeviceLimitError(payload.devices, payload.remaining);
+      }
       const retryAfter = response.headers.get("Retry-After");
       const retryAfterMs = retryAfter
         ? (/^\d+(\.\d+)?$/.test(retryAfter) ? Number(retryAfter) * 1000 : Math.max(0, Date.parse(retryAfter) - Date.now()))
@@ -236,7 +271,8 @@ async function request<T>(url: string, init?: RequestInit, options: { inAuthQueu
         payload.error ?? `Request failed with ${response.status}`,
         response.status,
         responseRequestId,
-        Number.isFinite(retryAfterMs) ? retryAfterMs : 0
+        Number.isFinite(retryAfterMs) ? retryAfterMs : 0,
+        response.status === 401 ? response.headers.get("x-wwpdw-session-end") ?? undefined : undefined
       );
     }
 
@@ -298,13 +334,13 @@ async function readAccess(authentication: AuthSnapshot, options: { syncIdentitie
   return auth;
 }
 
-export function checkAccess() {
+export function checkAccess(options: { syncIdentities?: boolean } = {}) {
   const generation = authGeneration;
   return serializeAuthentication(() => {
     assertAuthenticationGeneration(generation);
     // An earlier queued restoration may discover the subject in this same
     // generation. Bind to it only after rejecting superseded auth intentions.
-    return readAccess(authSnapshot());
+    return readAccess(authSnapshot(), options);
   });
 }
 
@@ -312,8 +348,8 @@ export function login(passcode: string) {
   return authenticateCredentials("/api/auth/login", { passcode });
 }
 
-export function loginWithEmail(email: string, password: string) {
-  return authenticateCredentials("/api/auth/email-login", { email, password });
+export function loginWithEmail(email: string, password: string, replaceDevice?: string) {
+  return authenticateCredentials("/api/auth/email-login", { email, password, ...(replaceDevice ? { replaceDevice } : {}) });
 }
 
 export function registerWithEmail(email: string, password: string, name: string) {
@@ -403,22 +439,32 @@ export function logout() {
   });
 }
 
-export interface BrowserSession {
+export interface LoginDevice {
   id: string;
-  createdAt: string;
-  lastSeenAt: string;
-  idleExpiresAt: string;
-  device?: string;
-  ipAddress?: string;
+  device: string;
+  legacy: boolean;
+  account: string;
+  memberId?: string;
   current: boolean;
+  activeCount: number;
+  lastSeenAt: string;
+  logins: Array<{
+    createdAt: string;
+    provider?: "password" | "passcode" | "oauth";
+    status: "active" | "revoked" | "expired";
+    revokedAt?: string;
+  }>;
 }
 
-export function listSessions(signal?: AbortSignal) { return request<{ sessions: BrowserSession[] }>(apiUrl("/api/auth/sessions"), { signal }); }
-export function revokeSession(id: string) {
+export function listDevices(admin: boolean, signal?: AbortSignal) {
+  return request<{ devices: LoginDevice[] }>(apiUrl(admin ? "/api/admin/devices" : "/api/auth/devices"), { signal });
+}
+export function revokeDevice(id: string, admin: boolean) {
   const authentication = authSnapshot();
   return serializeAuthentication(async () => {
     assertAuthentication(authentication);
-    const response = await request<{ ok: true }>(apiUrl(`/api/auth/sessions/${encodeURIComponent(id)}`), { method: "DELETE" }, { inAuthQueue: true });
+    const path = admin ? "/api/admin/devices/" : "/api/auth/devices/";
+    const response = await request<{ self: boolean }>(apiUrl(path + encodeURIComponent(id)), { method: "DELETE" }, { inAuthQueue: true });
     assertAuthentication(authentication);
     return response;
   });
