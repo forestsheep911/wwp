@@ -1,0 +1,13 @@
+{
+  "info": {
+    "version": 1,
+    "author": "xcode"
+  },
+  "images": [
+    {
+      "filename": "brand.png",
+      "scale": "1x",
+      "idiom": "universal"
+    }
+  ]
+}
