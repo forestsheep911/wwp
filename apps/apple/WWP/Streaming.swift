@@ -1570,6 +1570,11 @@ private struct PlayControls: View {
           #if os(macOS) && WWP_LOCAL_TESTS
           .reportPlaybackFrame("stream")
           #endif
+        #if os(macOS)
+        if viewer.member?.canPlay != false, account.permits(work) {
+          MacDownloadControl(account:account,work:work,choice:choice,viewer:viewer,service:service)
+        }
+        #endif
         #if os(iOS)
         if chaptersBelow { chapterOptions(duration: entry?.duration) }
         #endif
@@ -3238,8 +3243,18 @@ struct StreamPlayer: View {
     #elseif os(macOS)
     guard account.permits(work) else { throw CancellationError() }
     #endif
-    let item = try await service.directItem(choice.key, viewer: viewer,
+    let grantedItem = try await service.directItem(choice.key, viewer: viewer,
       playbackSessionId: playbackSessionId, attempt: playbackAttempt)
+    #if os(macOS)
+    MacDownloads.shared.pause()
+    let owner = viewer.member?.id ?? (viewer.role == "admin" ? "admin" : "")
+    let stream = try await MacPlayback.open(grantedItem, cacheIdentity: owner.isEmpty ? nil :
+      [service.origin.absoluteString, viewer.role, owner, choice.key])
+    defer { stream?.close() }
+    let item = stream?.item ?? grantedItem
+    #else
+    let item = grantedItem
+    #endif
     grantStarted = nil
     try Task.checkCancellation()
     #if os(iOS)
@@ -3247,6 +3262,9 @@ struct StreamPlayer: View {
           !account.requiresParentPIN || phase != .background else { throw CancellationError() }
     #elseif os(macOS)
     guard account.permits(work) else { throw CancellationError() }
+    #endif
+    #if os(iOS)
+    item.preferredForwardBufferDuration = 180
     #endif
     let player = AVPlayer(playerItem: item)
     #if os(macOS) || os(iOS)
@@ -3343,6 +3361,28 @@ struct StreamPlayer: View {
     #if os(iOS)
     try await audioLanguage?.restore(on: player, until: loadingSince + .seconds(15))
     try Task.checkCancellation()
+    // Allow a growing contiguous range to build up on first open only.
+    // Paused AVPlayer items may stop fetching, so release on lack of progress.
+    if playbackAttempt == 1 && !keepPaused {
+      let deadline = min(loadingSince + .seconds(15), ContinuousClock.now + .seconds(12))
+      var lastGrowth = ContinuousClock.now
+      var previous = 0.0
+      while ContinuousClock.now < deadline, engine === player, player.currentItem === item,
+            player.timeControlStatus == .paused, !backgrounded, !display.pausedByViewer,
+            display.audioPause == nil, dock?.pausePending != true, dockRequestID == nil || ownsDock {
+        guard item.status != .failed, player.status != .failed else { throw PlaybackIssue.failed }
+        let end = StreamDiagnostic.contiguousEnd(at: position, ranges: item.loadedTimeRanges.map(\.timeRangeValue)) ?? position
+        let ahead = end - position
+        if ahead >= previous + 0.25 {
+          previous = ahead
+          lastGrowth = .now
+        }
+        if ahead >= 60 || end >= item.duration.seconds - 0.1 ||
+           ContinuousClock.now >= lastGrowth + .seconds(2) { break }
+        try await Task.sleep(for: .milliseconds(200))
+      }
+      try Task.checkCancellation()
+    }
     if let stop = pendingChapterStop {
       pendingChapterStop = nil
       if stop.contains(position), stop.upperBound < item.duration.seconds {
@@ -3355,11 +3395,21 @@ struct StreamPlayer: View {
       if ownsDock, let dock { dock.startWhenPrepared(player) }
       else { player.play() }
     }
+    #elseif os(macOS)
+    if let stream, retryKind == nil {
+      try await stream.prepare(at: position, since: loadingSince)
+      try Task.checkCancellation()
+      guard account.permits(work), engine === player else { throw CancellationError() }
+    }
+    player.play()
     #else
     player.play()
     #endif
     // Positioning and initial buffering share one budget until playback starts.
     var stalled = loadingSince
+    #if os(macOS)
+    if stream != nil { stalled = .now }
+    #endif
     // AVPlayer can finish seeking before it has media to start at the target.
     var started = false
     var reportedStall = false

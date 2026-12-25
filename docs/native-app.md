@@ -3887,7 +3887,7 @@ iPhone 和 iPad 在线播放器增加十秒快退。Apple 在线播放器自然�
 
 ```sh
 cd apps/apple
-xcrun swiftc -DWWP_LOCAL_TESTS -parse-as-library WWP/{Library,MacFiles,MacQueue,MacSubtitles,SubtitleTrack,MemberShelf,OnlineLibrary,PlaybackAPI,ProgressSync,Player,Service,Streaming}.swift MacStreamChecks.swift -o ../../.local-data/apple/MacStreamChecks
+xcrun swiftc -DWWP_LOCAL_TESTS -parse-as-library WWP/{Library,MacFiles,MacPlayback,MacQueue,MacSubtitles,SubtitleTrack,MemberShelf,OnlineLibrary,PlaybackAPI,ProgressSync,Player,Service,Streaming}.swift MacStreamChecks.swift -o ../../.local-data/apple/MacStreamChecks
 node test-online.mjs --mac-stream
 ```
 
@@ -4323,7 +4323,7 @@ pnpm --filter @wwpdw/api typecheck
 node --import tsx --test apps/api/src/member-progress.test.ts apps/api/src/member-collection*.test.ts
 dotnet build apps/native-tests/CatalogChecks.csproj
 mkdir -p .local-data/sync
-(cd apps/apple && xcrun swiftc -DWWP_LOCAL_TESTS -parse-as-library WWP/{Library,MacFiles,MacQueue,MacSubtitles,SubtitleTrack,MemberShelf,OnlineLibrary,PlaybackAPI,ProgressSync,Player,Service,Streaming}.swift ProgressChecks.swift -o ../../.local-data/sync/ProgressChecks)
+(cd apps/apple && xcrun swiftc -DWWP_LOCAL_TESTS -parse-as-library WWP/{Library,MacFiles,MacPlayback,MacQueue,MacSubtitles,SubtitleTrack,MemberShelf,OnlineLibrary,PlaybackAPI,ProgressSync,Player,Service,Streaming}.swift ProgressChecks.swift -o ../../.local-data/sync/ProgressChecks)
 node --import tsx apps/native-tests/progress-server.mjs .local-data/sync/ProgressChecks --windows
 ```
 
@@ -4528,7 +4528,7 @@ iPhone 18 Pro 和 iPad Pro 11 英寸模拟器通过 OnlineTests.testCatalog。�
 
 ```zsh
 mkdir -p ../../.local-data/apple
-xcrun swiftc -DWWP_LOCAL_TESTS -parse-as-library WWP/{Library,MacFiles,MacQueue,MacSubtitles,SubtitleTrack,MemberShelf,OnlineLibrary,PlaybackAPI,ProgressSync,Player,Service,Streaming}.swift MacChecks.swift -o ../../.local-data/apple/MacChecks
+xcrun swiftc -DWWP_LOCAL_TESTS -parse-as-library WWP/{Library,MacFiles,MacPlayback,MacQueue,MacSubtitles,SubtitleTrack,MemberShelf,OnlineLibrary,PlaybackAPI,ProgressSync,Player,Service,Streaming}.swift MacChecks.swift -o ../../.local-data/apple/MacChecks
 node test-online.mjs --mac
 ```
 
