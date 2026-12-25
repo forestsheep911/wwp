@@ -91,7 +91,7 @@ try {
   await member.goto(origin + "/profile");
   await member.getByText("VIP 会员", { exact: true }).waitFor();
   await member.getByText("查看权益与兑换").click();
-  assert.equal(await member.locator("#vip-code").count(), 1);
+
   await member.getByRole("dialog").getByText("即将到期", { exact: true }).waitFor();
   const center = member.getByRole("dialog");
   assert.doesNotMatch(await center.innerText(), /成人/);
@@ -125,8 +125,16 @@ try {
   const slip = center.getByRole("region", { name: "开通清单" });
   await slip.getByText("¥80").waitFor();
   const requestCode = await slip.locator("code").innerText();
-  for (const width of [320, 390, 1200]) {
-    await member.setViewportSize({ width, height: 1320 });
+  for (const [width, height] of [[320,568],[375,667],[390,844],[360,800],[412,915],[1280,720],[1200,960],[640,600],[390,740],[390,820],[844,390],[568,320],[740,536]]) {
+    await member.setViewportSize({ width, height });
+    const measure = () => center.locator(".vip-content").evaluate(el => [el.scrollHeight-el.clientHeight, el.scrollWidth-el.clientWidth]);
+    assert.deepEqual(await measure(), [0, 0], `Plan overflow at ${width}x${height}`);
+    await center.getByText("兑换与记录").click();
+    await center.getByPlaceholder("输入 VIP 兑换码").fill("TEST");
+    assert.deepEqual(await measure(), [0, 0], `Redemption overflow at ${width}x${height}`);
+    await center.getByPlaceholder("输入 VIP 兑换码").clear();
+    await center.getByText("开通与续期").click();
+    assert.equal(await slip.locator("code").innerText(), requestCode);
     assert.ok(await center.evaluate(el => el.scrollWidth <= el.clientWidth));
     for (const [plan, prices] of [["普通影视", [5, 13, 48]], ["BL 短剧", [3, 8, 28]]]) {
       const fees = await center.getByRole("region", { name: plan }).locator("dd").allTextContents();
@@ -161,11 +169,16 @@ try {
     await checkPanel();
     assert.ok(await admin.locator("#issued-vip-code").evaluate(el => el.scrollWidth <= el.clientWidth));
   }
+  await center.getByText("兑换与记录").click();
   await member.getByRole("dialog").getByPlaceholder("输入 VIP 兑换码").fill(codes[0]);
   await click(member, "兑换");
   await member.getByRole("dialog").getByText(/兑换成功/).waitFor();
-  await member.getByRole("dialog").getByText("兑换与权益变更记录").click();
+  await member.getByRole("dialog").getByText("兑换与权益变更记录").waitFor();
   await member.getByRole("dialog").getByText(new RegExp(codes[0].slice(-8))).waitFor();
+  for (const [width, height] of [[320, 568], [568, 320], [1280, 720]]) {
+    await member.setViewportSize({ width, height });
+    assert.ok(await center.locator(".vip-content").evaluate(el => el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth), `History overflow at ${width}x${height}`);
+  }
   await click(admin, "刷新");
   await admin.getByText(/兑换于/).waitFor();
   await admin.locator("li").filter({ hasText: codes[1].slice(-8) }).getByRole("button", { name: "作废" }).click();
