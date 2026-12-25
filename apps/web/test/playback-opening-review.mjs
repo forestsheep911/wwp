@@ -52,7 +52,9 @@ async function scenario(name, run, { billingEnabled = false, blockPopup = false,
       adminSignedIn = true;
       body = { auth: { ok: true, role: "admin" }, csrfToken: "fixture" };
     } else if (path.endsWith("/auth/check")) body = { ok: true, role: "member", csrfToken: "fixture", member: { id: "test", name: "测试" } };
-    else if (path.endsWith("/auth/sessions")) body = { sessions: [] };
+    else if (path.endsWith("/auth/sessions")) body = {
+      sessions: [{ id: "test-session", current: true, device: "测试浏览器", lastSeenAt: "2026-12-09T00:00:00Z" }]
+    };
     else if (path.endsWith("/public-routes")) body = { entries };
     else if (path === `/api/library-assets/${workKey}`) body = { result: work };
     else if (path.endsWith("/credit-policy")) body = { billingEnabled, unitSymbol: "🍀", playbackReplayFreeHours: 168 };
@@ -140,6 +142,7 @@ try {
     await page.getByRole("button", { name: /^账号与设备/ }).click();
     const accountSettings = page.getByRole("dialog", { name: "账号与设备" });
     await expect(accountSettings.getByText("已登录的设备", { exact: true })).toBeVisible();
+    await expect(accountSettings.getByText("测试浏览器（当前设备）", { exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(accountSettings).toHaveCount(0);
     await page.getByRole("link", { name: /^求片/ }).click();
@@ -167,6 +170,53 @@ try {
     await expect(page.getByText("已可播放", { exact: true })).toHaveCount(0);
     assert.equal(calls.some(({ path }) => path === "/api/cached-assets"), false);
   });
+  await scenario("a restored session retains links when its public routes arrive after search results", async ({ page }) => {
+    const { promise: routesReady, resolve: releaseRoutes } = Promise.withResolvers();
+    await page.route("**/api/public-routes", async route => {
+      await routesReady;
+      await route.fulfill({ json: { entries } });
+    });
+    try {
+      await page.goto(`${origin}/search?q=${encodeURIComponent(title)}`);
+      const result = page.getByRole("link", { name: `${title}，查看详情` });
+      await expect(result).toHaveAttribute("href", `/movie/${workKey}`);
+      const received = page.waitForResponse(response => new URL(response.url()).pathname === "/api/public-routes");
+      releaseRoutes();
+      await received;
+      await result.click();
+      await expect(page).toHaveURL(url => url.pathname === "/works/w_test");
+      await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
+    } finally {
+      releaseRoutes();
+    }
+  });
+  await scenario("landscape search shows a whole result and returns to its entry point", async ({ page }) => {
+    await page.setViewportSize({ width: 844, height: 390 });
+    const result = page.getByRole("link", { name: `${title}，查看详情` });
+    async function expectFirstResultInView() {
+      await expect(result).toBeVisible();
+      await expect.poll(() => result.evaluate(element => {
+        const { left, top, width, bottom } = element.getBoundingClientRect();
+        return [top + 2, bottom - 2].every(y => element.contains(document.elementFromPoint(left + width / 2, y)));
+      })).toBe(true);
+    }
+
+    await page.goto(`${origin}/search?q=${encodeURIComponent(title)}`);
+    await expectFirstResultInView();
+    await page.getByRole("button", { name: "返回", exact: true }).click();
+    await expect(page).toHaveURL(url => url.pathname === "/library");
+
+    const searchTrigger = page.getByRole("button", { name: "搜索影片", exact: true });
+    await searchTrigger.click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("textbox", { name: "搜索片名、导演或演员" }).fill(title);
+    await dialog.getByRole("button", { name: "搜索", exact: true }).click();
+    await expectFirstResultInView();
+    await dialog.getByRole("button", { name: "返回", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page).toHaveURL(url => url.pathname === "/library");
+    await expect(searchTrigger).toBeFocused();
+  });
   await scenario("saved titles without an old cache show a play button", async ({ page, calls }) => {
     await page.goto(`${origin}/favorites`);
     await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
@@ -190,7 +240,7 @@ try {
   }, { blockPopup: true });
   await scenario("work playback opens a new tab and preserves the episode list", async ({ context, page }) => {
     await page.goto(`${origin}/works/w_test`);
-    const play = page.getByRole("button", { name: "播放 · 第 1–2 集", exact: true });
+    const play = page.getByRole("button", { name: "播放 · 默认规格 · 第1集", exact: true });
     await expect(play).toBeVisible();
     const [player] = await Promise.all([context.waitForEvent("page"), play.click()]);
     await player.waitForURL("**/watch/v_test?line=free&detail=w_test");
@@ -233,7 +283,7 @@ try {
   });
   await scenario("download dialog shows the local expiry time to the minute", async ({ page }) => {
     await page.goto(`${origin}/works/w_test`);
-    await page.getByRole("button", { name: "下载原始文件 · 第 1–2 集", exact: true }).click();
+    await page.getByRole("button", { name: "下载原始文件 · 默认规格 · 第1-2集", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "下载已准备好" });
     await expect(dialog.getByText(/临时地址有效期至.*08:17/)).toBeVisible();
   }, { blockPopup: true });

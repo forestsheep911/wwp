@@ -345,6 +345,7 @@ function CinemaApp() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [sessions, setSessions] = useState<BrowserSession[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [sessionsError, setSessionsError] = useState("");
   const [profileLoading, setProfileLoading] = useState(false);
   const [profileError, setProfileError] = useState("");
   const [creditUsageOpen, setCreditUsageOpen] = useState(false);
@@ -2660,6 +2661,7 @@ function CinemaApp() {
     sessionsRefreshRef.current.reset();
     setSessions([]);
     setSessionsLoading(false);
+    setSessionsError("");
     resetCreditUsageRequest();
     setCreditUsage(undefined);
     setCreditUsageError("");
@@ -3052,14 +3054,17 @@ function CinemaApp() {
     return sessionsRefreshRef.current.run(
       signal => listSessions(signal).then(response => response.sessions),
       {
-        start: () => setSessionsLoading(true),
+        start: () => {
+          setSessionsLoading(true);
+          setSessionsError("");
+        },
         value: setSessions,
         error: sessionError => {
           if (isUnauthorizedError(sessionError)) {
             handleRequestError(sessionError, "无法加载已登录设备。");
             return;
           }
-          setProfileError(errorMessage(sessionError, "无法加载已登录设备。"));
+          setSessionsError(errorMessage(sessionError, "无法加载已登录设备。"));
         },
         finish: () => setSessionsLoading(false)
       }
@@ -3582,6 +3587,12 @@ function CinemaApp() {
   }, [role, adminUnlocked, canPlay, history.length, playback?.assetKey, playback?.freePlayback, playback?.line]);
 
   useEffect(() => {
+    if (!profileOpen || !unlocked || !role) return;
+    void refreshSessions();
+    return () => sessionsRefreshRef.current.reset();
+  }, [profileOpen, unlocked, role, member?.id, authHandoffVersion]);
+
+  useEffect(() => {
     if (activeTab === "admin" && adminUnlocked) {
       void refreshMemberCodes();
       void refreshCachedAssets();
@@ -4083,6 +4094,8 @@ function CinemaApp() {
         onSubmit={(name, newPasscode) => void saveOwnProfile(name, newPasscode)}
         sessions={sessions}
         sessionsLoading={sessionsLoading}
+        sessionsError={sessionsError}
+        onRetrySessions={() => void refreshSessions()}
         onRevokeSession={(id) => void removeSession(id)}
       />
       <CreditUsageDialog

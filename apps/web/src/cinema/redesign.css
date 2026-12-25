@@ -106,6 +106,7 @@ select option { background: var(--wwp-surface); color: var(--wwp-text); }
 .cinema-detail-tabs button { min-height: 44px; flex-shrink: 0; padding: 0 16px; border-radius: 8px; font-size: 14px; color: var(--wwp-secondary); }
 .cinema-detail-tabs-row > [data-ui-button] { font-size: 14px; }
 .cinema-detail-tabpanel { display: grid; gap: 16px; }
+.cinema-detail-synopsis-toggle { display: none; }
 .cinema-detail-tabpanel h2 { font-size: 19px; font-weight: 650; color: var(--wwp-text); }
 .cinema-collection, .cinema-tasks { display: grid; gap: 24px; }
 .cinema-collection > div { padding: 0; background: transparent; border: 0; box-shadow: none; }
@@ -176,7 +177,7 @@ select option { background: var(--wwp-surface); color: var(--wwp-text); }
   .library-home[data-library-layout="list"] .gallery-results-grid { grid-template-columns: minmax(0,1fr); }
   .cinema-detail { gap: 16px; }
   .cinema-detail-aside, .cinema-detail-main { display: contents; }
-  .cinema-detail-grid { grid-template-columns: 92px minmax(0,1fr); grid-template-areas: "back back" "poster heading" "play play" "secondary secondary"; column-gap: 16px; row-gap: 14px; }
+  .cinema-detail-grid { grid-template-columns: 92px minmax(0,1fr); grid-template-areas: "back back" "poster heading" "marks marks" "secondary secondary" "play play"; column-gap: 16px; row-gap: 14px; reading-flow: grid-rows; }
   .cinema-detail-heading h1 { font-size: 23px; line-height: 32px; }
   .cinema-detail-heading { gap: 6px; }
   .cinema-detail-heading p { font-size: 13px; line-height: 20px; }
@@ -192,8 +193,10 @@ select option { background: var(--wwp-surface); color: var(--wwp-text); }
   .cinema-episode-mode { padding-inline: 8px; }
   .cinema-episode-play { padding-inline: 2px; }
   .cinema-episode-play strong { font-size: 13px; }
-  .cinema-detail-tabs { gap: 4px; max-width: 100%; }
-  .cinema-detail-tabs button, .cinema-detail-tabs-row > [data-ui-button] { padding-inline: 12px; font-size: 13px; }
+  .cinema-detail-tabs-row { flex-wrap: nowrap; gap: 4px; }
+  .cinema-detail-tabs { flex: 1; min-width: 0; gap: 4px; }
+  .cinema-detail-tabs button, .cinema-detail-tabs-row > [data-ui-button] { padding-inline: 8px; font-size: 13px; }
+  .cinema-detail-tabs-row > [data-ui-button] svg { display: none; }
   .cinema-collection [role="tab"] { padding-inline: 8px; }
   .cinema-collection article { padding: 12px; }
   .cinema-tasks [data-ui-card] > div { padding: 16px; }
@@ -224,6 +227,14 @@ select option { background: var(--wwp-surface); color: var(--wwp-text); }
   .cinema-search .cinema-search-input-row button { padding-inline: 8px; }
   .cinema-search .cinema-search-input-row button[type="submit"] svg { display: none; }
 }
+@media (max-width: 1023px) and (max-height: 500px) and (orientation: landscape) {
+  .cinema-search[role="dialog"] {
+    inset: 0;
+    translate: none;
+    max-height: 100dvh;
+    padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+  }
+}
 .cinema-line-option { display: grid; grid-template-columns: 36px minmax(0,1fr); align-items: center; gap: 12px; min-height: 68px; padding: 12px; }
 .cinema-line-icon { align-self: center; display: grid; place-items: center; height: 36px; width: 36px; border-radius: 50%; background: var(--wwp-surface); }
 
@@ -249,11 +260,21 @@ select option { background: var(--wwp-surface); color: var(--wwp-text); }
 }
 
 .cinema-detail-tabs { border: 0; background: transparent; padding: 0; border-radius: 0; }
+@media (max-width: 639px), (max-width: 1023px) and (max-height: 500px) and (orientation: landscape) {
+  .cinema-detail-synopsis[data-expanded="false"] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+  .cinema-detail-synopsis-toggle { display: inline-flex; min-height: 44px; }
+}
+@media (min-width: 640px) and (max-width: 1023px) and (max-height: 500px) and (orientation: landscape) {
+  .cinema-detail-main { display: contents; }
+  .cinema-detail-grid { grid-template-areas: "aside heading" "aside secondary" "aside play"; row-gap: 8px; reading-flow: grid-rows; }
+  .cinema-detail-secondary { padding-top: 0; gap: 6px; }
+}
 @media (max-width: 639px) {
-  .cinema-detail-grid .cinema-detail-heading { min-height: 138px; padding-bottom: 50px; align-content: start; }
-  .cinema-detail-grid .cinema-detail-marks { grid-area: heading; align-self: end; gap: 4px; }
-  .cinema-detail-grid .cinema-detail-marks button { min-width: 44px; min-height: 44px; padding: 0 6px; font-size: 12px; }
-  .cinema-detail-grid .cinema-detail-marks svg { display: none; }
+  .cinema-detail-grid[data-series] { grid-template-areas: "back back" "poster heading" "play play" "secondary secondary"; }
+  .cinema-detail-grid[data-series] .cinema-detail-heading { min-height: 138px; padding-bottom: 50px; align-content: start; }
+  .cinema-detail-grid[data-series] .cinema-detail-marks { grid-area: heading; align-self: end; gap: 4px; }
+  .cinema-detail-grid[data-series] .cinema-detail-marks button { min-width: 44px; min-height: 44px; padding: 0 6px; font-size: 12px; }
+  .cinema-detail-grid[data-series] .cinema-detail-marks svg { display: none; }
 }
 
 .library-applied-filters .library-filter-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 2px 8px; border-radius: 6px; background: var(--wwp-surface); color: var(--wwp-secondary); text-decoration: none; }

@@ -2653,6 +2653,32 @@ function MovieListView({
   );
 }
 
+function DetailSynopsis({ text }: { text: string }) {
+  const paragraph = useRef<HTMLParagraphElement>(null);
+  const id = useId();
+  const [expanded, setExpanded] = useState(false);
+  const [clipped, setClipped] = useState(false);
+
+  useLayoutEffect(() => {
+    const element = paragraph.current;
+    if (!element || expanded) return;
+    const measure = () => setClipped(element.scrollHeight > element.clientHeight + 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [text, expanded]);
+
+  return <div>
+    <p id={id} ref={paragraph} className="cinema-detail-synopsis whitespace-pre-wrap break-words text-sm leading-7 text-slate-300"
+      data-expanded={expanded}>{text}</p>
+    {(clipped || expanded) && <Button type="button" variant="ghost" size="sm" className="cinema-detail-synopsis-toggle"
+      aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded(!expanded)}>
+      {expanded ? "收起简介" : "展开简介"}
+    </Button>}
+  </div>;
+}
+
 function MovieDetailView({
   creditPolicy,
   result,
@@ -2720,7 +2746,7 @@ function MovieDetailView({
           {infoTab === "intro" ? <AiSummaryButton showLabel onClick={() => onSummarize(result)} /> : null}
         </div>
         <TabsContent value={infoTab} className="cinema-detail-tabpanel mt-0">
-          {infoTab === "intro" ? <><p className="whitespace-pre-wrap text-sm leading-7 text-slate-300">{summary}</p><AgeRecommendationPanel result={result} /></> : null}
+          {infoTab === "intro" ? <><DetailSynopsis key={result.assetKey} text={summary} /><AgeRecommendationPanel result={result} /></> : null}
           {infoTab === "credits" ? <LinkedCredits result={result} onOpenPerson={onOpenPerson} /> : null}
           {infoTab === "ratings" ? <><CompactRatingBadges result={result} /><RatingRadar ratings={ratings} /></> : null}
           {infoTab === "relations" && websitePeopleAvailable() ? <RelationshipExplorer key={result.assetKey} seed={{ work: result }} /> : null}

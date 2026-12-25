@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Loader2, LogOut, UserCircle } from "lucide-react";
 import type { BrowserSession } from "../../api";
 import { memberPasscodeLength, memberPasscodeStrengthHint, type AuthCheckResponse, validateMemberPasscode } from "@wwpdw/shared";
@@ -23,8 +23,10 @@ interface ProfileDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSubmit: (name: string, newPasscode?: string) => void;
-  sessions?: BrowserSession[];
-  sessionsLoading?: boolean;
+  sessions: BrowserSession[];
+  sessionsLoading: boolean;
+  sessionsError: string;
+  onRetrySessions: () => void;
   onRevokeSession?: (id: string) => void;
 }
 
@@ -35,10 +37,13 @@ export function ProfileDialog({
   open,
   onOpenChange,
   onSubmit,
-  sessions = [],
-  sessionsLoading = false,
+  sessions,
+  sessionsLoading,
+  sessionsError,
+  onRetrySessions,
   onRevokeSession
 }: ProfileDialogProps) {
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const [name, setName] = useState("");
   const [newPasscode, setNewPasscode] = useState("");
   const [confirmPasscode, setConfirmPasscode] = useState("");
@@ -84,9 +89,12 @@ export function ProfileDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:w-[min(92vw,520px)]">
+      <DialogContent className="sm:w-[min(92vw,520px)]" onOpenAutoFocus={(event) => {
+        event.preventDefault();
+        titleRef.current?.focus();
+      }}>
         <DialogHeader>
-          <DialogTitle>{copy.profile.title}</DialogTitle>
+          <DialogTitle ref={titleRef} tabIndex={-1}>{copy.profile.title}</DialogTitle>
           <DialogDescription>{member?.emailAccount ? "更新显示名称和管理已登录设备。" : copy.profile.description}</DialogDescription>
         </DialogHeader>
 
@@ -96,7 +104,6 @@ export function ProfileDialog({
             <Input
               id="profile-name"
               autoComplete="name"
-              autoFocus
               value={name}
               onChange={(event) => {
                 setName(event.target.value);
@@ -152,7 +159,16 @@ export function ProfileDialog({
             <h3 className="text-sm font-semibold">已登录的设备</h3>
             <p className="text-xs text-slate-400">{member?.emailAccount ? "重设密码后，各设备需要重新登录。" : "可随时退出不再使用的浏览器；修改通行码会退出其他全部设备。"}</p>
           </div>
-          {sessionsLoading ? <p className="text-sm text-slate-400">正在加载设备…</p> : sessions.map((session) => (
+          {sessionsLoading ? (
+            <p role="status" className="text-sm text-slate-400">正在加载设备…</p>
+          ) : sessionsError ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p role="alert" className="text-sm text-rose-300">{sessionsError}</p>
+              <Button type="button" variant="outline" size="sm" onClick={onRetrySessions}>重试</Button>
+            </div>
+          ) : sessions.length === 0 ? (
+            <p role="status" className="text-sm text-slate-400">暂无已登录设备。</p>
+          ) : sessions.map((session) => (
             <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-700/60 px-3 py-2" key={session.id}>
               <div className="min-w-0 text-sm"><p className="truncate font-medium">{session.device ?? "未知设备"}{session.current ? "（当前设备）" : ""}</p><p className="truncate text-xs text-slate-400">最近活跃：{new Date(session.lastSeenAt).toLocaleString()}</p></div>
               <Button type="button" variant="ghost" size="sm" disabled={loading} onClick={() => onRevokeSession?.(session.id)}><LogOut className="h-4 w-4" />退出</Button>
