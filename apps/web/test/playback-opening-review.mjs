@@ -243,7 +243,7 @@ try {
     const play = page.getByRole("button", { name: "播放 · 默认规格 · 第1集", exact: true });
     await expect(play).toBeVisible();
     const [player] = await Promise.all([context.waitForEvent("page"), play.click()]);
-    await player.waitForURL("**/watch/v_test?line=free&detail=w_test");
+    await player.waitForURL("**/watch/v_test?line=free&detail=w_test&t=0");
     const sidebar = player.getByRole("complementary", { name: "选集" });
     await expect(sidebar.getByText("选集 · 第 1 / 2 集", { exact: true })).toBeVisible();
     assert.equal(new URL(page.url()).pathname, "/works/w_test");
