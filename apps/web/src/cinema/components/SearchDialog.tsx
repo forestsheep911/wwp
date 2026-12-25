@@ -75,6 +75,7 @@ export function SearchDialog({
   onSelectPerson
 }: SearchDialogProps) {
   const inset = standalone ? "px-0" : "px-4";
+  const SubmitIcon = loading ? Loader2 : Search;
   const normalizedQuery = submittedQuery?.trim() ?? "";
   const hasQuery = normalizedQuery.length > 0;
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -175,7 +176,7 @@ export function SearchDialog({
             />
             {query ? <Button variant="ghost" className="min-h-11 shrink-0 px-3" type="button" aria-label="清空搜索" onClick={() => { onQueryChange(""); inputRef.current?.focus(); }}>清空</Button> : null}
             <Button className="min-h-11 shrink-0 px-4" type="submit" disabled={!query.trim() || loading}>
-              {loading ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" /> : <Search className="h-4 w-4 shrink-0" />}
+              <SubmitIcon className={`h-4 w-4 shrink-0 ${loading ? "animate-spin" : ""}`} />
               搜索
             </Button>
           </div>
@@ -239,7 +240,7 @@ export function SearchDialog({
                 </span>
               </div>
 
-              <div ref={scrollRef} onScroll={event => writeSession("search-scroll", event.currentTarget.scrollTop)} className={`min-h-0 flex-1 overflow-y-auto overscroll-contain py-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] ${inset} sm:h-full sm:max-h-none sm:min-h-0 sm:pb-2 sm:[scrollbar-gutter:stable]`}>
+              <div ref={scrollRef} onScroll={event => writeSession("search-scroll", event.currentTarget.scrollTop)} className={`cinema-search-list min-h-0 flex-1 overflow-y-auto overscroll-contain py-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] ${inset} sm:h-full sm:max-h-none sm:min-h-0 sm:pb-2 sm:[scrollbar-gutter:stable]`}>
                 {error ? (
                   <div role="alert" className="m-2 break-words rounded-md border border-rose-400/30 bg-rose-400/10 px-4 py-3 text-sm font-semibold text-rose-200">
                     {error} <button type="button" disabled={loading} onClick={onRetry ?? (() => onSearch())}>重试搜索</button>

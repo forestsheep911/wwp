@@ -13,8 +13,9 @@ test("desktop search dialog keeps one stable viewport before and after results l
   assert.match(source, /sm:\[scrollbar-gutter:stable\]/);
 });
 
-test("search loading indicator reserves its width while idle", () => {
-  assert.match(source, /grid h-5 w-5 shrink-0 place-items-center/);
+test("search and loading icons share a fixed-size slot in the submit button", () => {
+  assert.match(source, /SubmitIcon = loading \? Loader2 : Search/);
+  assert.match(source, /<SubmitIcon className=\{`h-4 w-4 shrink-0/);
 });
 
 test("desktop search keeps results in the dialog instead of offering a legacy list transition", () => {
