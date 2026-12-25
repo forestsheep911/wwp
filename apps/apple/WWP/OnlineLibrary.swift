@@ -270,6 +270,9 @@ final class Account: ObservableObject {
     route = .area(area)
   }
   func lockParentGate(cancel: Bool = false) {
+    #if os(macOS)
+    if requiresParentPIN { MacDownloads.shared.pause() }
+    #endif
     cancelPublicCheck()
     lockID = UUID()
     if !cancel { setupDeadline = nil }
@@ -1623,6 +1626,9 @@ final class Account: ObservableObject {
   }
 
   func reset(_ reason: String?) {
+    #if os(macOS)
+    MacDownloads.shared.pause()
+    #endif
     #if !os(tvOS)
     lockParentGate()
     classifications.removeAll()
@@ -2218,6 +2224,9 @@ struct OnlineLibrary: View {
               Text(viewer.member?.name ?? viewer.role).lineLimit(1)
             }
             #if os(macOS)
+            ToolbarItem {
+              SettingsLink { Label("播放缓存",systemImage:"internaldrive") }.help("管理播放缓存")
+            }
             if account.zone != nil {
               ToolbarItemGroup {
                 Button("专区片单") { showShelf = true }
