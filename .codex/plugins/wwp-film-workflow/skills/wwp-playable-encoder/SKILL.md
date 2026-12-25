@@ -9,6 +9,16 @@ Use this skill for playable outputs that people will watch directly. Source arch
 
 ## Defaults
 
+- For a Mac-controlled encode executed on the Windows GPU workstation, use the
+  immutable job/result contract in `../../references/windows-encode-handoff.md`
+  and validate against `../../references/windows-encode-job.schema.json` and
+  `../../references/windows-encode-result.schema.json`.
+  Windows is a worker only; the Mac controller owns the ledger, QC decision,
+  publication, and acceptance. Never transfer a live encode between hosts.
+  The worker is `../../scripts/windows-encode-worker.ps1`; it must run a
+  smoke-only package first and stop for Mac sample review. A separate full job
+  requires a hash-verified Mac-approved smoke result with the same plan digest.
+
 - Output directory: explicit request/configuration (`WWP_OUTPUT_ROOT`). Only Windows retains `E:\video_made` as a legacy default. On macOS, follow `../../references/storage-rules.md`; never interpret a Windows drive path as a local directory.
 - Container: MP4.
 - Codec direction: HEVC preferred unless the user asks otherwise or compatibility requires another choice.

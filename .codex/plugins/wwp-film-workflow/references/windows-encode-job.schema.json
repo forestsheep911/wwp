@@ -1,0 +1,137 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://wwp.local/schemas/windows-encode-job.schema.json",
+  "title": "WWP Windows Encode Job",
+  "description": "Immutable controller-authored encode instructions for a Windows GPU worker.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion", "jobId", "revision", "executionMode", "idempotencyKey", "createdAt", "pluginCommit", "encoderScript",
+    "ledger", "source", "output", "streams", "encode", "color", "validation"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "jobId": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{5,79}$" },
+    "revision": { "type": "integer", "minimum": 1 },
+    "executionMode": { "enum": ["smoke", "full"] },
+    "idempotencyKey": { "type": "string", "minLength": 8 },
+    "createdAt": { "type": "string", "format": "date-time" },
+    "pluginCommit": { "type": "string", "pattern": "^[A-Fa-f0-9]{7,64}$" },
+    "encoderScript": { "type": "string", "minLength": 1 },
+    "ledger": {
+      "type": "object", "additionalProperties": false,
+      "required": ["workId", "sourceId", "variantId", "canonicalTitle", "displaySpec", "targetPageIds"],
+      "properties": {
+        "workId": { "type": "integer", "minimum": 1 },
+        "sourceId": { "type": "integer", "minimum": 1 },
+        "variantId": { "type": "integer", "minimum": 1 },
+        "canonicalTitle": { "type": "string", "minLength": 1 },
+        "displaySpec": { "type": "string", "minLength": 1 },
+        "targetPageIds": { "type": "array", "items": { "type": "string", "format": "uuid" } }
+      }
+    },
+    "source": {
+      "type": "object", "additionalProperties": false,
+      "required": ["windowsPath", "bytes", "lastWriteTime", "fingerprint", "probeArtifact"],
+      "properties": {
+        "windowsPath": { "type": "string", "pattern": "^(?:[A-Za-z]:\\\\|\\\\\\\\)" },
+        "bytes": { "type": "integer", "minimum": 1 },
+        "lastWriteTime": { "type": "string", "format": "date-time" },
+        "fingerprint": { "type": "string", "pattern": "^sha256:[A-Fa-f0-9]{64}$" },
+        "probeArtifact": { "type": "string", "pattern": "^(?:[A-Za-z]:\\\\|\\\\\\\\)" }
+      }
+    },
+    "output": {
+      "type": "object", "additionalProperties": false,
+      "required": ["windowsPath", "workDirectory", "container", "maxBytes", "videoTag", "faststart"],
+      "properties": {
+        "windowsPath": { "type": "string", "pattern": "^(?:[A-Za-z]:\\\\|\\\\\\\\)" },
+        "workDirectory": { "type": "string", "pattern": "^(?:[A-Za-z]:\\\\|\\\\\\\\)" },
+        "container": { "const": "mp4" },
+        "maxBytes": { "type": "integer", "maximum": 5000000000, "minimum": 1 },
+        "videoTag": { "const": "hvc1" },
+        "faststart": { "const": true }
+      }
+    },
+    "streams": {
+      "type": "object", "additionalProperties": false,
+      "required": ["videoIndex", "audioIndex", "audioChannels", "subtitle"],
+      "properties": {
+        "videoIndex": { "type": "integer", "minimum": 0 },
+        "audioIndex": { "type": "integer", "minimum": 0 },
+        "audioChannels": { "type": "integer", "enum": [1, 2, 6, 8] },
+        "subtitle": {
+          "type": "object", "additionalProperties": false,
+          "required": ["mode"],
+          "properties": {
+            "mode": { "enum": ["none", "bitmap-stream", "text-file"] },
+            "streamIndex": { "type": "integer", "minimum": 0 },
+            "filePath": { "type": "string" },
+            "sha256": { "type": "string", "pattern": "^[A-Fa-f0-9]{64}$" },
+            "characterEncoding": { "type": "string" },
+            "language": { "type": "string" },
+            "treatment": { "enum": ["simplified", "traditional", "bilingual", "verified-hard-sub", "none"] }
+          },
+          "allOf": [
+            { "if": { "properties": { "mode": { "const": "bitmap-stream" } } }, "then": { "required": ["streamIndex", "language", "treatment"] } },
+            { "if": { "properties": { "mode": { "const": "text-file" } } }, "then": { "required": ["filePath", "sha256", "language", "treatment"] } }
+          ]
+        }
+      }
+    },
+    "encode": {
+      "type": "object", "additionalProperties": false,
+      "required": ["videoEncoder", "videoCodec", "videoBitDepth", "videoBitrate", "audioCodec", "audioBitrate", "scale", "frameRate"],
+      "properties": {
+        "videoEncoder": { "const": "hevc_nvenc" },
+        "videoCodec": { "const": "hevc" },
+        "videoBitDepth": { "const": 8 },
+        "videoBitrate": { "type": "string", "minLength": 1 },
+        "audioCodec": { "const": "aac" },
+        "audioBitrate": { "type": "string", "minLength": 1 },
+        "scale": { "type": "string", "pattern": "^[0-9]+x[0-9]+$" },
+        "frameRate": { "type": "string", "minLength": 1 }
+      }
+    },
+    "color": {
+      "type": "object", "additionalProperties": false,
+      "required": ["sourceTransfer", "sourcePrimaries", "sourceMatrix", "sourceRange", "operation", "expectedTransfer", "expectedPrimaries", "expectedMatrix", "expectedRange", "sampleArtifact"],
+      "properties": {
+        "sourceTransfer": { "type": ["string", "null"] },
+        "sourcePrimaries": { "type": ["string", "null"] },
+        "sourceMatrix": { "type": ["string", "null"] },
+        "sourceRange": { "type": ["string", "null"] },
+        "operation": { "enum": ["preserve-sdr", "tone-map-sdr", "tone-map-sdr-libplacebo"] },
+        "expectedTransfer": { "type": "string" },
+        "expectedPrimaries": { "type": "string" },
+        "expectedMatrix": { "type": "string" },
+        "expectedRange": { "type": "string" },
+        "sampleArtifact": { "type": "string", "minLength": 1 }
+      }
+    },
+    "validation": {
+      "type": "object", "additionalProperties": false,
+      "required": ["smokePassed", "workerSmokeDurationSeconds", "workerSmokeApprovedByController", "expectedDurationSeconds", "durationToleranceSeconds", "requiredResultFields"],
+      "properties": {
+        "smokePassed": { "const": true },
+        "workerSmokeDurationSeconds": { "type": "integer", "minimum": 30, "maximum": 300 },
+        "workerSmokeApprovedByController": { "type": "boolean" },
+        "approvedWorkerSmokeResult": {
+          "type": "object", "additionalProperties": false,
+          "required": ["path", "sha256"],
+          "properties": {
+            "path": { "type": "string", "pattern": "^(?:[A-Za-z]:\\\\|\\\\\\\\)" },
+            "sha256": { "type": "string", "pattern": "^[A-Fa-f0-9]{64}$" }
+          }
+        },
+        "expectedDurationSeconds": { "type": "number", "exclusiveMinimum": 0 },
+        "durationToleranceSeconds": { "type": "number", "minimum": 0 },
+        "requiredResultFields": { "type": "array", "uniqueItems": true, "items": { "type": "string" } }
+      }
+    }
+  },
+  "allOf": [
+    { "if": { "properties": { "executionMode": { "const": "smoke" } } }, "then": { "properties": { "validation": { "properties": { "workerSmokeApprovedByController": { "const": false } } } } } },
+    { "if": { "properties": { "executionMode": { "const": "full" } } }, "then": { "properties": { "validation": { "properties": { "workerSmokeApprovedByController": { "const": true } }, "required": ["approvedWorkerSmokeResult"] } } } }
+  ]
+}

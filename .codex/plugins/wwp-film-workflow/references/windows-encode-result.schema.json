@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://wwp.local/schemas/windows-encode-result.schema.json",
+  "title": "WWP Windows Encode Worker Result",
+  "description": "Execution evidence returned by a Windows encode worker. This is not QC or publication acceptance.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion", "jobId", "revision", "workerHost", "startedAt", "endedAt",
+    "workerStatus", "pluginCommit", "planDigest", "ffmpegVersion", "ffprobeVersion", "driverVersion",
+    "argumentArray", "exitCode", "terminalStage", "input", "output", "probe", "decode", "artifacts", "errors", "warnings"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "jobId": { "type": "string", "minLength": 6 },
+    "revision": { "type": "integer", "minimum": 1 },
+    "workerHost": { "type": "string", "minLength": 1 },
+    "startedAt": { "type": "string", "format": "date-time" },
+    "endedAt": { "type": "string", "format": "date-time" },
+    "workerStatus": { "enum": ["success", "failed", "needs_review"] },
+    "pluginCommit": { "type": "string", "pattern": "^[A-Fa-f0-9]{7,64}$" },
+    "planDigest": { "type": "string", "pattern": "^[A-Fa-f0-9]{64}$" },
+    "ffmpegVersion": { "type": "string", "minLength": 1 },
+    "ffprobeVersion": { "type": "string", "minLength": 1 },
+    "driverVersion": { "type": "string", "minLength": 1 },
+    "argumentArray": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+    "exitCode": { "type": ["integer", "null"] },
+    "terminalStage": { "type": "string", "minLength": 1 },
+    "input": {
+      "type": "object", "additionalProperties": false,
+      "required": ["path", "bytes", "lastWriteTime", "fingerprint", "fingerprintMatched"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "bytes": { "type": "integer", "minimum": 1 },
+        "lastWriteTime": { "type": "string", "format": "date-time" },
+        "fingerprint": { "type": "string", "pattern": "^sha256:[A-Fa-f0-9]{64}$" },
+        "fingerprintMatched": { "type": "boolean" }
+      }
+    },
+    "output": {
+      "type": "object", "additionalProperties": false,
+      "required": ["path", "bytes", "sha256", "writeCompleted"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "bytes": { "type": "integer", "minimum": 0 },
+        "sha256": { "type": ["string", "null"], "pattern": "^[A-Fa-f0-9]{64}$" },
+        "writeCompleted": { "type": "boolean" }
+      }
+    },
+    "probe": {
+      "type": "object", "additionalProperties": false,
+      "required": ["completed", "formatName", "durationSeconds", "streams"],
+      "properties": {
+        "completed": { "type": "boolean" },
+        "formatName": { "type": ["string", "null"] },
+        "durationSeconds": { "type": ["number", "null"], "minimum": 0 },
+        "streams": { "type": "array", "items": { "type": "object" } },
+        "rawArtifact": { "type": "string" }
+      }
+    },
+    "decode": {
+      "type": "object", "additionalProperties": false,
+      "required": ["strictDecodeCompleted", "strictDecodeExitCode", "decoderErrors"],
+      "properties": {
+        "strictDecodeCompleted": { "type": "boolean" },
+        "strictDecodeExitCode": { "type": ["integer", "null"] },
+        "decoderErrors": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "artifacts": {
+      "type": "object", "additionalProperties": false,
+      "required": ["encodeLog", "probeJson", "decodeLog"],
+      "properties": {
+        "encodeLog": { "type": "string", "minLength": 1 },
+        "probeJson": { "type": "string", "minLength": 1 },
+        "decodeLog": { "type": "string", "minLength": 1 },
+        "smokeEvidence": { "type": "string" }
+      }
+    },
+    "errors": { "type": "array", "items": { "type": "string" } },
+    "warnings": { "type": "array", "items": { "type": "string" } }
+  }
+}
