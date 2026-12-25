@@ -57,6 +57,7 @@ import {
   releasePlaybackAdmission,
   requestPlaybackAdmission,
   transientFailure,
+  ApiError,
   isUnauthorizedError,
   listCachedAssets,
   listCacheJobs,
@@ -70,13 +71,13 @@ import {
   listOwnMovieRequests,
   listOwnNotices,
   listOwnCreditUsage,
-  listSessions,
+  listDevices,
   logout,
   markOwnNoticeRead,
   previewCredit,
   revokeMemberAccessCode,
   retryCacheJob,
-  revokeSession,
+  revokeDevice,
   searchAssets,
   searchPeople,
   setMemberContentScopes as setMemberContentScopesApi,
@@ -85,7 +86,7 @@ import {
   updateMovieRequestStatus as updateMovieRequestStatusApi,
   setAccessKey
 } from "./api";
-import type { BrowserSession } from "./api";
+import type { LoginDevice } from "./api";
 import { AccessGate } from "./cinema/components/AccessGate";
 import { VipMembershipDialog } from "./cinema/components/VipMembership";
 import { AdminPanel } from "./cinema/components/AdminPanel";
@@ -262,6 +263,7 @@ function CinemaApp() {
   const locationRoute = useLocationRoute();
   const [initialRoute] = useState<CinemaRoute>(() => routeFromLocation());
   const [hasStoredAccessKey] = useState(false);
+  const [sessionNotice, setSessionNotice] = useState("");
   const [unlocked, setUnlocked] = useState(false);
   const [authRestoring, setAuthRestoring] = useState(true);
   const [connectionFailed, setConnectionFailed] = useState(false);
@@ -343,7 +345,7 @@ function CinemaApp() {
   const [searchSessionReady, setSearchSessionReady] = useState("");
   const searchTriggerRef = useRef<HTMLElement | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
-  const [sessions, setSessions] = useState<BrowserSession[]>([]);
+  const [sessions, setSessions] = useState<LoginDevice[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [sessionsError, setSessionsError] = useState("");
   const [profileLoading, setProfileLoading] = useState(false);
@@ -509,7 +511,7 @@ function CinemaApp() {
   const profileSaveRequestRef = useRef(0);
   const profileSaveAbortRef = useRef<AbortController | undefined>(undefined);
   const profileSaveBusyRef = useRef(false);
-  const sessionsRefreshRef = useRef(createScopedRefresh<BrowserSession[]>());
+  const sessionsRefreshRef = useRef(createScopedRefresh<LoginDevice[]>());
   const creditUsageRequestRef = useRef(0);
   const creditUsageAbortRef = useRef<AbortController | undefined>(undefined);
   const forumCreateRequestRef = useRef(0);
@@ -1165,6 +1167,14 @@ function CinemaApp() {
 
   function handleRequestError(errorValue: unknown, fallback: string) {
     if (isUnauthorizedError(errorValue)) {
+      if (errorValue instanceof ApiError && errorValue.sessionEnd) {
+        const notice = new Map([
+          ["device_replaced", "新设备登录时替换了本设备，请重新登录。"],
+          ["device_logout", "本设备已在其他设备上被移除，请重新登录。"],
+          ["admin_revoked", "管理员已移除本设备，请重新登录。"]
+        ]).get(errorValue.sessionEnd);
+        if (notice) setSessionNotice(notice);
+      }
       resetDiscoveryLoads();
       clearSessionState();
       void clearBrowseCache();
@@ -1897,24 +1907,43 @@ function CinemaApp() {
   }
 
   useEffect(() => {
-    const ticketId = playback?.admission?.ticketId;
-    if (!ticketId) return;
+    if (!playback) return;
+    const ticketId = playback.admission?.ticketId;
     const owner = playbackOwnershipRef.current;
     const token = owner.current();
     if (!token) return;
-    const keepAlive = () => {
-      if (!owner.isCurrent(token)) return;
-      void requestPlaybackAdmission(playback.assetKey, ticketId, playback.line)
-        .then(admission => { owner.adoptTicket(token, admission.ticketId); })
-        .catch(() => undefined);
+    let disposed = false;
+    let pending = false;
+    const keepAlive = async () => {
+      if (disposed || pending || !owner.isCurrent(token)) return;
+      pending = true;
+      try {
+        if (ticketId) {
+          const admission = await requestPlaybackAdmission(playback.assetKey, ticketId, playback.line);
+          owner.adoptTicket(token, admission.ticketId);
+        } else {
+          // Direct media links can outlive the login that obtained them.
+          await checkAccess({ syncIdentities: false });
+        }
+      } catch (error) {
+        // A failed network request is not a confirmed revocation.
+        if (!disposed && owner.isCurrent(token) && isUnauthorizedError(error)) {
+          handleRequestError(error, "登录已失效，请重新登录。");
+        }
+      } finally {
+        pending = false;
+      }
     };
-    const timer = window.setInterval(keepAlive, 20_000);
+    const timer = window.setInterval(keepAlive, ticketId ? 20_000 : 60_000);
     const handleVisibility = () => {
-      if (document.visibilityState === "visible") keepAlive();
+      if (document.visibilityState === "visible") void keepAlive();
     };
     document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("online", keepAlive);
     return () => {
+      disposed = true;
       window.clearInterval(timer);
+      window.removeEventListener("online", keepAlive);
       document.removeEventListener("visibilitychange", handleVisibility);
     };
   }, [playback?.admission?.ticketId, playback?.assetKey, playback?.line]);
@@ -2165,7 +2194,9 @@ function CinemaApp() {
   }
 
   function completeAuth(auth: AuthCheckResponse) {
+    setSessionNotice("");
     applyAuth(auth);
+    if (auth.reviewDevices && auth.role === "member") setProfileOpen(true);
     setUnlocked(true);
     setAuthHandoffVersion((currentVersion) => currentVersion + 1);
   }
@@ -3046,13 +3077,9 @@ function CinemaApp() {
     }
   }
 
-  useEffect(() => {
-    if (profileOpen && unlocked) void refreshSessions();
-  }, [profileOpen, unlocked, member?.id]);
-
   async function refreshSessions() {
     return sessionsRefreshRef.current.run(
-      signal => listSessions(signal).then(response => response.sessions),
+      signal => listDevices(role === "admin", signal).then(response => response.devices),
       {
         start: () => {
           setSessionsLoading(true);
@@ -3073,21 +3100,19 @@ function CinemaApp() {
 
   async function removeSession(id: string) {
     const epoch = accountRequestEpochRef.current;
-    const isCurrentSession = sessions.some(session => session.id === id && session.current);
+    setSessionsError("");
     try {
-      await revokeSession(id);
+      const { self } = await revokeDevice(id, role === "admin");
       if (epoch !== accountRequestEpochRef.current) return;
-      sessionsRefreshRef.current.reset();
-      setSessionsLoading(false);
-      setSessions((current) => current.filter((session) => session.id !== id));
-      if (isCurrentSession) lockCinema();
+      if (self) lockCinema();
+      else await refreshSessions();
     } catch (sessionError) {
       if (epoch !== accountRequestEpochRef.current) return;
       if (isUnauthorizedError(sessionError)) {
         handleRequestError(sessionError, "无法退出该设备。");
         return;
       }
-      setProfileError(errorMessage(sessionError, "无法退出该设备。"));
+      setSessionsError(errorMessage(sessionError, "无法退出该设备。"));
     }
   }
 
@@ -3855,6 +3880,7 @@ function CinemaApp() {
       <>
         {serviceWakeDialog}
         <AccessGate
+          sessionNotice={sessionNotice}
           passwordResetToken={passwordResetToken}
           onPasswordResetExit={(reset) => {
             const url = new URL(window.location.href);
@@ -4092,11 +4118,12 @@ function CinemaApp() {
           }
         }}
         onSubmit={(name, newPasscode) => void saveOwnProfile(name, newPasscode)}
+        admin={showAdmin}
+        onRefresh={() => void refreshSessions()}
         sessions={sessions}
         sessionsLoading={sessionsLoading}
         sessionsError={sessionsError}
-        onRetrySessions={() => void refreshSessions()}
-        onRevokeSession={(id) => void removeSession(id)}
+        onRevokeSession={removeSession}
       />
       <CreditUsageDialog
         error={creditUsageError}
@@ -4417,6 +4444,7 @@ function CinemaApp() {
             onDelete={deleteMemberCode}
             onRefreshJobs={() => void refreshCacheJobs()}
             onRefreshCachedAssets={() => void refreshCachedAssets()}
+            onOpenDevices={() => setProfileOpen(true)}
             onRefreshLoginAudit={() => void refreshLoginAudit()}
             onRefreshMovieRequests={() => void refreshAdminMovieRequests()}
             onRefreshNotices={() => void refreshAdminNotices()}

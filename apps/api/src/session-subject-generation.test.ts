@@ -1,10 +1,12 @@
+import { DeviceLimitError } from "./login-devices.js";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
-import type { TableClient } from "@azure/data-tables";
+import { applySessionBatch } from "./session-table-fixture.js";
+import type { TableClient, TableTransaction } from "@azure/data-tables";
 import { createSessionStore, SessionGenerationChangedError, type SessionRecord } from "./session-store.js";
 
 const member = { role: "member" as const, memberId: "isolated-member", memberName: "Family" };
@@ -12,6 +14,10 @@ const failure = (statusCode: number) => Object.assign(new Error(`Table status ${
 const gate = () => { let release!: () => void; return { promise: new Promise<void>((done) => { release = done; }), release: () => release() }; };
 
 class VersionedTable {
+  async submitTransaction(actions: TableTransaction["actions"]) {
+    await this.beforeCreate?.(actions[actions.length - 1][1]);
+    applySessionBatch(this.records, actions);
+  }
   records = new Map<string, Record<string, unknown>>();
   beforeCreate?: (entity: Record<string, unknown>) => Promise<void>;
   beforeUpdate?: (entity: Record<string, unknown>) => Promise<void>;
@@ -176,3 +182,70 @@ test("Azure subject conflicts are bounded and a failed advance never issues a ne
   assert.equal((await f.first.captureSubjectGeneration(member)).generation, 1);
   assert.ok(await f.first.authenticate(current.cookieValue));
 });
+
+for (const backend of ["local", "azure"] as const) {
+  test(backend + ": two new devices cannot both replace the same old device", async t => {
+    const { first, second } = await fixture(t, backend);
+    const login = (store: typeof first, device: string, choice?: string) =>
+      store.create(member, {}, undefined, { device, installation: device }, choice);
+    const phone = await login(first, "phone");
+    const laptop = await login(first, "laptop");
+    const tv = await login(first, "tv");
+    async function choiceFor(store: typeof first, device: string) {
+      try { await login(store, device); }
+      catch (error) {
+        assert.ok(error instanceof DeviceLimitError);
+        return error.devices.find(d => d.device === "phone")!.replaceDevice;
+      }
+      assert.fail("Expected three occupied slots");
+    }
+    const a = await choiceFor(first, "tablet");
+    const b = await choiceFor(second, "desktop");
+    const results = await Promise.allSettled([login(first, "tablet", a), login(second, "desktop", b)]);
+    const winner = results.find(r => r.status === "fulfilled");
+    const loser = results.find(r => r.status === "rejected");
+    assert.ok(winner && loser && loser.reason instanceof DeviceLimitError);
+    assert.equal(await first.authenticate(phone.cookieValue), undefined);
+    assert.ok(await first.authenticate(laptop.cookieValue));
+    assert.ok(await second.authenticate(tv.cookieValue));
+    assert.ok(await second.authenticate(winner.value.cookieValue));
+    assert.equal(loser.reason.devices.length, 3);
+    assert.ok(loser.reason.devices.some(d => d.device === winner.value.record.device));
+    assert.ok(loser.reason.devices.every(d => d.device !== "phone"));
+  });
+
+  test(backend + ": one final slot, explicit replacement, stale choices and slot release", async t => {
+    const f = await fixture(t, backend);
+    const login = (installation: string, token?: string, store = f.first) =>
+      store.create(member, {}, undefined, { installation, device: installation }, token);
+    const first = await login("phone");
+    const again = await login("phone");
+    const laptop = await login("laptop");
+    const results = await Promise.allSettled([login("tv"), login("tablet", undefined, f.second)]);
+    assert.equal(results.filter(r => r.status === "fulfilled").length, 1);
+    const blocked = results.find(r => r.status === "rejected");
+    assert.ok(blocked && blocked.reason instanceof DeviceLimitError);
+    assert.equal(blocked.reason.devices.length, 3);
+    assert.ok(await f.second.authenticate(first.cookieValue));
+    const token = (error: DeviceLimitError) => error.devices.find(d => d.device === "phone")!.replaceDevice;
+    const originalChoice = token(blocked.reason);
+    await assert.rejects(login("new", originalChoice), DeviceLimitError);
+    const incoming = results[0].status === "rejected" ? "tv" : "tablet";
+    await login("phone");
+    let updated = "";
+    await assert.rejects(login(incoming, originalChoice), (error: unknown) => {
+      assert.ok(error instanceof DeviceLimitError);
+      updated = token(error);
+      return true;
+    });
+    const replacement = await login(incoming, updated);
+    assert.equal(await f.first.authenticate(first.cookieValue), undefined);
+    assert.equal(await f.first.authenticate(again.cookieValue), undefined);
+    assert.ok(await f.first.authenticate(laptop.cookieValue));
+    assert.ok(await f.first.authenticate(replacement.cookieValue));
+    assert.equal((await f.first.devices(member, laptop.id)).filter(d => d.activeCount).length, 3);
+    await f.second.revokeDevice(member, laptop.record.deviceId!, replacement.id);
+    await login("free-slot");
+    for (let i = 0; i < 5; i++) await f.first.create({ role: "admin" });
+  });
+}
